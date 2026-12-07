@@ -1,0 +1,18 @@
+[
+  {
+    "version": "0.144.4",
+    "published_at": "2026-07-14T05:08:11Z",
+    "name": "codex-x86_64-pc-windows-msvc.exe.zst",
+    "size": 84575956,
+    "sha256": "aaf7dd6e235a231485cddc62bdca4eef5c20994154e74cf1898c7122327efcd0",
+    "url": "https://github.com/openai/codex/releases/download/rust-v0.144.4/codex-x86_64-pc-windows-msvc.exe.zst"
+  },
+  {
+    "version": "0.174.0",
+    "published_at": "2026-12-04T02:05:06Z",
+    "name": "codex-x86_64-pc-windows-msvc.exe.zst",
+    "size": 95607216,
+    "sha256": "e3f4f8e67c6f44fe3b7c647b2e88f6c65e8533d7983ff4206e6ebc938f6972c4",
+    "url": "https://github.com/openai/codex/releases/download/rust-v0.174.0/codex-x86_64-pc-windows-msvc.exe.zst"
+  }
+]

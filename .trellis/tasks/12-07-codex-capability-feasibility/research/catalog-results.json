@@ -1,0 +1,118 @@
+[
+  {
+    "binary_sha256": "51398051c2332b6afe08dc3b9dbb4056085c197f35ca57a307ee303d450cada5",
+    "capabilities": {
+      "cleanup": "Ok(())",
+      "exec_help": {
+        "exit": 0,
+        "flags": {
+          "--ephemeral": true,
+          "--ignore-rules": true,
+          "--ignore-user-config": true,
+          "--json": true,
+          "--sandbox": true,
+          "--skip-git-repo-check": true,
+          "--strict-config": true
+        },
+        "stderr": ""
+      },
+      "version": {
+        "exit": 0,
+        "passes_current_version_gate": true,
+        "stderr": "",
+        "value": "codex-cli 0.144.4"
+      }
+    },
+    "current_contract": {
+      "cleanup": "Ok(())",
+      "duration_ms": 899,
+      "events": [
+        {
+          "item_type": null,
+          "type": "thread.started",
+          "usage": null
+        },
+        {
+          "item_type": null,
+          "type": "turn.started",
+          "usage": null
+        },
+        {
+          "item_type": null,
+          "type": "error",
+          "usage": null
+        },
+        {
+          "item_type": null,
+          "type": "turn.failed",
+          "usage": null
+        }
+      ],
+      "exit": 1,
+      "exit_validation": "Err(ExitFailure)",
+      "jsonl_validation": "Err(RemoteError)",
+      "request_validation": "Err(Tools)",
+      "stderr": "Reading additional input from stdin...\n",
+      "stderr_validation": "Err(StderrWarning)"
+    },
+    "version": "0.144.4"
+  },
+  {
+    "binary_sha256": "943ad74573ce3d54e8d052600ce1a43e2aeeba8b9622743915ec4505c94409c4",
+    "capabilities": {
+      "cleanup": "Ok(())",
+      "exec_help": {
+        "exit": 0,
+        "flags": {
+          "--ephemeral": true,
+          "--ignore-rules": true,
+          "--ignore-user-config": true,
+          "--json": true,
+          "--sandbox": true,
+          "--skip-git-repo-check": true,
+          "--strict-config": true
+        },
+        "stderr": ""
+      },
+      "version": {
+        "exit": 0,
+        "passes_current_version_gate": false,
+        "stderr": "",
+        "value": "codex-cli 0.174.0"
+      }
+    },
+    "current_contract": {
+      "cleanup": "Ok(())",
+      "duration_ms": 826,
+      "events": [
+        {
+          "item_type": null,
+          "type": "thread.started",
+          "usage": null
+        },
+        {
+          "item_type": null,
+          "type": "turn.started",
+          "usage": null
+        },
+        {
+          "item_type": null,
+          "type": "error",
+          "usage": null
+        },
+        {
+          "item_type": null,
+          "type": "turn.failed",
+          "usage": null
+        }
+      ],
+      "exit": 1,
+      "exit_validation": "Err(ExitFailure)",
+      "jsonl_validation": "Err(RemoteError)",
+      "request_validation": "Err(Tools)",
+      "stderr": "Reading additional input from stdin...\n",
+      "stderr_validation": "Err(StderrWarning)"
+    },
+    "version": "0.174.0"
+  }
+]

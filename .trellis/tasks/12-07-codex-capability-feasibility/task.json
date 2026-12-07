@@ -1,0 +1,30 @@
+{
+  "id": "codex-capability-feasibility",
+  "name": "codex-capability-feasibility",
+  "title": "验证 Codex CLI 能力预检替代固定版本门禁",
+  "description": "使用独立官方 CLI 与本机模拟 Provider，验证能力预检替代精确版本门禁的可行性；记录必要适配和安全负向证据，不修改正式功能。",
+  "status": "in_progress",
+  "dev_type": null,
+  "scope": null,
+  "package": null,
+  "priority": "P2",
+  "creator": "kai",
+  "assignee": "kai",
+  "createdAt": "2026-12-07",
+  "completedAt": null,
+  "branch": null,
+  "base_branch": "main",
+  "worktree_path": null,
+  "commit": null,
+  "pr_url": null,
+  "subtasks": [],
+  "children": [],
+  "parent": null,
+  "relatedFiles": [
+    ".trellis/spec/backend/provider-availability-testing.md",
+    ".trellis/tasks/12-07-codex-capability-feasibility/research/capability_probe.rs",
+    ".trellis/tasks/12-07-codex-capability-feasibility/research/findings.md"
+  ],
+  "notes": "研究验证完成：两版共 12 项实验判定通过；npm run check 退出 0；临时 CLI、入口和专用构建产物已清理；正式功能未改。",
+  "meta": {}
+}

@@ -179,3 +179,21 @@ Err(map_http_status(status))
 // 正确：错误与同一次请求已形成的有界 trace 一起返回。
 Err(ApiProbeFailure::with_trace(map_http_status(status), trace))
 ```
+
+## 已知验证缺口：官方 CLI 实测（2026-12-07）
+
+正式门禁仍为本文件所述的 0.144.4 精确允许策略。能力检测替代方案仅完成研究，证据见
+`.trellis/tasks/archive/2026-12/12-07-codex-capability-feasibility/research/findings.md`，不得把研究适配
+当作已发布功能或对任意未来版本的安全保证。
+
+- 官方 0.144.4 与 0.174.0 的实际二进制均拒绝当前不完整的 `model_catalog_json`；纯 JSON
+  写后解析和 fake CLI 测试不能证明官方 schema 可加载。后续改动必须用摘要固定的官方包在
+  临时 Home 跑实际回环，不读取用户真实安装/配置。
+- 当前禁用列表遗漏 `multi_agent` 与 `goals`；两版在完整 catalog 下实际暴露额外工具，预检
+  能正确拒绝。研究显式关闭两项后，旧版工具为 `update_plan/view_image`，新版仅 `view_image`。
+- 工具集合若改为“已知集合子集”，必须继续拒绝未知、重复及非 function 工具，并保留真实
+  请求和响应 gateway 门禁；不能只调整第一次预检或忽略未知事件。
+- `codex exec` 的 positional prompt 加空 stdin 会输出普通 stdin 提示，触发现有 stderr
+  全空检查。研究使用显式 `-` 和结构化 stdin 后两版 stderr 均为空；无需放宽 stderr 策略。
+- 能力参数存在只可用于选择已知适配器，不能替代实际配置加载、请求验证、完成事件、进程
+  退出、工具调用拦截及临时目录清理。版本解析和支持判定应在后续正式实现中分离。
