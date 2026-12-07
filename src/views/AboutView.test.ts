@@ -61,6 +61,8 @@ describe('AboutView', () => {
     expect(wrapper.text()).toContain('点击遮罩或关闭按钮关闭')
     expect(wrapper.text()).toContain('不显示 Header、API Key 或代理地址')
     expect(wrapper.text()).toContain('Codex 兼容性测试')
+    expect(wrapper.text()).toContain('不按固定版本号限制')
+    expect(wrapper.text()).toContain('检测版本与结束阶段')
     expect(wrapper.text()).toContain('一次正常 Codex 回合')
     expect(wrapper.text()).toContain('不会修改当前 config.toml 或 auth.json')
     expect(wrapper.text()).toContain('测试结果只保存在本次会话内')

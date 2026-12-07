@@ -138,6 +138,7 @@ const availabilityResult: ProviderAvailabilityResult = {
   testedAt: '2026-07-23T00:00:00Z',
   httpStatus: 200,
   codexVersion: null,
+  codexDiagnostics: null,
   trace: null,
 }
 
@@ -191,7 +192,7 @@ describe('Tauri service boundary', () => {
       .mockResolvedValueOnce(success(switched))
       .mockResolvedValueOnce(success(mutation))
       .mockResolvedValueOnce(success({ ...availabilityResult, trace: availabilityTrace }))
-      .mockResolvedValueOnce(success({ ...availabilityResult, kind: 'codex' }))
+      .mockResolvedValueOnce(success({ ...availabilityResult, kind: 'codex', status: 'unsupported', code: 'CODEX_CAPABILITIES_MISSING', codexVersion: '0.174.0', codexDiagnostics: { stage: 'capabilities', missingCapabilities: ['--strict-config'] } }))
       .mockResolvedValueOnce(success(true))
       .mockResolvedValueOnce(success(settingsState))
       .mockResolvedValueOnce(success(settingsState))
@@ -309,6 +310,9 @@ describe('Tauri service boundary', () => {
       ['exit_application'],
     ])
     expect(apiResult.trace).toEqual(availabilityTrace)
+    expect(apiResult.codexDiagnostics).toBeNull()
+    expect(codexResult.codexVersion).toBe('0.174.0')
+    expect(codexResult.codexDiagnostics).toEqual({ stage: 'capabilities', missingCapabilities: ['--strict-config'] })
     expect(codexResult.trace).toBeNull()
     const createArgs = invokeMock.mock.calls[2]?.[1] as { input: CreateProviderInput }
     const saveKeysArgs = invokeMock.mock.calls[6]?.[1] as { input: SaveProviderApiKeysInput }

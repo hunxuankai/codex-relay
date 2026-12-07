@@ -37,6 +37,25 @@ pub enum ProviderTestStatus {
     Cancelled,
 }
 
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum CodexTestStage {
+    Environment,
+    CliDetection,
+    Capabilities,
+    Preflight,
+    Provider,
+    Cleanup,
+    Completed,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CodexTestDiagnostics {
+    pub stage: CodexTestStage,
+    pub missing_capabilities: Vec<String>,
+}
+
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProviderAvailabilityResult {
@@ -50,6 +69,8 @@ pub struct ProviderAvailabilityResult {
     pub tested_at: String,
     pub http_status: Option<u16>,
     pub codex_version: Option<String>,
+    #[serde(default)]
+    pub codex_diagnostics: Option<CodexTestDiagnostics>,
     #[serde(default)]
     pub trace: Option<ProviderAvailabilityTrace>,
 }
@@ -120,6 +141,7 @@ mod tests {
             tested_at: "2026-07-23T12:00:00Z".into(),
             http_status: Some(200),
             codex_version: None,
+            codex_diagnostics: None,
             trace: Some(ProviderAvailabilityTrace {
                 request: ProviderAvailabilityRequestTrace {
                     method: "POST".into(),
@@ -146,6 +168,21 @@ mod tests {
         assert!(!debug.contains("completed"));
         assert!(!debug.contains("provider.example.test"));
         assert!(!debug.contains("test-key-a-not-real"));
+    }
+
+    #[test]
+    fn codex_diagnostics_use_camel_case_and_old_results_remain_readable() {
+        let diagnostics = CodexTestDiagnostics {
+            stage: CodexTestStage::CliDetection,
+            missing_capabilities: vec!["--strict-config".into()],
+        };
+        assert_eq!(
+            serde_json::to_value(&diagnostics).unwrap(),
+            serde_json::json!({"stage":"cliDetection","missingCapabilities":["--strict-config"]})
+        );
+        let legacy = serde_json::json!({"providerId":"provider-a","kind":"codex","status":"unsupported","code":"OLD","message":"旧结果","model":"test","durationMs":0,"testedAt":"2026-12-08","httpStatus":null,"codexVersion":"0.144.4","trace":null});
+        let result: ProviderAvailabilityResult = serde_json::from_value(legacy).unwrap();
+        assert!(result.codex_diagnostics.is_none());
     }
 
     #[test]

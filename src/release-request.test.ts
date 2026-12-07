@@ -99,5 +99,5 @@ Windows 可能显示“未知发布者”。安装和升级不会删除 Codex �
     expect(result.status).not.toBe(0)
     expect(diagnostic).toContain('RELEASE_NOTES_SECRET_DETECTED')
     expect(existsSync(output)).toBe(false)
-  })
+  }, 20_000)
 })

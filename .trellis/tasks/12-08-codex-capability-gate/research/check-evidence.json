@@ -1,0 +1,13 @@
+{
+  "command": "npm run check",
+  "exit": 0,
+  "trellisPassed": 8,
+  "frontendFiles": 59,
+  "frontendPassed": 335,
+  "releaseConsoleFiles": 17,
+  "releaseConsolePassed": 107,
+  "rustPassed": 474,
+  "rustFailed": 0,
+  "rustIgnored": 2,
+  "notes": "官方CLI用例已另外逐版运行通过；另一项为既有嵌套全量检查。"
+}

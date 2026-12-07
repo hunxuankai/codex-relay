@@ -191,7 +191,7 @@ impl CodexProcessBackend for SystemCodexProcessBackend {
             args: invocation.args,
             env,
             workdir: invocation.workdir,
-            stdin: None,
+            stdin: invocation.stdin,
             stdout_file: None,
         };
         let runner = self.runner.clone();
@@ -805,6 +805,7 @@ mod tests {
                 OsString::from("-Command"),
                 command,
             ],
+            stdin: None,
             env: Vec::new(),
             workdir: workdir.to_owned(),
         }
@@ -987,6 +988,7 @@ try {
                 status_file.as_os_str().to_owned(),
                 error_file.as_os_str().to_owned(),
             ],
+            stdin: None,
             env: Vec::new(),
             workdir: directory.path().to_owned(),
         };

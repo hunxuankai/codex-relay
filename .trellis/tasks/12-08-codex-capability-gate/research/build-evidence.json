@@ -1,0 +1,11 @@
+{
+  "path": "src-tauri/target/debug/CodexRelay.exe",
+  "bytes": 29852160,
+  "lastWriteTime": "2026-12-08T02:49:23.5101659+08:00",
+  "sha256": "39f7fa453a7553976edd32873c6311c2ddf6441477f9c282b864865fbc5cb734",
+  "buildCommand": "npm run build:debug",
+  "exit": 0,
+  "kind": "Debug --no-bundle",
+  "installed": false,
+  "published": false
+}

@@ -49,7 +49,8 @@ Codex 结果、日志、通知、事件与 Debug 不得包含 trace 正文。
 ### 验证与错误矩阵
 
 - `CODEX_CLI_MISSING` 只表示 PATH 中没有可解析的 Codex 可执行文件。
-- `CODEX_VERSION_UNSUPPORTED` 只表示 CLI 已找到但版本不在实验允许列表。
+- `CODEX_VERSION_PROBE_FAILED` 表示版本探测或受限格式解析失败；`CODEX_CAPABILITIES_MISSING` 表示缺少固定必要参数。
+- Codex 结果携带 `codexDiagnostics.stage` 和固定参数表导出的缺失项；探测后的失败保留 `codexVersion`，不反射原始帮助或 stderr。
 - `CODEX_TOOL_CALL_BLOCKED`、`CODEX_JSONL_INVALID`、`CODEX_PROCESS_FAILED` 和
   `CODEX_CLEANUP_FAILED` 必须分别保留安全边界、协议、进程和清理语义。
 - 取消返回 `cancelled`；不能把用户取消改写成普通超时或泛化失败。
@@ -66,7 +67,7 @@ Codex 结果、日志、通知、事件与 Debug 不得包含 trace 正文。
 
 单元测试断言每个错误映射的 code/message；公开 API trace 序列化需包含约定的请求/响应正文，
 同时断言不含 `test-key`、Bearer 值、URL userinfo、查询 token、Header 或临时路径。Debug、日志捕获、通知、
-事件和 Codex DTO 仍必须断言不含正文。CLI 缺失回归必须与版本漂移回归分别断言。
+事件和 Codex DTO 仍必须断言不含正文。CLI 缺失、版本探测失败、能力缺失及阶段回归必须分别断言。
 
 ### 错误与正确做法
 

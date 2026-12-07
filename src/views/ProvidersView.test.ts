@@ -390,7 +390,7 @@ describe('ProvidersView', () => {
 
     await wrapper.get('[aria-label="运行 Provider A 的 Codex 兼容性测试"]').trigger('click')
     expect(availability.testCodex).not.toHaveBeenCalled()
-    expect(wrapper.text()).toContain('启动本机 Codex')
+    expect(wrapper.text()).toContain('先检测本机 Codex 能力并运行隔离安全预检')
     expect(wrapper.text()).toContain('token 消耗')
 
     await wrapper.get('[aria-label="确认操作"]').trigger('click')

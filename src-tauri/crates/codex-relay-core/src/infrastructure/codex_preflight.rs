@@ -6,7 +6,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::thread::{self, JoinHandle};
-use std::time::Duration;
+use std::time::{Duration, Instant};
+use tokio::sync::watch;
 
 pub(crate) const PREFLIGHT_API_KEY: &str = "test-key-codex-preflight-not-real";
 pub(crate) const MAX_PREFLIGHT_REQUEST_BYTES: usize = 256 * 1024;
@@ -67,6 +68,8 @@ pub(crate) enum CodexPreflightFailure {
     Tools,
     #[error("回环服务器超时")]
     Timeout,
+    #[error("预检已取消")]
+    Cancelled,
     #[error("回环服务器启动或读取失败")]
     Io,
 }
@@ -127,7 +130,9 @@ pub(crate) fn validate_preflight_request(
     names.sort();
     let mut allowed = ALLOWED_TOOLS.map(str::to_owned).to_vec();
     allowed.sort();
-    if names != allowed {
+    if names.windows(2).any(|pair| pair[0] == pair[1])
+        || names.iter().any(|name| !allowed.contains(name))
+    {
         return Err(CodexPreflightFailure::Tools);
     }
 
@@ -196,14 +201,28 @@ impl CodexPreflightServer {
         format!("{}/v1", self.base_url)
     }
 
-    pub(crate) fn wait(
+    pub(crate) fn wait_cancellable(
         mut self,
         timeout: Duration,
+        cancel: watch::Receiver<bool>,
     ) -> Result<CodexPreflightReport, CodexPreflightFailure> {
-        let result = match self.result.recv_timeout(timeout) {
-            Ok(result) => result,
-            Err(RecvTimeoutError::Timeout) => Err(CodexPreflightFailure::Timeout),
-            Err(RecvTimeoutError::Disconnected) => Err(CodexPreflightFailure::Io),
+        let started = Instant::now();
+        let result = loop {
+            if *cancel.borrow() {
+                break Err(CodexPreflightFailure::Cancelled);
+            }
+            let remaining = timeout.saturating_sub(started.elapsed());
+            match self
+                .result
+                .recv_timeout(remaining.min(Duration::from_millis(25)))
+            {
+                Ok(result) => break result,
+                Err(RecvTimeoutError::Timeout) if started.elapsed() >= timeout => {
+                    break Err(CodexPreflightFailure::Timeout);
+                }
+                Err(RecvTimeoutError::Timeout) => continue,
+                Err(RecvTimeoutError::Disconnected) => break Err(CodexPreflightFailure::Io),
+            }
         };
         self.shutdown.store(true, Ordering::Release);
         self.join_thread();
@@ -464,6 +483,25 @@ mod tests {
     }
 
     #[test]
+    fn permits_known_tool_subsets_but_rejects_duplicates_and_unknown_tools() {
+        for tools in [json!([]), json!([{"type":"function","name":"view_image"}])] {
+            let mut document: Value = serde_json::from_slice(&valid_body()).unwrap();
+            document["tools"] = tools;
+            let body = serde_json::to_vec(&document).unwrap();
+            assert!(
+                validate_preflight_request(
+                    "POST",
+                    "/v1/responses",
+                    &headers(&body),
+                    &body,
+                    &PreflightExpectation::new("gpt-5.6-sol")
+                )
+                .is_ok()
+            );
+        }
+    }
+
+    #[test]
     fn rejects_tool_model_auth_and_shape_drift_fail_closed() {
         let expectation = PreflightExpectation::new("gpt-5.6-sol");
         let body = valid_body();
@@ -481,7 +519,7 @@ mod tests {
                 CodexPreflightFailure::Model,
             ),
             (
-                json!({"model":"gpt-5.6-sol","input":[],"tools":[{"type":"function","name":"update_plan"}],"stream":true}),
+                json!({"model":"gpt-5.6-sol","input":[],"tools":[{"type":"namespace","name":"view_image"}],"stream":true}),
                 CodexPreflightFailure::Tools,
             ),
             (

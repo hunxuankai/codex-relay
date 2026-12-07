@@ -1,0 +1,94 @@
+[
+  {
+    "version": "0.144.4",
+    "cases": [
+      {
+        "version": "0.144.4",
+        "scenario": "normal",
+        "code": "CODEX_COMPATIBILITY_PASSED",
+        "durationMs": 2443,
+        "isolated": true,
+        "cleaned": true
+      },
+      {
+        "version": "0.144.4",
+        "scenario": "tool",
+        "code": "CODEX_TOOL_CALL_BLOCKED",
+        "durationMs": 1820,
+        "isolated": true,
+        "cleaned": true
+      },
+      {
+        "version": "0.144.4",
+        "scenario": "http",
+        "code": "CODEX_PROVIDER_HTTP_FAILED",
+        "durationMs": 1912,
+        "isolated": true,
+        "cleaned": true
+      },
+      {
+        "version": "0.144.4",
+        "scenario": "incomplete",
+        "code": "CODEX_PROVIDER_RESPONSE_INVALID",
+        "durationMs": 2048,
+        "isolated": true,
+        "cleaned": true
+      },
+      {
+        "version": "0.144.4",
+        "scenario": "cancel",
+        "code": "PROVIDER_TEST_CANCELLED",
+        "durationMs": 1823,
+        "isolated": true,
+        "cleaned": true
+      }
+    ],
+    "exit": 0
+  },
+  {
+    "version": "0.174.0",
+    "cases": [
+      {
+        "version": "0.174.0",
+        "scenario": "normal",
+        "code": "CODEX_COMPATIBILITY_PASSED",
+        "durationMs": 2118,
+        "isolated": true,
+        "cleaned": true
+      },
+      {
+        "version": "0.174.0",
+        "scenario": "tool",
+        "code": "CODEX_TOOL_CALL_BLOCKED",
+        "durationMs": 1663,
+        "isolated": true,
+        "cleaned": true
+      },
+      {
+        "version": "0.174.0",
+        "scenario": "http",
+        "code": "CODEX_PROVIDER_HTTP_FAILED",
+        "durationMs": 1843,
+        "isolated": true,
+        "cleaned": true
+      },
+      {
+        "version": "0.174.0",
+        "scenario": "incomplete",
+        "code": "CODEX_PROVIDER_RESPONSE_INVALID",
+        "durationMs": 1633,
+        "isolated": true,
+        "cleaned": true
+      },
+      {
+        "version": "0.174.0",
+        "scenario": "cancel",
+        "code": "PROVIDER_TEST_CANCELLED",
+        "durationMs": 1631,
+        "isolated": true,
+        "cleaned": true
+      }
+    ],
+    "exit": 0
+  }
+]

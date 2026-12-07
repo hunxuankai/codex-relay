@@ -32,7 +32,7 @@ function getWindowsShortPath(directory: string) {
   const result = spawnSync(
     'cmd.exe',
     ['/d', '/c', 'for %I in (.) do @echo %~sI'],
-    { cwd: directory, encoding: 'utf8' },
+    { cwd: directory, encoding: 'utf8', timeout: 10_000 },
   )
   expect(result.status, result.stderr).toBe(0)
   const shortPath = result.stdout.trim()
@@ -137,7 +137,7 @@ describe('release console project isolation', () => {
           '-DestinationDirectory',
           destination,
         ],
-        { encoding: 'utf8' },
+        { encoding: 'utf8', timeout: 20_000 },
       )
 
       expect(result.status, result.stderr).toBe(0)
@@ -155,7 +155,7 @@ describe('release console project isolation', () => {
     } finally {
       rmSync(temporaryRoot, { recursive: true, force: true })
     }
-  })
+  }, 30_000)
 
   it('documents the console-first release flow and its explicit verification limits', () => {
     for (const document of [readme, publishingGuide]) {

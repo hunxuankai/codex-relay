@@ -1,0 +1,35 @@
+{
+  "checks": [
+    {
+      "theme": "light",
+      "exit": 0,
+      "width": 720,
+      "scroll_width": 720,
+      "color_scheme": "light",
+      "screenshot_exists": true,
+      "seconds": 2.46
+    },
+    {
+      "theme": "dark",
+      "exit": 0,
+      "width": 720,
+      "scroll_width": 720,
+      "color_scheme": "dark",
+      "screenshot_exists": true,
+      "seconds": 3.65
+    }
+  ],
+  "screenshots": [
+    {
+      "path": "artifacts/codex-gate-ui-720-light.png",
+      "bytes": 59375,
+      "sha256": "1fa9a749336c697e2bca0b9860c60873e555a8c72a0ddacd1e10fd3166bec897"
+    },
+    {
+      "path": "artifacts/codex-gate-ui-720-dark.png",
+      "bytes": 58939,
+      "sha256": "17cb50bd51c85044893661aee40c481ae077bc47208dc56b35c4d0f58b81238f"
+    }
+  ],
+  "boundary": "正式组件 + 隔离 props/事件，非安装版 UI/真实供应商验收"
+}

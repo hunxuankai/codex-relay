@@ -53,7 +53,7 @@ CLI Profile 环境变量的旧值从不返回前端。手填新值只进入遮�
 ### 1. 范围/触发条件
 
 用户显式点击测试时才允许短暂接触目标 Provider；所有自动生命周期路径仍保持离线。Codex 高级
-测试必须先通过版本、managed requirements、临时路径、工具集合和进程门禁。
+测试必须先通过 CLI 能力、managed requirements、临时路径、工具集合和进程门禁；版本只用于诊断。
 
 ### 2. 签名
 
@@ -64,7 +64,8 @@ API/Codex command 只接收 Provider ID 与 UUID request ID。密钥由 Rust 的
 
 - 测试环境必须使用 `tempfile`/`AppPaths::for_test`，或成对的 `CODEX_RELAY_CODEX_HOME` 与
   `CODEX_RELAY_APP_DATA_DIR` 覆盖；缺一即失败，不回退生产路径。
-- Codex 子进程环境先清空，再加入白名单、临时 Home/SQLite/workdir 和每次运行唯一的假 key 环境变量。
+- Codex 子进程（包括版本/帮助探测）环境先清空，再加入最小白名单、临时 Home/SQLite/workdir/profile，
+  覆盖用户与应用数据路径；不继承环境代理/CA 路径。真实回合只带每次唯一的假 key 环境变量。
 - 真实 key 只可在 Rust gateway 的上游 Authorization Header 短暂存在；不得落盘或进入 argv/stdout/stderr。
 - Provider 目标解析和 API 代理读取必须采用只读加载；缺失的 `providers.json`/`settings.json` 不得
   因测试而自动创建，损坏文件也不得为了测试自动生成备份。

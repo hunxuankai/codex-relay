@@ -40,7 +40,9 @@ pub fn cancel_provider_test(
 ### 3. 请求/响应/环境契约
 
 - `ProviderAvailabilityResult` 使用 camelCase，字段包括 `providerId`、`kind`、`status`、`code`、
-  `message`、`model`、`durationMs`、`testedAt`、可选 `httpStatus`、`codexVersion` 和 `trace`。
+  `message`、`model`、`durationMs`、`testedAt`、可选 `httpStatus`、`codexVersion`、`codexDiagnostics` 和 `trace`。
+- `codexDiagnostics` 只用于 Codex，含 `stage`（environment/cliDetection/capabilities/preflight/provider/cleanup/completed）
+  与 `missingCapabilities`（仅来自本地必要参数常量的字符串数组）。API 返回 null，旧结果缺省兼容 null；不得携带原始命令输出。
 - `trace` 只用于 API 测试，并与同一次结果一起返回：`request` 包含实际 `method`、最终 URL 和
   JSON body；URL 的 userinfo 与敏感查询值必须先移除。`response` 包含 HTTP `status`、有界文本
   `body` 和 `bodyTruncated`，未收到 HTTP 响应时为 `null`。请求构造前失败和所有 Codex 结果的
@@ -55,11 +57,17 @@ pub fn cancel_provider_test(
   回退直连。缺少 `providers.json` 或 `settings.json` 不得创建、备份或改写应用数据。
 - API 探针与 Codex 兼容性 gateway 必须接收同一个已解析代理值；不得继承环境代理，也不得把代理
   地址记录到公开结果、日志或通知。
-- Codex 请求先探测精确允许版本 `0.144.4`，再创建位于系统临时目录内的唯一 `CODEX_HOME`、
-  `CODEX_SQLITE_HOME`、工作目录和纯文本 catalog。子进程只继承显式环境白名单和一次性假密钥；
-  Rust 监控 gateway 才向目标 Provider 注入真实密钥。
-- Codex 预检和真实运行都要求工具集合精确为 `update_plan`、`view_image`；任何工具/Hook/MCP/
-  plugin/web/权限事件或未知 JSONL 均不得放行。
+- Codex 先检查 managed requirements 并创建临时 Home/SQLite/workdir/profile；版本与帮助探测也使用该布局，
+  所有成功/失败/取消出口显式清理。版本只解析为最长 64 字节的受限版本格式，不决定是否支持。
+- `exec --help` 必须提供 `--json`、`--strict-config`、`--ignore-user-config`、`--ignore-rules`、
+  `--ephemeral`、`--sandbox`、`--skip-git-repo-check` 的选项定义；正文提及和长前缀不能算支持。
+  帮助检测通过后仍必须实际运行回环预检，不能用最小版本比较代替。
+- 请求、纯文本 catalog 与 `-` + stdin 共用统一构造器；catalog 包含已验证必需字段，关闭
+  shell/apply_patch、多代理与目标管理能力；本次 Provider 请求和流重试均为 0。
+- 子进程覆盖 HOME/USERPROFILE/APPDATA/LOCALAPPDATA/TEMP/TMP、CODEX_HOME/CODEX_SQLITE_HOME 和成对 Relay 路径；
+  不继承环境代理/CA 路径或真实密钥。真实密钥仅由 Rust gateway 注入上游 Header。
+- Codex 预检和真实请求工具集合允许 `update_plan`、`view_image` 的无重复子集（可为空）；未知、重复、
+  非 function 工具均拒绝。任意工具调用/Hook/MCP/plugin/web/权限事件或未知 JSONL 仍不得放行。
 - preflight 回环服务器必须区分传输失败与完整请求验证失败：读取阶段的 `Io` 直接关闭该连接并
   继续等待，不得伪装成 HTTP 400；只有已完整解析但方法、端点、认证、模型、形状或工具集合
   不匹配时才返回 400 并 fail closed。
@@ -82,7 +90,9 @@ pub fn cancel_provider_test(
 | 非 JSON、非 Responses、正文超过 256 KiB | `failed`；保留已有有界 trace，超限标记 `bodyTruncated=true` | `API_RESPONSE_INVALID` / `API_RESPONSE_TOO_LARGE` |
 | DNS/连接/TLS/超时/取消且未收到 HTTP 响应 | 保留 request trace，`response=null` | 原稳定网络/超时/取消 code |
 | 找不到 Codex CLI | `unsupported` | `CODEX_CLI_MISSING` |
-| CLI 版本不在精确允许列表 | `unsupported` | `CODEX_VERSION_UNSUPPORTED` |
+| CLI 版本探测/安全格式解析失败 | `unsupported`，stage=cliDetection | `CODEX_VERSION_PROBE_FAILED` |
+| 帮助读取失败/缺少必要选项 | `unsupported`，stage=capabilities，保留检测版本 | `CODEX_CAPABILITY_PROBE_FAILED` / `CODEX_CAPABILITIES_MISSING` |
+| 回环未知工具/请求不合约/配置启动失败/输出不合约 | `unsupported`，stage=preflight | `CODEX_PREFLIGHT_TOOLS_UNSUPPORTED` / `CODEX_PREFLIGHT_REQUEST_UNSUPPORTED` / `CODEX_PREFLIGHT_CONFIG_REJECTED` / `CODEX_PREFLIGHT_OUTPUT_UNSUPPORTED` |
 | managed requirements、临时路径、工具预检或严格配置门禁失败 | `unsupported` | `CODEX_*_UNSUPPORTED` / `CODEX_PREFLIGHT_FAILED` |
 | preflight 连接读取发生瞬时 `Io` | 不返回 400；继续等待下一连接，最终仍受原超时约束 |
 | preflight 完整请求不符合安全契约 | 返回 400，并映射 `CODEX_PREFLIGHT_FAILED` |
@@ -91,7 +101,7 @@ pub fn cancel_provider_test(
 | 用户取消 | `cancelled` | `PROVIDER_TEST_CANCELLED` |
 | 临时目录清理未验证成功 | `failed` | `CODEX_CLEANUP_FAILED` |
 
-CLI 缺失和版本漂移必须保持不同 code；不能用“版本不支持”掩盖可执行文件解析失败。
+CLI 缺失、版本探测失败和能力缺失保持不同 code。预检报告等待按 25 毫秒检查取消，并共享预检阶段剩余超时；失败进程只等待 250 毫秒报告收尾，不能再等满一个阶段。
 
 ### 5. 良好/基线/错误用例
 
@@ -125,7 +135,7 @@ CLI 缺失和版本漂移必须保持不同 code；不能用“版本不支持�
 
 ```rust
 // 把找不到可执行文件和版本漂移合并，调用方无法给出准确行动建议。
-CodexRunnerError::UnsupportedVersion | CodexRunnerError::ExecutableUnavailable
+CodexRunnerError::VersionProbeFailed | CodexRunnerError::ExecutableUnavailable
 ```
 
 #### 正确
@@ -133,7 +143,8 @@ CodexRunnerError::UnsupportedVersion | CodexRunnerError::ExecutableUnavailable
 ```rust
 match error {
     CodexRunnerError::ExecutableUnavailable => "CODEX_CLI_MISSING",
-    CodexRunnerError::UnsupportedVersion => "CODEX_VERSION_UNSUPPORTED",
+    CodexRunnerError::VersionProbeFailed => "CODEX_VERSION_PROBE_FAILED",
+    CodexRunnerError::MissingCapabilities(_) => "CODEX_CAPABILITIES_MISSING",
     _ => /* 其他稳定安全分类 */,
 }
 ```
@@ -180,20 +191,17 @@ Err(map_http_status(status))
 Err(ApiProbeFailure::with_trace(map_http_status(status), trace))
 ```
 
-## 已知验证缺口：官方 CLI 实测（2026-12-07）
+## 官方 CLI 契约回归
 
-正式门禁仍为本文件所述的 0.144.4 精确允许策略。能力检测替代方案仅完成研究，证据见
-`.trellis/tasks/archive/2026-12/12-07-codex-capability-feasibility/research/findings.md`，不得把研究适配
-当作已发布功能或对任意未来版本的安全保证。
+2026-12-07 的实验发现 catalog 不完整、默认工具漂移、工具减少误拒绝与 stdin 普通提示问题。
+当前实现已接入统一能力/隔离适配，历史证据保留在
+`.trellis/tasks/archive/2026-12/12-07-codex-capability-feasibility/research/findings.md`。
 
-- 官方 0.144.4 与 0.174.0 的实际二进制均拒绝当前不完整的 `model_catalog_json`；纯 JSON
-  写后解析和 fake CLI 测试不能证明官方 schema 可加载。后续改动必须用摘要固定的官方包在
-  临时 Home 跑实际回环，不读取用户真实安装/配置。
-- 当前禁用列表遗漏 `multi_agent` 与 `goals`；两版在完整 catalog 下实际暴露额外工具，预检
-  能正确拒绝。研究显式关闭两项后，旧版工具为 `update_plan/view_image`，新版仅 `view_image`。
-- 工具集合若改为“已知集合子集”，必须继续拒绝未知、重复及非 function 工具，并保留真实
-  请求和响应 gateway 门禁；不能只调整第一次预检或忽略未知事件。
-- `codex exec` 的 positional prompt 加空 stdin 会输出普通 stdin 提示，触发现有 stderr
-  全空检查。研究使用显式 `-` 和结构化 stdin 后两版 stderr 均为空；无需放宽 stderr 策略。
-- 能力参数存在只可用于选择已知适配器，不能替代实际配置加载、请求验证、完成事件、进程
-  退出、工具调用拦截及临时目录清理。版本解析和支持判定应在后续正式实现中分离。
+- 默认 fake/纯 JSON 测试不能证明官方 CLI 能加载 catalog。更改适配器时必须用独立官方下载且摘要固定的
+  二进制运行 `official_cli_runs_complete_service_contract`；默认套件忽略该用例，绝不发现或运行用户安装。
+- 显式设置 `CODEX_RELAY_TEST_CLI`（系统临时目录内、解析链接后仍在其中）和
+  `CODEX_RELAY_TEST_CLI_SHA256`；通过 `cargo test ... official_cli_runs_complete_service_contract -- --ignored --nocapture` 执行。
+- 官方用例经过生产 SystemCodexRuntime、能力/预检、gateway 和清理链；覆盖正常、工具调用、HTTP 401、
+  不完整响应和已观察到请求后的取消，逐次检查临时路径、哨兵、四次进程调用及上游单请求。
+- 新版本少一个已知工具可接受；未知/重复工具、配置回退、stderr、未知事件、缺完成信号仍必须失败。
+  本轮两个版本通过不表示所有未来版本、真实供应商、系统级网络隔离或安装流程均已验证。

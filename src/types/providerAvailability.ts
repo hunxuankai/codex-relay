@@ -18,6 +18,13 @@ export interface ProviderAvailabilityTrace {
   response: ProviderAvailabilityResponseTrace | null
 }
 
+export type CodexTestStage = 'environment' | 'cliDetection' | 'capabilities' | 'preflight' | 'provider' | 'cleanup' | 'completed'
+
+export interface CodexTestDiagnostics {
+  stage: CodexTestStage
+  missingCapabilities: string[]
+}
+
 export interface ProviderAvailabilityResult {
   providerId: string
   kind: ProviderTestKind
@@ -29,5 +36,6 @@ export interface ProviderAvailabilityResult {
   testedAt: string
   httpStatus: number | null
   codexVersion: string | null
+  codexDiagnostics?: CodexTestDiagnostics | null
   trace: ProviderAvailabilityTrace | null
 }

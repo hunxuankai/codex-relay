@@ -169,8 +169,51 @@ describe('ProviderAvailabilityPanel', () => {
     const codexResult = wrapper.get('[aria-label="Codex 兼容性测试结果"]')
     expect(codexResult.text()).toContain('通过')
     expect(codexResult.text()).toContain('测试通过。')
-    expect(codexResult.text()).toContain('Codex 0.144.4')
+    expect(codexResult.text()).toContain('Codex CLI 0.144.4')
     expect(codexResult.getComponent({ name: 'ElTag' }).props('type')).toBe('success')
+  })
+
+  it('shows the detected CLI version, failure stage and missing capabilities', () => {
+    const wrapper = mount(ProviderAvailabilityPanel, {
+      props: {
+        provider,
+        apiResult: null,
+        codexResult: result('codex', 'unsupported', {
+          code: 'CODEX_CAPABILITIES_MISSING',
+          message: '当前 Codex CLI 缺少兼容性测试所需能力。',
+          codexVersion: '0.174.0',
+          codexDiagnostics: { stage: 'capabilities', missingCapabilities: ['--strict-config'] },
+        }),
+        runningKind: null,
+        disabled: false,
+        cancelling: false,
+      },
+    })
+    const panel = wrapper.get('[aria-label="Codex 兼容性测试结果"]')
+    expect(panel.text()).toContain('Codex CLI 0.174.0')
+    expect(panel.text()).toContain('阶段：能力检测')
+    expect(panel.text()).toContain('缺少必要参数：--strict-config')
+    expect(panel.text()).not.toContain('版本不支持')
+  })
+
+  it('distinguishes provider errors from local preflight failures', async () => {
+    const wrapper = mount(ProviderAvailabilityPanel, {
+      props: {
+        provider, apiResult: null,
+        codexResult: result('codex', 'failed', {
+          codexDiagnostics: { stage: 'provider', missingCapabilities: [] },
+          httpStatus: 401,
+        }),
+        runningKind: null, disabled: false, cancelling: false,
+      },
+    })
+    expect(wrapper.text()).toContain('阶段：供应商请求')
+    expect(wrapper.get('[aria-label="Codex 兼容性测试结果"]').text()).toContain('HTTP 401')
+    await wrapper.setProps({ codexResult: result('codex', 'unsupported', {
+      codexDiagnostics: { stage: 'preflight', missingCapabilities: [] },
+    }) })
+    expect(wrapper.text()).toContain('阶段：安全预检')
+    expect(wrapper.text()).not.toContain('阶段：供应商请求')
   })
 
   it('opens the API request and response trace in a separate dialog', async () => {

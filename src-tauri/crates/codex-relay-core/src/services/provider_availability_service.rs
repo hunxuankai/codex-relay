@@ -6,20 +6,24 @@ use crate::infrastructure::codex_jsonl::{
     CodexJsonlFailure, parse_codex_jsonl, validate_codex_exit, validate_codex_stderr,
 };
 use crate::infrastructure::codex_preflight::{
-    CodexPreflightServer, PREFLIGHT_API_KEY, PreflightExpectation,
+    CodexPreflightFailure, CodexPreflightServer, PREFLIGHT_API_KEY, PreflightExpectation,
 };
 use crate::infrastructure::codex_process::{
     CodexProcessBackend, CodexProcessError, SystemCodexProcessBackend,
 };
+#[cfg(test)]
+use crate::infrastructure::codex_runner::CodexInvocation;
+#[cfg(not(test))]
+use crate::infrastructure::codex_runner::resolve_codex_executable;
 use crate::infrastructure::codex_runner::{
-    CodexInvocation, CodexInvocationOptions, CodexRunnerError, CodexTempLayout,
-    build_invocation_with_key_and_executable, check_managed_requirements,
-    default_managed_requirements_path, parse_codex_version, resolve_codex_executable,
-    write_model_catalog,
+    CodexInvocationOptions, CodexRunnerError, CodexTempLayout,
+    build_invocation_with_key_and_executable, check_codex_capabilities, check_managed_requirements,
+    default_managed_requirements_path, parse_codex_version, write_model_catalog,
 };
 use crate::infrastructure::provider_http::{self, ApiProbeError, ApiProbeFailure};
 use crate::models::provider_availability::{
-    ProviderAvailabilityResult, ProviderAvailabilityTarget, ProviderTestKind, ProviderTestStatus,
+    CodexTestDiagnostics, CodexTestStage, ProviderAvailabilityResult, ProviderAvailabilityTarget,
+    ProviderTestKind, ProviderTestStatus,
 };
 use crate::services::provider_service::ProviderService;
 use crate::services::settings_service::SettingsService;
@@ -45,6 +49,7 @@ pub(crate) struct CodexRuntimeVersion {
 pub(crate) trait CodexRuntime: Send + Sync {
     fn probe_version(
         &self,
+        layout: &CodexTempLayout,
         cancel: watch::Receiver<bool>,
     ) -> Pin<Box<dyn Future<Output = Result<CodexRuntimeVersion, CodexRunnerError>> + Send>>;
     fn process_backend(&self) -> Arc<dyn CodexProcessBackend>;
@@ -54,12 +59,16 @@ pub(crate) trait CodexRuntime: Send + Sync {
 #[derive(Clone)]
 pub(crate) struct SystemCodexRuntime {
     backend: Arc<dyn CodexProcessBackend>,
+    #[cfg(test)]
+    executable_override: Option<PathBuf>,
 }
 
 impl Default for SystemCodexRuntime {
     fn default() -> Self {
         Self {
             backend: Arc::new(SystemCodexProcessBackend::default()),
+            #[cfg(test)]
+            executable_override: None,
         }
     }
 }
@@ -67,23 +76,33 @@ impl Default for SystemCodexRuntime {
 impl CodexRuntime for SystemCodexRuntime {
     fn probe_version(
         &self,
+        layout: &CodexTempLayout,
         cancel: watch::Receiver<bool>,
     ) -> Pin<Box<dyn Future<Output = Result<CodexRuntimeVersion, CodexRunnerError>> + Send>> {
         let backend = Arc::clone(&self.backend);
+        #[cfg(not(test))]
+        let executable = resolve_codex_executable();
+        #[cfg(test)]
+        // 测试构建绝不从用户 PATH 回退到真实安装；官方用例必须显式注入临时二进制。
+        let executable = self
+            .executable_override
+            .clone()
+            .ok_or(CodexRunnerError::ExecutableUnavailable);
+        let invocation = executable
+            .as_ref()
+            .ok()
+            .map(|executable| layout.probe_invocation(executable, &["--version"]));
         Box::pin(async move {
-            let executable = resolve_codex_executable()?;
-            let invocation = CodexInvocation {
-                executable: executable.clone(),
-                args: vec!["--version".into()],
-                env: Vec::new(),
-                workdir: std::env::temp_dir(),
-            };
+            let executable = executable?;
+            let invocation = invocation.ok_or(CodexRunnerError::ExecutableUnavailable)?;
             let output = backend
                 .run(invocation, CODEX_VERSION_TIMEOUT, cancel)
                 .await
                 .map_err(map_process_error)?;
             validate_codex_exit(output.exit_code)
-                .map_err(|_| CodexRunnerError::UnsupportedVersion)?;
+                .map_err(|_| CodexRunnerError::VersionProbeFailed)?;
+            validate_codex_stderr(&output.stderr)
+                .map_err(|_| CodexRunnerError::VersionProbeFailed)?;
             let version = parse_codex_version(&output.stdout)?;
             Ok(CodexRuntimeVersion {
                 executable,
@@ -270,6 +289,7 @@ impl ProviderAvailabilityService {
                 tested_at: Utc::now().to_rfc3339(),
                 http_status: Some(report.http_status),
                 codex_version: None,
+                codex_diagnostics: None,
                 trace: Some(report.trace),
             },
             Err(error) => result_from_api_error(&target, started, error),
@@ -307,18 +327,6 @@ impl ProviderAvailabilityService {
         };
         let proxy = self.resolve_test_proxy(use_proxy)?;
 
-        let version = match self
-            .codex_runtime
-            .probe_version(active.cancel.clone())
-            .await
-        {
-            Ok(version) => version,
-            Err(error) => {
-                return Ok(result_from_codex_runner_error(
-                    &target, started, error, None,
-                ));
-            }
-        };
         if let Some(requirements) = self.codex_runtime.managed_requirements_path()
             && let Err(error) = check_managed_requirements(&requirements)
         {
@@ -326,10 +334,10 @@ impl ProviderAvailabilityService {
                 &target,
                 started,
                 error,
-                Some(version.version),
+                None,
+                CodexTestStage::Environment,
             ));
         }
-
         let layout = match CodexTempLayout::new() {
             Ok(layout) => layout,
             Err(error) => {
@@ -337,31 +345,96 @@ impl ProviderAvailabilityService {
                     &target,
                     started,
                     error,
-                    Some(version.version),
+                    None,
+                    CodexTestStage::Environment,
                 ));
             }
         };
-        let execution = self
-            .execute_codex(
+        let mut result = self
+            .test_codex_isolated(
                 &target,
-                &version,
+                started,
                 &layout,
                 proxy.as_deref(),
                 active.cancel.clone(),
             )
             .await;
-        let cleanup = layout.cleanup();
-        let execution = match cleanup {
-            Ok(()) => execution,
-            Err(error) => CodexExecutionOutcome::from_runner_error(error),
-        };
+        match layout.cleanup() {
+            Ok(()) => {
+                result.duration_ms = started.elapsed().as_millis() as u64;
+                Ok(result)
+            }
+            Err(error) => Ok(result_from_codex_runner_error(
+                &target,
+                started,
+                error,
+                result.codex_version,
+                CodexTestStage::Cleanup,
+            )),
+        }
+    }
 
-        Ok(result_from_codex_execution(
-            &target,
-            started,
-            Some(version.version),
-            execution,
-        ))
+    async fn test_codex_isolated(
+        &self,
+        target: &ProviderAvailabilityTarget,
+        started: Instant,
+        layout: &CodexTempLayout,
+        proxy: Option<&str>,
+        cancel: watch::Receiver<bool>,
+    ) -> ProviderAvailabilityResult {
+        if *cancel.borrow() {
+            return result_from_codex_runner_error(
+                target,
+                started,
+                CodexRunnerError::Cancelled,
+                None,
+                CodexTestStage::CliDetection,
+            );
+        }
+        let version = match self
+            .codex_runtime
+            .probe_version(layout, cancel.clone())
+            .await
+        {
+            Ok(version) => version,
+            Err(error) => {
+                return result_from_codex_runner_error(
+                    target,
+                    started,
+                    error,
+                    None,
+                    CodexTestStage::CliDetection,
+                );
+            }
+        };
+        let backend = self.codex_runtime.process_backend();
+        let invocation = layout.probe_invocation(&version.executable, &["exec", "--help"]);
+        let capability = match backend
+            .run(invocation, CODEX_VERSION_TIMEOUT, cancel.clone())
+            .await
+        {
+            Ok(output)
+                if output.exit_code == Some(0) && validate_codex_stderr(&output.stderr).is_ok() =>
+            {
+                check_codex_capabilities(&output.stdout)
+            }
+            Ok(_) => Err(CodexRunnerError::CapabilityProbeFailed),
+            Err(error) => Err(map_process_error(error)),
+        };
+        if let Err(error) = capability {
+            return result_from_codex_runner_error(
+                target,
+                started,
+                error,
+                Some(version.version),
+                CodexTestStage::Capabilities,
+            );
+        }
+        let mut stage = CodexTestStage::Environment;
+        let execution = self
+            .execute_codex(target, &version, layout, proxy, cancel, &mut stage)
+            .await;
+        result_from_codex_execution(target, started, Some(version.version), execution, stage)
     }
 
     fn resolve_test_proxy(&self, use_proxy: bool) -> Result<Option<String>, AppError> {
@@ -382,6 +455,7 @@ impl ProviderAvailabilityService {
         layout: &CodexTempLayout,
         proxy: Option<&str>,
         cancel: watch::Receiver<bool>,
+        stage: &mut CodexTestStage,
     ) -> CodexExecutionOutcome {
         if let Err(error) = write_model_catalog(layout.catalog_path(), &target.model) {
             return CodexExecutionOutcome::from_runner_error(error);
@@ -392,6 +466,10 @@ impl ProviderAvailabilityService {
         );
         let backend = self.codex_runtime.process_backend();
 
+        *stage = CodexTestStage::Preflight;
+        if *cancel.borrow() {
+            return CodexExecutionOutcome::cancelled();
+        }
         let preflight =
             match CodexPreflightServer::start(PreflightExpectation::new(target.model.clone())) {
                 Ok(server) => server,
@@ -415,6 +493,7 @@ impl ProviderAvailabilityService {
             Ok(invocation) => invocation,
             Err(_) => return CodexExecutionOutcome::preflight_failed(),
         };
+        let preflight_started = Instant::now();
         let preflight_process = backend
             .run(invocation, CODEX_PREFLIGHT_TIMEOUT, cancel.clone())
             .await;
@@ -422,21 +501,60 @@ impl ProviderAvailabilityService {
             Ok(output) => output,
             Err(error) => return CodexExecutionOutcome::from_process_error(error),
         };
-        let preflight_report = match tokio::task::spawn_blocking(move || {
-            preflight.wait(CODEX_PREFLIGHT_TIMEOUT)
-        })
-        .await
-        {
-            Ok(Ok(report)) => report,
-            _ => return CodexExecutionOutcome::preflight_failed(),
+        if *cancel.borrow() {
+            return CodexExecutionOutcome::cancelled();
+        }
+        // CLI 加载配置失败时不会发送请求；不能再等待完整预检超时。
+        let wait_timeout = if preflight_output.exit_code == Some(0) {
+            CODEX_PREFLIGHT_TIMEOUT.saturating_sub(preflight_started.elapsed())
+        } else {
+            std::time::Duration::from_millis(250)
         };
-        if let Some(outcome) = validate_codex_output(&preflight_output, false) {
-            return outcome;
+        let preflight_cancel = cancel.clone();
+        let report = tokio::task::spawn_blocking(move || {
+            preflight.wait_cancellable(wait_timeout, preflight_cancel)
+        })
+        .await;
+        match report {
+            Ok(Err(CodexPreflightFailure::Cancelled)) => return CodexExecutionOutcome::cancelled(),
+            Ok(Err(CodexPreflightFailure::Tools)) => {
+                return CodexExecutionOutcome::unsupported(
+                    "CODEX_PREFLIGHT_TOOLS_UNSUPPORTED",
+                    "安全预检发现未支持的工具集合。",
+                );
+            }
+            Ok(Ok(_)) => {}
+            Ok(Err(
+                CodexPreflightFailure::Method
+                | CodexPreflightFailure::Endpoint
+                | CodexPreflightFailure::Authorization
+                | CodexPreflightFailure::RequestTooLarge
+                | CodexPreflightFailure::RequestShape
+                | CodexPreflightFailure::Model,
+            )) => {
+                return CodexExecutionOutcome::unsupported(
+                    "CODEX_PREFLIGHT_REQUEST_UNSUPPORTED",
+                    "Codex 安全预检请求不符合方法、端点、认证、模型或格式要求。",
+                );
+            }
+            _ if preflight_output.exit_code != Some(0) => {
+                return CodexExecutionOutcome::unsupported(
+                    "CODEX_PREFLIGHT_CONFIG_REJECTED",
+                    "Codex 未能加载隔离测试配置或启动回合。",
+                );
+            }
+            _ => return CodexExecutionOutcome::preflight_failed(),
         }
-        if preflight_report.tool_names != vec!["update_plan".to_owned(), "view_image".to_owned()] {
-            return CodexExecutionOutcome::preflight_failed();
+        if validate_codex_output(&preflight_output, false).is_some() {
+            return CodexExecutionOutcome::unsupported(
+                "CODEX_PREFLIGHT_OUTPUT_UNSUPPORTED",
+                "Codex 安全预检输出未满足完整回合、协议或警告检查。",
+            );
         }
-
+        if *cancel.borrow() {
+            return CodexExecutionOutcome::cancelled();
+        }
+        *stage = CodexTestStage::Provider;
         let gateway = match CodexCompatibilityGateway::start(target.clone(), proxy).await {
             Ok(gateway) => gateway,
             Err(_) => return CodexExecutionOutcome::preflight_failed(),
@@ -460,7 +578,10 @@ impl ProviderAvailabilityService {
             Ok(invocation) => invocation,
             Err(_) => return CodexExecutionOutcome::preflight_failed(),
         };
-        let process = backend.run(invocation, CODEX_RUN_TIMEOUT, cancel).await;
+        let provider_started = Instant::now();
+        let process = backend
+            .run(invocation, CODEX_RUN_TIMEOUT, cancel.clone())
+            .await;
         let output = match process {
             Ok(output) => output,
             Err(error) => {
@@ -468,13 +589,34 @@ impl ProviderAvailabilityService {
                 return CodexExecutionOutcome::from_process_error(error);
             }
         };
-        let gateway_outcome = match gateway.wait(CODEX_RUN_TIMEOUT).await {
+        if *cancel.borrow() {
+            return CodexExecutionOutcome::cancelled();
+        }
+        let wait_timeout = if output.exit_code == Some(0) {
+            CODEX_RUN_TIMEOUT.saturating_sub(provider_started.elapsed())
+        } else {
+            std::time::Duration::from_millis(250)
+        };
+        let mut gateway_cancel = cancel.clone();
+        let gateway_result = tokio::select! {
+            result = gateway.wait(wait_timeout) => result,
+            _ = gateway_cancel.changed() => return CodexExecutionOutcome::cancelled(),
+        };
+        let gateway_outcome = match gateway_result {
             Ok(outcome) => outcome,
             Err(GatewayError::UpstreamNetwork) => {
                 return CodexExecutionOutcome::failed(
                     "CODEX_PROVIDER_NETWORK_FAILED",
                     "无法连接 Provider。",
                 );
+            }
+            Err(GatewayError::Timeout) if output.exit_code != Some(0) => {
+                return validate_codex_output(&output, true).unwrap_or_else(|| {
+                    CodexExecutionOutcome::failed(
+                        "CODEX_PROCESS_FAILED",
+                        "Codex 进程未完成供应商请求。",
+                    )
+                });
             }
             Err(GatewayError::Timeout) => {
                 return CodexExecutionOutcome::failed(
@@ -483,6 +625,12 @@ impl ProviderAvailabilityService {
                 );
             }
             Err(GatewayError::Cancelled) => return CodexExecutionOutcome::cancelled(),
+            Err(GatewayError::UpstreamInvalid) => {
+                return CodexExecutionOutcome::failed(
+                    "CODEX_PROVIDER_RESPONSE_INVALID",
+                    "Provider Responses 流格式无效或未完整结束。",
+                );
+            }
             Err(_) => {
                 return CodexExecutionOutcome::failed("CODEX_GATEWAY_FAILED", "兼容性转发层失败。");
             }
@@ -495,7 +643,12 @@ impl ProviderAvailabilityService {
                     "Codex 兼容性测试检测到工具调用，已安全阻止。",
                 );
             }
-            GatewayOutcome::RequestRejected => return CodexExecutionOutcome::preflight_failed(),
+            GatewayOutcome::RequestRejected => {
+                return CodexExecutionOutcome::unsupported(
+                    "CODEX_PROVIDER_REQUEST_REJECTED",
+                    "Codex 实际请求与安全预检契约不一致，已停止转发。",
+                );
+            }
             GatewayOutcome::UpstreamHttp(status) => {
                 return CodexExecutionOutcome::failed_with_http(
                     "CODEX_PROVIDER_HTTP_FAILED",
@@ -514,6 +667,7 @@ impl ProviderAvailabilityService {
         if let Some(outcome) = validate_codex_output(&output, true) {
             return outcome;
         }
+        *stage = CodexTestStage::Completed;
         CodexExecutionOutcome::Passed
     }
 }
@@ -530,6 +684,15 @@ enum CodexExecutionOutcome {
 }
 
 impl CodexExecutionOutcome {
+    fn unsupported(code: &'static str, message: &'static str) -> Self {
+        Self::Failed {
+            status: ProviderTestStatus::Unsupported,
+            code,
+            message,
+            http_status: None,
+        }
+    }
+
     fn failed(code: &'static str, message: &'static str) -> Self {
         Self::Failed {
             status: ProviderTestStatus::Failed,
@@ -597,12 +760,20 @@ impl CodexExecutionOutcome {
                 message: "未检测到 Codex CLI，无法运行兼容性测试。",
                 http_status: None,
             },
-            CodexRunnerError::UnsupportedVersion => Self::Failed {
+            CodexRunnerError::VersionProbeFailed => Self::Failed {
                 status: ProviderTestStatus::Unsupported,
-                code: "CODEX_VERSION_UNSUPPORTED",
-                message: "当前 Codex CLI 版本不支持安全兼容性测试。",
+                code: "CODEX_VERSION_PROBE_FAILED",
+                message: "无法识别 Codex CLI 版本，请检查 CLI 是否能正常启动。",
                 http_status: None,
             },
+            CodexRunnerError::MissingCapabilities(_) => Self::unsupported(
+                "CODEX_CAPABILITIES_MISSING",
+                "当前 Codex CLI 缺少兼容性测试所需能力。",
+            ),
+            CodexRunnerError::CapabilityProbeFailed => Self::unsupported(
+                "CODEX_CAPABILITY_PROBE_FAILED",
+                "无法读取 Codex CLI 能力，请检查 CLI 是否能正常启动。",
+            ),
             CodexRunnerError::ManagedConfig => Self::Failed {
                 status: ProviderTestStatus::Unsupported,
                 code: "CODEX_MANAGED_CONFIG_UNSUPPORTED",
@@ -697,13 +868,27 @@ fn result_from_codex_runner_error(
     started: Instant,
     error: CodexRunnerError,
     codex_version: Option<String>,
+    stage: CodexTestStage,
 ) -> ProviderAvailabilityResult {
-    result_from_codex_execution(
+    let missing = match &error {
+        CodexRunnerError::MissingCapabilities(flags) => {
+            flags.iter().map(|flag| (*flag).to_owned()).collect()
+        }
+        _ => Vec::new(),
+    };
+    let mut result = result_from_codex_execution(
         target,
         started,
         codex_version,
         CodexExecutionOutcome::from_runner_error(error),
-    )
+        stage,
+    );
+    result
+        .codex_diagnostics
+        .as_mut()
+        .unwrap()
+        .missing_capabilities = missing;
+    result
 }
 
 fn result_from_codex_execution(
@@ -711,6 +896,7 @@ fn result_from_codex_execution(
     started: Instant,
     codex_version: Option<String>,
     execution: CodexExecutionOutcome,
+    stage: CodexTestStage,
 ) -> ProviderAvailabilityResult {
     let (status, code, message, http_status) = match execution {
         CodexExecutionOutcome::Passed => (
@@ -737,6 +923,10 @@ fn result_from_codex_execution(
         tested_at: Utc::now().to_rfc3339(),
         http_status,
         codex_version,
+        codex_diagnostics: Some(CodexTestDiagnostics {
+            stage,
+            missing_capabilities: Vec::new(),
+        }),
         trace: None,
     }
 }
@@ -842,6 +1032,7 @@ fn result_from_api_error(
         tested_at: Utc::now().to_rfc3339(),
         http_status: observed_http_status.or(mapped_http_status),
         codex_version: None,
+        codex_diagnostics: None,
         trace,
     }
 }
@@ -864,6 +1055,10 @@ fn result_from_target_error(
         tested_at: Utc::now().to_rfc3339(),
         http_status: None,
         codex_version: None,
+        codex_diagnostics: (kind == ProviderTestKind::Codex).then_some(CodexTestDiagnostics {
+            stage: CodexTestStage::Environment,
+            missing_capabilities: Vec::new(),
+        }),
         trace: None,
     }
 }
@@ -904,13 +1099,14 @@ mod tests {
     impl CodexRuntime for FakeCodexRuntime {
         fn probe_version(
             &self,
+            _layout: &CodexTempLayout,
             _cancel: watch::Receiver<bool>,
         ) -> Pin<Box<dyn Future<Output = Result<CodexRuntimeVersion, CodexRunnerError>> + Send>>
         {
             let supported = self.supported;
             Box::pin(async move {
                 if !supported {
-                    return Err(CodexRunnerError::UnsupportedVersion);
+                    return Err(CodexRunnerError::VersionProbeFailed);
                 }
                 Ok(CodexRuntimeVersion {
                     executable: PathBuf::from(r"C:\fake\codex.exe"),
@@ -935,6 +1131,7 @@ mod tests {
     impl CodexRuntime for MissingCodexRuntime {
         fn probe_version(
             &self,
+            _layout: &CodexTempLayout,
             _cancel: watch::Receiver<bool>,
         ) -> Pin<Box<dyn Future<Output = Result<CodexRuntimeVersion, CodexRunnerError>> + Send>>
         {
@@ -953,6 +1150,9 @@ mod tests {
     #[derive(Default)]
     struct ScriptedCodexBackend {
         requests: AtomicUsize,
+        missing_capabilities: bool,
+        preflight_case: &'static str,
+        roots: Mutex<Vec<PathBuf>>,
     }
 
     impl CodexProcessBackend for ScriptedCodexBackend {
@@ -989,10 +1189,32 @@ mod tests {
                         .starts_with("CODEX_RELAY_PROVIDER_KEY_")
                 })
                 .map(|(_, value)| value.to_string_lossy().to_string());
-            self.requests.fetch_add(1, Ordering::SeqCst);
+            let is_help = invocation.args == ["exec", "--help"];
+            let missing_capabilities = self.missing_capabilities;
+            let preflight_case = self.preflight_case;
+            let is_preflight = key.as_deref() == Some(PREFLIGHT_API_KEY);
+            self.roots
+                .lock()
+                .unwrap()
+                .push(invocation.workdir.parent().unwrap().to_owned());
+            if !is_help {
+                self.requests.fetch_add(1, Ordering::SeqCst);
+            }
             Box::pin(async move {
                 if *cancel.borrow() {
                     return Err(CodexProcessError::Cancelled);
+                }
+                if is_help {
+                    let help = if missing_capabilities {
+                        "  --json\n"
+                    } else {
+                        "  --json\n  --strict-config\n  --ignore-user-config\n  --ignore-rules\n  --ephemeral\n  --sandbox\n  --skip-git-repo-check\n"
+                    };
+                    return Ok(crate::infrastructure::codex_process::CodexProcessOutput {
+                        exit_code: Some(0),
+                        stdout: help.as_bytes().to_vec(),
+                        stderr: Vec::new(),
+                    });
                 }
                 if is_version {
                     return Ok(crate::infrastructure::codex_process::CodexProcessOutput {
@@ -1001,11 +1223,38 @@ mod tests {
                         stderr: Vec::new(),
                     });
                 }
+                if !is_preflight && preflight_case == "provider_no_request" {
+                    return Ok(crate::infrastructure::codex_process::CodexProcessOutput {
+                        exit_code: Some(0),
+                        stdout: CODEX_JSONL_SUCCESS.as_bytes().to_vec(),
+                        stderr: Vec::new(),
+                    });
+                }
+                if is_preflight {
+                    match preflight_case {
+                        "timeout" => return Err(CodexProcessError::Timeout),
+                        "no_request" => {
+                            return Ok(crate::infrastructure::codex_process::CodexProcessOutput {
+                                exit_code: Some(0),
+                                stdout: CODEX_JSONL_SUCCESS.as_bytes().to_vec(),
+                                stderr: Vec::new(),
+                            });
+                        }
+                        "config_failure" => {
+                            return Ok(crate::infrastructure::codex_process::CodexProcessOutput {
+                                exit_code: Some(1),
+                                stdout: Vec::new(),
+                                stderr: b"rejected test configuration".to_vec(),
+                            });
+                        }
+                        _ => {}
+                    }
+                }
                 let base_url = base_url.ok_or(CodexProcessError::ProcessStart)?;
                 let key = key.ok_or(CodexProcessError::ProcessStart)?;
                 crate::infrastructure::rustls_provider::ensure_ring_crypto_provider()
                     .map_err(|_| CodexProcessError::ProcessStart)?;
-                let body = serde_json::to_vec(&serde_json::json!({
+                let mut document = serde_json::json!({
                     "model": "gpt-5.6-sol",
                     "input": [],
                     "tools": [
@@ -1013,8 +1262,13 @@ mod tests {
                         {"type":"function","name":"view_image"}
                     ],
                     "stream": true
-                }))
-                .map_err(|_| CodexProcessError::ProcessStart)?;
+                });
+                if is_preflight && preflight_case == "unknown_tools" {
+                    document["tools"] =
+                        serde_json::json!([{"type":"function","name":"future_tool"}]);
+                }
+                let body =
+                    serde_json::to_vec(&document).map_err(|_| CodexProcessError::ProcessStart)?;
                 let client = reqwest::Client::builder()
                     .redirect(reqwest::redirect::Policy::none())
                     .no_proxy()
@@ -1034,8 +1288,20 @@ mod tests {
                 if status == 200 {
                     Ok(crate::infrastructure::codex_process::CodexProcessOutput {
                         exit_code: Some(0),
-                        stdout: CODEX_JSONL_SUCCESS.as_bytes().to_vec(),
-                        stderr: Vec::new(),
+                        stdout: match preflight_case {
+                            "unknown_event" if is_preflight => {
+                                b"{\"type\":\"new.event\"}\n".to_vec()
+                            }
+                            "incomplete_output" if is_preflight => {
+                                b"{\"type\":\"thread.started\",\"thread_id\":\"test\"}\n".to_vec()
+                            }
+                            _ => CODEX_JSONL_SUCCESS.as_bytes().to_vec(),
+                        },
+                        stderr: if is_preflight && preflight_case == "warning" {
+                            b"unexpected warning".to_vec()
+                        } else {
+                            Vec::new()
+                        },
                     })
                 } else {
                     Ok(crate::infrastructure::codex_process::CodexProcessOutput {
@@ -1069,6 +1335,20 @@ mod tests {
             .await
             .map_err(|_| CodexProcessError::OutputRead)?;
         Ok(status)
+    }
+
+    #[tokio::test]
+    async fn test_runtime_never_falls_back_to_the_user_cli_installation() {
+        let layout = CodexTempLayout::new().unwrap();
+        let (_sender, cancel) = watch::channel(false);
+        let result = SystemCodexRuntime::default()
+            .probe_version(&layout, cancel)
+            .await;
+        assert!(matches!(
+            result,
+            Err(CodexRunnerError::ExecutableUnavailable)
+        ));
+        layout.cleanup().unwrap();
     }
 
     #[test]
@@ -1304,7 +1584,7 @@ mod tests {
         server.join().unwrap();
     }
 
-    fn write_provider_state(paths: &AppPaths, base_url: &str) {
+    pub(super) fn write_provider_state(paths: &AppPaths, base_url: &str) {
         fs::write(
             &paths.config_file,
             format!(
@@ -1440,6 +1720,213 @@ mod tests {
         upstream.join().unwrap();
     }
 
+    fn isolated_service(
+        backend: Arc<ScriptedCodexBackend>,
+    ) -> (tempfile::TempDir, ProviderAvailabilityService) {
+        let directory = tempfile::tempdir().unwrap();
+        let paths = AppPaths::for_test(
+            directory.path().join("codex"),
+            directory.path().join("relay"),
+        )
+        .unwrap();
+        fs::create_dir_all(&paths.codex_home).unwrap();
+        fs::create_dir_all(&paths.app_data_dir).unwrap();
+        write_provider_state(&paths, "http://127.0.0.1:9/v1");
+        let runtime = Arc::new(FakeCodexRuntime {
+            backend,
+            supported: true,
+            managed_requirements: None,
+        });
+        let service = ProviderAvailabilityService::with_codex_runtime(
+            ProviderService::new(paths.clone(), "test"),
+            SettingsService::new(paths),
+            "test",
+            runtime,
+        );
+        (directory, service)
+    }
+
+    #[tokio::test]
+    async fn preflight_failures_keep_stage_stop_before_provider_and_cleanup() {
+        for (case, code, status) in [
+            (
+                "unknown_tools",
+                "CODEX_PREFLIGHT_TOOLS_UNSUPPORTED",
+                ProviderTestStatus::Unsupported,
+            ),
+            (
+                "unknown_event",
+                "CODEX_PREFLIGHT_OUTPUT_UNSUPPORTED",
+                ProviderTestStatus::Unsupported,
+            ),
+            (
+                "incomplete_output",
+                "CODEX_PREFLIGHT_OUTPUT_UNSUPPORTED",
+                ProviderTestStatus::Unsupported,
+            ),
+            (
+                "warning",
+                "CODEX_PREFLIGHT_OUTPUT_UNSUPPORTED",
+                ProviderTestStatus::Unsupported,
+            ),
+            (
+                "config_failure",
+                "CODEX_PREFLIGHT_CONFIG_REJECTED",
+                ProviderTestStatus::Unsupported,
+            ),
+            ("timeout", "CODEX_TIMEOUT", ProviderTestStatus::Failed),
+        ] {
+            let backend = Arc::new(ScriptedCodexBackend {
+                preflight_case: case,
+                ..Default::default()
+            });
+            let (_directory, service) = isolated_service(backend.clone());
+            let result = service
+                .test_codex("provider-a", Uuid::new_v4(), false)
+                .await
+                .unwrap();
+            assert_eq!(result.code, code, "case={case}");
+            assert_eq!(result.status, status);
+            assert_eq!(
+                result.codex_diagnostics.as_ref().unwrap().stage,
+                CodexTestStage::Preflight
+            );
+            assert_eq!(result.codex_version.as_deref(), Some("0.144.4"));
+            assert_eq!(
+                backend.requests.load(Ordering::SeqCst),
+                1,
+                "不得运行 Provider 回合"
+            );
+            assert!(
+                backend
+                    .roots
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .all(|root| !root.exists())
+            );
+            assert!(service.registry.begin(Uuid::new_v4()).is_ok());
+        }
+    }
+
+    #[tokio::test]
+    async fn cancellation_during_preflight_report_wait_is_prompt_and_cleans_up() {
+        let backend = Arc::new(ScriptedCodexBackend {
+            preflight_case: "no_request",
+            ..Default::default()
+        });
+        let (_directory, service) = isolated_service(backend.clone());
+        let request_id = Uuid::new_v4();
+        let executing = service.clone();
+        let task =
+            tokio::spawn(
+                async move { executing.test_codex("provider-a", request_id, false).await },
+            );
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while backend.requests.load(Ordering::SeqCst) == 0 {
+            assert!(Instant::now() < deadline, "未进入预检");
+            tokio::task::yield_now().await;
+        }
+        assert!(service.cancel(request_id).unwrap());
+        let started = Instant::now();
+        let result = task.await.unwrap().unwrap();
+        assert_eq!(result.status, ProviderTestStatus::Cancelled);
+        assert!(started.elapsed() < Duration::from_secs(2));
+        assert_eq!(
+            result.codex_diagnostics.unwrap().stage,
+            CodexTestStage::Preflight
+        );
+        assert!(
+            backend
+                .roots
+                .lock()
+                .unwrap()
+                .iter()
+                .all(|root| !root.exists())
+        );
+    }
+
+    #[tokio::test]
+    async fn cancellation_during_gateway_report_wait_is_prompt_and_cleans_up() {
+        let backend = Arc::new(ScriptedCodexBackend {
+            preflight_case: "provider_no_request",
+            ..Default::default()
+        });
+        let (_directory, service) = isolated_service(backend.clone());
+        let request_id = Uuid::new_v4();
+        let executing = service.clone();
+        let task =
+            tokio::spawn(
+                async move { executing.test_codex("provider-a", request_id, false).await },
+            );
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while backend.requests.load(Ordering::SeqCst) < 2 {
+            assert!(Instant::now() < deadline, "未进入供应商阶段");
+            tokio::task::yield_now().await;
+        }
+        assert!(service.cancel(request_id).unwrap());
+        let result = tokio::time::timeout(Duration::from_secs(2), task)
+            .await
+            .expect("取消不能等待整段 gateway 超时")
+            .unwrap()
+            .unwrap();
+        assert_eq!(result.status, ProviderTestStatus::Cancelled);
+        assert_eq!(
+            result.codex_diagnostics.unwrap().stage,
+            CodexTestStage::Provider
+        );
+        assert!(
+            backend
+                .roots
+                .lock()
+                .unwrap()
+                .iter()
+                .all(|root| !root.exists())
+        );
+    }
+
+    #[tokio::test]
+    async fn missing_cli_capability_stops_before_preflight_and_preserves_version() {
+        let directory = tempfile::tempdir().unwrap();
+        let paths = AppPaths::for_test(
+            directory.path().join("codex"),
+            directory.path().join("relay"),
+        )
+        .unwrap();
+        fs::create_dir_all(&paths.codex_home).unwrap();
+        fs::create_dir_all(&paths.app_data_dir).unwrap();
+        write_provider_state(&paths, "http://127.0.0.1:9/v1");
+        let backend = Arc::new(ScriptedCodexBackend {
+            missing_capabilities: true,
+            ..Default::default()
+        });
+        let runtime = Arc::new(FakeCodexRuntime {
+            backend: Arc::clone(&backend),
+            supported: true,
+            managed_requirements: None,
+        });
+        let service = ProviderAvailabilityService::with_codex_runtime(
+            ProviderService::new(paths.clone(), "0.1.0"),
+            SettingsService::new(paths),
+            "0.1.0",
+            runtime,
+        );
+        let result = service
+            .test_codex("provider-a", Uuid::new_v4(), false)
+            .await
+            .unwrap();
+        assert_eq!(result.code, "CODEX_CAPABILITIES_MISSING");
+        let diagnostics = result.codex_diagnostics.as_ref().unwrap();
+        assert_eq!(diagnostics.stage, CodexTestStage::Capabilities);
+        assert!(
+            diagnostics
+                .missing_capabilities
+                .contains(&"--strict-config".to_owned())
+        );
+        assert_eq!(result.codex_version.as_deref(), Some("0.144.4"));
+        assert_eq!(backend.requests.load(Ordering::SeqCst), 0);
+    }
+
     #[tokio::test]
     async fn codex_version_and_managed_gates_fail_before_provider_contact() {
         let directory = tempfile::tempdir().unwrap();
@@ -1470,7 +1957,7 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(unsupported.status, ProviderTestStatus::Unsupported);
-        assert_eq!(unsupported.code, "CODEX_VERSION_UNSUPPORTED");
+        assert_eq!(unsupported.code, "CODEX_VERSION_PROBE_FAILED");
         assert_eq!(unsupported_backend.requests.load(Ordering::SeqCst), 0);
 
         let requirements = directory.path().join("requirements.toml");
@@ -1587,3 +2074,7 @@ mod tests {
         upstream.join().unwrap();
     }
 }
+
+#[cfg(all(test, windows))]
+#[path = "provider_availability_official_cli_tests.rs"]
+mod official_cli_tests;

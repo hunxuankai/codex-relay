@@ -5,6 +5,7 @@ import type { TagProps } from 'element-plus'
 import type { ProviderProfile } from '../types/provider'
 import type {
   ProviderAvailabilityResult,
+  CodexTestStage,
   ProviderTestKind,
   ProviderTestStatus,
 } from '../types/providerAvailability'
@@ -98,6 +99,21 @@ const statusPresentation: Record<
   unsupported: { label: '不支持', type: 'warning' },
   cancelled: { label: '已取消', type: 'info' },
 }
+
+const stageLabels: Record<CodexTestStage, string> = {
+  environment: '准备测试环境',
+  cliDetection: '检测 CLI',
+  capabilities: '能力检测',
+  preflight: '安全预检',
+  provider: '供应商请求',
+  cleanup: '清理测试环境',
+  completed: '已完成',
+}
+
+const codexStageLabel = computed(() => {
+  const stage = props.codexResult?.codexDiagnostics?.stage
+  return stage ? stageLabels[stage] : null
+})
 
 function statusLabel(status: ProviderTestStatus) {
   return statusPresentation[status].label
@@ -253,7 +269,7 @@ function blockedReason(
               <h3 id="codex-availability-title">Codex 兼容性</h3>
               <ElTag type="warning" effect="plain" size="small">高级</ElTag>
             </div>
-            <p>启动本机 Codex 并发送一次正常 Codex 回合，token 消耗和等待时间可能明显高于 API 测试。</p>
+            <p>先检测本机 Codex 能力并运行隔离安全预检，通过后发送一次正常 Codex 回合；token 消耗和等待时间可能明显高于 API 测试。</p>
           </div>
           <div
             v-if="codexResult"
@@ -271,8 +287,13 @@ function blockedReason(
               <span>模型 {{ codexResult.model }}</span>
               <span>{{ formatDuration(codexResult.durationMs) }}</span>
               <span>{{ formatTestedAt(codexResult.testedAt) }}</span>
-              <span v-if="codexResult.codexVersion">Codex {{ codexResult.codexVersion }}</span>
+              <span v-if="codexResult.codexVersion">Codex CLI {{ codexResult.codexVersion }}</span>
+              <span v-if="codexStageLabel">阶段：{{ codexStageLabel }}</span>
+              <span v-if="codexResult.httpStatus">HTTP {{ codexResult.httpStatus }}</span>
             </div>
+            <p v-if="codexResult.codexDiagnostics?.missingCapabilities.length" class="missing-capabilities">
+              缺少必要参数：{{ codexResult.codexDiagnostics.missingCapabilities.join('、') }}
+            </p>
           </div>
         </div>
         <ElButton
@@ -406,6 +427,12 @@ function blockedReason(
 
 .result-heading {
   align-items: flex-start;
+}
+
+.missing-capabilities {
+  margin: 0;
+  overflow-wrap: anywhere;
+  color: var(--text-secondary);
 }
 
 .result-metadata {

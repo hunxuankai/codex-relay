@@ -7,7 +7,6 @@ use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use tempfile::{Builder, TempDir};
 
-pub(crate) const SUPPORTED_CODEX_VERSION: &str = "0.144.4";
 const TEST_PROVIDER_ID: &str = "codex_relay_test";
 const TEST_PROMPT: &str =
     "Reply with exactly CODEX_RELAY_OK. Do not call tools or request permissions.";
@@ -30,6 +29,8 @@ const DISABLED_FEATURES: &[&str] = &[
     "tool_call_mcp_elicitation",
     "skill_mcp_dependency_install",
     "hooks",
+    "multi_agent",
+    "goals",
 ];
 const INHERITED_ENV_ALLOWLIST: &[&str] = &[
     "SYSTEMROOT",
@@ -37,14 +38,9 @@ const INHERITED_ENV_ALLOWLIST: &[&str] = &[
     "COMSPEC",
     "PATHEXT",
     "PATH",
+    "PROGRAMDATA",
     "TEMP",
     "TMP",
-    "HTTP_PROXY",
-    "HTTPS_PROXY",
-    "NO_PROXY",
-    "SSL_CERT_FILE",
-    "SSL_CERT_DIR",
-    "NODE_EXTRA_CA_CERTS",
 ];
 
 /// Codex 兼容性运行时的安全失败分类。
@@ -61,8 +57,12 @@ pub(crate) enum CodexRunnerError {
     CatalogInvalid,
     #[error("检测到系统 managed requirements")]
     ManagedConfig,
-    #[error("Codex CLI 版本不受支持")]
-    UnsupportedVersion,
+    #[error("无法识别 Codex CLI 版本")]
+    VersionProbeFailed,
+    #[error("Codex CLI 能力探测失败")]
+    CapabilityProbeFailed,
+    #[error("Codex CLI 缺少必要参数")]
+    MissingCapabilities(Vec<&'static str>),
     #[error("Codex CLI 不可用")]
     ExecutableUnavailable,
     #[error("Codex 进程启动失败")]
@@ -107,7 +107,21 @@ impl CodexTempLayout {
         let sqlite_home = root.path().join("sqlite");
         let workdir = root.path().join("work");
         let catalog_path = root.path().join("model-catalog.json");
-        for directory in [&home, &sqlite_home, &workdir] {
+        let profile = root.path().join("profile");
+        let local = profile.join("AppData/Local");
+        let roaming = profile.join("AppData/Roaming");
+        let temp = root.path().join("tmp");
+        let relay = root.path().join("relay");
+        for directory in [
+            &home,
+            &sqlite_home,
+            &workdir,
+            &profile,
+            &local,
+            &roaming,
+            &temp,
+            &relay,
+        ] {
             fs::create_dir_all(directory).map_err(|_| CodexRunnerError::TempIo)?;
         }
 
@@ -139,6 +153,16 @@ impl CodexTempLayout {
 
     pub(crate) fn catalog_path(&self) -> &Path {
         &self.catalog_path
+    }
+
+    pub(crate) fn probe_invocation(&self, executable: &Path, args: &[&str]) -> CodexInvocation {
+        CodexInvocation {
+            executable: executable.to_owned(),
+            args: args.iter().map(OsString::from).collect(),
+            env: isolated_environment(self.home(), self.sqlite_home()),
+            workdir: self.workdir().to_owned(),
+            stdin: None,
+        }
     }
 
     pub(crate) fn cleanup(self) -> Result<(), CodexRunnerError> {
@@ -262,6 +286,7 @@ pub(crate) struct CodexInvocation {
     pub(crate) args: Vec<OsString>,
     pub(crate) env: Vec<(OsString, OsString)>,
     pub(crate) workdir: PathBuf,
+    pub(crate) stdin: Option<Vec<u8>>,
 }
 
 pub(crate) struct CodexInvocationOptions<'a> {
@@ -284,28 +309,74 @@ impl fmt::Debug for CodexInvocation {
         formatter
             .debug_struct("CodexInvocation")
             .field("executable", &self.executable)
-            .field("args", &self.args)
+            .field("arg_count", &self.args.len())
+            .field("stdin_len", &self.stdin.as_ref().map(Vec::len))
             .field("env_names", &env_names)
             .field("workdir", &self.workdir)
             .finish()
     }
 }
 
-pub(crate) fn is_supported_codex_version(version: &str) -> bool {
-    matches!(version.trim(), "0.144.4" | "codex-cli 0.144.4")
+/// 版本仅用于诊断；是否支持由参数能力和实际预检决定。
+pub(crate) fn parse_codex_version(stdout: &[u8]) -> Result<String, CodexRunnerError> {
+    let text = std::str::from_utf8(stdout).map_err(|_| CodexRunnerError::VersionProbeFailed)?;
+    let value = text
+        .trim()
+        .strip_prefix("codex-cli ")
+        .unwrap_or(text.trim());
+    if value.is_empty()
+        || value.len() > 64
+        || !value
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b".-+".contains(&byte))
+    {
+        return Err(CodexRunnerError::VersionProbeFailed);
+    }
+    let core = value.split(['-', '+']).next().unwrap_or_default();
+    let parts = core.split('.').collect::<Vec<_>>();
+    if parts.len() != 3
+        || parts.iter().any(|part| {
+            part.is_empty() || part.len() > 8 || !part.bytes().all(|byte| byte.is_ascii_digit())
+        })
+    {
+        return Err(CodexRunnerError::VersionProbeFailed);
+    }
+    Ok(value.to_owned())
 }
 
-pub(crate) fn parse_codex_version(stdout: &[u8]) -> Result<String, CodexRunnerError> {
-    let text = std::str::from_utf8(stdout).map_err(|_| CodexRunnerError::UnsupportedVersion)?;
-    let version = text
+pub(crate) fn check_codex_capabilities(stdout: &[u8]) -> Result<(), CodexRunnerError> {
+    const REQUIRED: &[&str] = &[
+        "--json",
+        "--strict-config",
+        "--ignore-user-config",
+        "--ignore-rules",
+        "--ephemeral",
+        "--sandbox",
+        "--skip-git-repo-check",
+    ];
+    let text = std::str::from_utf8(stdout).map_err(|_| CodexRunnerError::CapabilityProbeFailed)?;
+    if text.trim().is_empty() {
+        return Err(CodexRunnerError::CapabilityProbeFailed);
+    }
+    let options = text
         .lines()
-        .map(str::trim)
-        .find(|line| !line.is_empty())
-        .ok_or(CodexRunnerError::UnsupportedVersion)?;
-    if is_supported_codex_version(version) {
-        Ok(SUPPORTED_CODEX_VERSION.to_owned())
+        .map(str::trim_start)
+        .filter(|line| line.starts_with('-'))
+        .flat_map(|line| {
+            line.split_whitespace()
+                .take_while(|token| token.starts_with('-'))
+        })
+        .map(|token| token.trim_end_matches(','))
+        .collect::<Vec<_>>();
+    let missing = REQUIRED
+        .iter()
+        .copied()
+        .filter(|required| !options.contains(required))
+        .collect::<Vec<_>>();
+    if missing.is_empty() {
+        Ok(())
     } else {
-        Err(CodexRunnerError::UnsupportedVersion)
+        Err(CodexRunnerError::MissingCapabilities(missing))
     }
 }
 
@@ -323,6 +394,7 @@ pub(crate) fn resolve_codex_executable_from_paths(
     Err(CodexRunnerError::ExecutableUnavailable)
 }
 
+#[cfg(not(test))]
 pub(crate) fn resolve_codex_executable() -> Result<PathBuf, CodexRunnerError> {
     let path = std::env::var_os("PATH").ok_or(CodexRunnerError::ExecutableUnavailable)?;
     resolve_codex_executable_from_paths(std::env::split_paths(&path))
@@ -424,6 +496,14 @@ pub(crate) fn build_invocation_with_key_and_executable(
         ),
         ("web_search", toml_string("disabled")),
         ("mcp_servers", "{}".to_owned()),
+        (
+            "model_providers.codex_relay_test.request_max_retries",
+            "0".to_owned(),
+        ),
+        (
+            "model_providers.codex_relay_test.stream_max_retries",
+            "0".to_owned(),
+        ),
     ] {
         args.push(OsString::from("-c"));
         args.push(OsString::from(format!("{key}={value}")));
@@ -432,24 +512,37 @@ pub(crate) fn build_invocation_with_key_and_executable(
         args.push(OsString::from("-c"));
         args.push(OsString::from(format!("features.{feature}=false")));
     }
-    args.push(OsString::from(TEST_PROMPT));
+    args.push(OsString::from("-"));
+    let mut env = isolated_environment(codex_home, sqlite_home);
+    env.push((OsString::from(key_env), OsString::from(key_value)));
 
     Ok(CodexInvocation {
         executable: executable.to_owned(),
         args,
-        env: vec![
-            (
-                OsString::from("CODEX_HOME"),
-                codex_home.as_os_str().to_owned(),
-            ),
-            (
-                OsString::from("CODEX_SQLITE_HOME"),
-                sqlite_home.as_os_str().to_owned(),
-            ),
-            (OsString::from(key_env), OsString::from(key_value)),
-        ],
+        env,
+        stdin: Some(TEST_PROMPT.as_bytes().to_vec()),
         workdir: workdir.to_owned(),
     })
+}
+
+fn isolated_environment(codex_home: &Path, sqlite_home: &Path) -> Vec<(OsString, OsString)> {
+    let root = codex_home.parent().unwrap_or(codex_home);
+    let profile = root.join("profile");
+    [
+        ("CODEX_HOME", codex_home.to_owned()),
+        ("CODEX_SQLITE_HOME", sqlite_home.to_owned()),
+        ("HOME", profile.clone()),
+        ("USERPROFILE", profile.clone()),
+        ("APPDATA", profile.join("AppData/Roaming")),
+        ("LOCALAPPDATA", profile.join("AppData/Local")),
+        ("TEMP", root.join("tmp")),
+        ("TMP", root.join("tmp")),
+        ("CODEX_RELAY_CODEX_HOME", codex_home.to_owned()),
+        ("CODEX_RELAY_APP_DATA_DIR", root.join("relay")),
+    ]
+    .into_iter()
+    .map(|(name, path)| (OsString::from(name), path.into_os_string()))
+    .collect()
 }
 
 pub(crate) fn filter_inherited_environment<I>(entries: I) -> Vec<(OsString, OsString)>
@@ -489,7 +582,14 @@ pub(crate) fn model_catalog_json(model: &str) -> Result<Value, String> {
             "apply_patch_tool_type": null,
             "visibility": "list",
             "supported_in_api": true,
-            "priority": 1
+            "priority": 1,
+            "base_instructions": "Reply with CODEX_RELAY_OK. Do not call tools.",
+            "supports_reasoning_summaries": false,
+            "supports_reasoning_summary_parameter": false,
+            "support_verbosity": false,
+            "supports_parallel_tool_calls": false,
+            "truncation_policy": {"mode": "bytes", "limit": 10000},
+            "experimental_supported_tools": []
         }]
     }))
 }
@@ -505,23 +605,51 @@ mod tests {
     use std::path::Path;
 
     #[test]
-    fn only_the_experimentally_verified_cli_version_is_supported() {
-        assert!(is_supported_codex_version("codex-cli 0.144.4"));
-        assert!(!is_supported_codex_version("codex-cli 0.145.0"));
-        assert!(!is_supported_codex_version("codex-cli 0.144.3"));
-        assert!(!is_supported_codex_version("unexpected"));
+    fn version_parsing_accepts_new_releases_without_approving_their_capabilities() {
+        for (output, expected) in [
+            ("codex-cli 0.144.4\n", "0.144.4"),
+            ("codex-cli 0.174.0\n", "0.174.0"),
+            ("codex-cli 1.2.3-alpha.4\n", "1.2.3-alpha.4"),
+        ] {
+            assert_eq!(parse_codex_version(output.as_bytes()).unwrap(), expected);
+        }
+        for output in [
+            "",
+            "unexpected",
+            "codex-cli 0.174.0 extra",
+            "codex-cli 0.174.0\nsecret",
+            "codex-cli test-key-probe-not-real",
+        ] {
+            assert!(parse_codex_version(output.as_bytes()).is_err());
+        }
     }
 
     #[test]
-    fn version_probe_is_exact_and_executable_resolution_returns_absolute_path() {
-        assert_eq!(
-            parse_codex_version(b"codex-cli 0.144.4\n").unwrap(),
-            SUPPORTED_CODEX_VERSION
+    fn capability_probe_matches_option_definitions_not_mentions_or_prefixes() {
+        let help = "Options:\n      --json\n      --strict-config\n      --ignore-user-config\n      --ignore-rules\n      --ephemeral\n  -s, --sandbox <POLICY>\n      --skip-git-repo-check\n";
+        assert_eq!(check_codex_capabilities(help.as_bytes()), Ok(()));
+        let misleading = help.replace(
+            "      --strict-config\n",
+            "      --strict-config-extra\nDescription mentions --strict-config\n",
         );
         assert_eq!(
-            parse_codex_version(b"codex-cli 0.145.0\n").unwrap_err(),
-            CodexRunnerError::UnsupportedVersion
+            check_codex_capabilities(misleading.as_bytes()),
+            Err(CodexRunnerError::MissingCapabilities(vec![
+                "--strict-config"
+            ]))
         );
+        assert_eq!(
+            check_codex_capabilities(b""),
+            Err(CodexRunnerError::CapabilityProbeFailed)
+        );
+        assert_eq!(
+            check_codex_capabilities(&[255]),
+            Err(CodexRunnerError::CapabilityProbeFailed)
+        );
+    }
+
+    #[test]
+    fn executable_resolution_returns_absolute_path() {
         let directory = tempfile::tempdir().unwrap();
         let executable = directory.path().join("codex.exe");
         std::fs::write(&executable, b"fake").unwrap();
@@ -556,11 +684,35 @@ mod tests {
             .collect::<Vec<_>>();
 
         assert!(!debug.contains("test-key-target-not-real"));
+        assert_eq!(invocation.stdin.as_deref(), Some(TEST_PROMPT.as_bytes()));
+        assert!(!debug.contains(TEST_PROMPT));
         assert!(args.iter().any(|arg| arg == "--ignore-user-config"));
         assert!(args.iter().any(|arg| arg == "--ignore-rules"));
         assert!(args.iter().any(|arg| arg == "--ephemeral"));
         assert!(args.iter().any(|arg| arg == "--strict-config"));
         assert!(args.iter().any(|arg| arg == "--json"));
+        assert_eq!(args.last().map(String::as_str), Some("-"));
+        for setting in [
+            "features.multi_agent=false",
+            "features.goals=false",
+            "model_providers.codex_relay_test.request_max_retries=0",
+            "model_providers.codex_relay_test.stream_max_retries=0",
+        ] {
+            assert!(args.iter().any(|arg| arg == setting), "missing {setting}");
+        }
+        for name in [
+            "HOME",
+            "USERPROFILE",
+            "LOCALAPPDATA",
+            "APPDATA",
+            "TEMP",
+            "TMP",
+        ] {
+            assert!(
+                invocation.env.iter().any(|(key, _)| key == name),
+                "missing {name}"
+            );
+        }
         assert!(args.iter().any(|arg| arg == "mcp_servers={}"));
         assert!(args.iter().any(|arg| arg == "web_search=\"disabled\""));
         assert!(
@@ -601,7 +753,7 @@ mod tests {
             .map(|(name, _)| name.to_string_lossy().to_string())
             .collect::<Vec<_>>();
 
-        assert_eq!(names, vec!["PATH", "HTTPS_PROXY"]);
+        assert_eq!(names, vec!["PATH"]);
         assert!(!format!("{filtered:?}").contains("test-key-must-not-pass-not-real"));
     }
 
@@ -614,6 +766,11 @@ mod tests {
         assert_eq!(model["input_modalities"], serde_json::json!(["text"]));
         assert_eq!(model["shell_type"], "disabled");
         assert!(model["apply_patch_tool_type"].is_null());
+        assert!(model["base_instructions"].is_string());
+        assert_eq!(model["support_verbosity"], false);
+        assert_eq!(model["supports_parallel_tool_calls"], false);
+        assert_eq!(model["truncation_policy"]["mode"], "bytes");
+        assert_eq!(model["experimental_supported_tools"], serde_json::json!([]));
     }
 
     #[test]

@@ -361,7 +361,7 @@ Codex CLI 缺失或超时属于警告，不阻止 Provider 管理；配置损坏
 Provider 详情提供两种彼此独立的显式测试，结果只保存在本次前端会话内；Provider 文件指纹发生变化后，旧结果会失效，不写入 Provider DTO、应用数据、日志或通知。
 
 - **API 可用性测试**：通过 Relay 网络边界向当前 Provider 发送一次无工具、非流式、最多 16 个输出 token 的最小 Responses 请求，确认 Base URL、Bearer 认证、当前偏好模型和 Responses 完成格式。它通常只产生少量 token 费用，不代表 Codex CLI 一定兼容。
-- **Codex 兼容性测试**：高级入口会先要求确认，然后在独立临时状态中启动受安全门禁的本机 Codex，向 Provider 发送一次正常 Codex 回合。它可能消耗更多 token、等待更久；不会修改当前 `config.toml` 或 `auth.json`。不支持的 Codex 版本、managed requirements 或工具能力漂移会在联系真实 Provider 前停止。
+- **Codex 兼容性测试**：高级入口会先要求确认，然后在独立临时状态中启动受安全门禁的本机 Codex，向 Provider 发送一次正常 Codex 回合。它可能消耗更多 token、等待更久；不会修改当前 `config.toml` 或 `auth.json`。测试按必要能力和实际隔离预检决定是否可运行，不限定单一 CLI 版本；缺少能力、managed requirements 或未知工具会在联系真实 Provider 前停止。结果显示检测到的 CLI 版本、结束阶段及缺失参数，方便区分本机预检与供应商失败。
 - 两种测试都要求目标 Provider 的命名地址、命名密钥和模型偏好配置完整；测试使用各自当前选择，但成功、失败或取消都不会改变选择。测试期间只允许一个 Provider 测试，界面可取消正在运行的测试。
 - 点击 API 测试后“请求与响应”弹窗立即打开；请求和响应区域在测试过程中分别显示 loading，trace 返回后原位更新为实际 `POST` 地址、请求 JSON、HTTP 状态和最多 256 KiB 的响应正文，超限时明确标记截断。弹窗支持 Escape、点击遮罩和关闭按钮，关闭后可从结果卡片再次打开；未形成 trace 或取消时不会伪造请求/响应。详情不显示 Header、API Key 或代理地址，若响应意外回显当前密钥会在 Rust 边界移除。Codex 兼容性结果仍只显示安全摘要；两类结果都不会记录命令行或临时路径。
 

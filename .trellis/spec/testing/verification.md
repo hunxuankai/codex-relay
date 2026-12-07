@@ -87,3 +87,15 @@ npx vitest run src/components/Target.test.ts
 | 已签名 | 签名工具和时间戳验证输出 |
 
 旧验证报告的时间戳、哈希和某次成功结果不是未来完成声明的证据，只保留在 Git 历史。
+
+## 本机资源不足时的等价全量检查
+
+- 先保留原始失败并单独复核；不得把 worker RPC 超时算成业务断言通过。
+- 若低可用内存导致既有4 worker测试争用，可在本轮验证命令使用 `--maxWorkers=1` 并设置
+  `CARGO_BUILD_JOBS=2`，依次执行 Trellis、两套 TypeScript 类型检查、两套完整 Vitest、依赖图、
+  fmt、workspace Clippy 和全部 Rust tests。默认项目并发配置不改，报告明确“等价串行全量”与原始失败。
+- 外层测试预算应覆盖其已声明的子进程预算：`release-request.test.ts` 的同步 PowerShell 子进程
+  为20秒，因此测试外层同为20秒；保留 SECRET_DETECTED、非零退出及未生成输出三项断言。
+- `release-console-structure.test.ts` 的便携EXE包装用例含短路径探测与PowerShell包装两次原生命令，
+  分别设置10/20秒硬上限，外层测试30秒；继续核对返回码、实际文件字节、绝对路径和SHA-256，
+  不把超时放宽扩展到生产发布流程或全部测试。

@@ -92,7 +92,7 @@ defineEmits<{
           点击遮罩或关闭按钮关闭，并可从结果卡片再次打开；不显示 Header、API Key 或代理地址。
         </li>
         <li>
-          <strong>Codex 兼容性测试</strong>：启动本机 Codex 并发送一次正常 Codex 回合，
+          <strong>Codex 兼容性测试</strong>：先检测本机 CLI 能力并运行隔离安全预检，通过后发送一次正常 Codex 回合；不按固定版本号限制，结果会显示检测版本与结束阶段。
           会比 API 测试消耗更多 token 并等待更久；测试不会修改当前 config.toml 或 auth.json。
         </li>
         <li>测试结果只保存在本次会话内；Provider 配置发生变化后，旧结果会失效，也不会写入日志或应用数据。</li>
