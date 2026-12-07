@@ -1070,7 +1070,7 @@ npm run build
 - `npm run build:release-console`：枚举新交付 EXE，并核对源/目标大小与 SHA-256 一致。
 - Windows 真实回归：使用成对安全 Relay 路径从新交付位置隐藏启动控制台；保持该 PID 运行时依次执行
   `npm run build:frontend` 与 `npm run build`，断言均退出 0、控制台仍存活，再只关闭本轮 PID。
-- 提交前运行 `npm run check`、`git diff --check` 和 Git 忽略/秘密审计。
+- 日常修改按 `../testing/verification.md` 选择受影响范围，执行 `git diff --check` 和相关 Git 忽略/秘密审计；实际准备发布候选时继续执行本指南第4节的全量门禁。
 
 #### 7. 错误与正确做法
 
@@ -1203,7 +1203,7 @@ ReleaseLogStore::append(entry)
 - Application/command 测试：snapshot、游标分页、channel 断开仍落盘、失败事件顺序和 camelCase。
 - Vue 测试：最新页替换、历史阅读、100,000 条有界 reducer、旧响应失效、复制与键盘滚动；并在
   900x620、600x760、浅色和深色下观察固定布局与横向溢出。
-- 完成前使用成对安全 Relay 覆盖运行 `npm run check`，并实际运行 `npm run build:release-console`。
+- 本功能开发使用成对安全 Relay 覆盖验证上述日志/进程/前后端范围；需要交付控制台产物时实际运行 `npm run build:release-console`。普通提交按 `../testing/verification.md` 选择范围；实际发布候选仍执行第4节全量门禁。
 
 #### 7. 错误与正确做法
 

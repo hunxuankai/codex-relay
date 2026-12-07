@@ -170,7 +170,7 @@ pub fn serialize_store(store: &ProviderPreferenceStore) -> Result<Vec<u8>, AppEr
 - 公共 Provider 流程覆盖目录完整五档、逐档保存、非法输入后的四文件字节不变。
 - 旧 v4 文件覆盖只读加载、备份数量不变、显式事务持久化、认证保留和备份恢复原字节。
 - 模块测试覆盖未选中的 Astra、其他有效字段保留、严格序列化、其他非法组合拒绝，以及规范化后的幂等加载。
-- 测试使用 `tempfile` / `AppPaths::for_test`；提交前执行路径安全和完整 `npm run check`。
+- 测试使用 `tempfile` / `AppPaths::for_test`；执行路径安全、模型偏好/Provider 工作流及直接消费者回归。其余检查按 `../testing/verification.md` 选择，提交不自动触发全仓测试。
 
 ### 7. 错误与正确做法
 

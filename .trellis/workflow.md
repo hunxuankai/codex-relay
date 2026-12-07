@@ -277,7 +277,7 @@ Inline 模式下不要派发 implement/check 子 Agent。
 - 3.4 提交改动 `[required · once]`
 - 3.5 收尾并推送 `[required · once]`
 
-> 注意：步骤 3.1 已并入 2.2（最后一轮全范围检查）和 3.4（提交前导检查）。保留编号稳定，避免破坏外部引用。
+> 注意：步骤 3.1 已并入 2.2（最后一轮受影响范围检查）和 3.4（提交前导检查）。保留编号稳定，避免破坏外部引用。
 
 <!-- 逐轮路标：status='completed' 时显示。
      当前在正常流程中无法触发：cmd_archive 在同一次调用中写入
@@ -670,10 +670,11 @@ Check Agent 的工作：
 
 [/codex-inline]
 
-**最终检查（Phase 3.4 提交前）**：任务最后一次 2.2 必须覆盖全范围，不能只检查
-最新实施批次。使用 `python ./.trellis/scripts/get_context.py --mode packages`
-列出所有受影响的包，再加载每个包规范索引中的质量检查章节。这样可以发现迭代
-中途局部 2.2 无法发现的跨层/多包问题。
+**最终检查（Phase 3.4 提交前）**：审查本任务全部改动及受影响范围，不能只看最新批次；
+这不等于运行全仓所有测试。按 `.trellis/spec/testing/verification.md` 选择最低充分检查、
+复用仍有效的成功证据；提交、推送和归档本身不触发全量，扩大范围须说明具体风险。
+使用 `python ./.trellis/scripts/get_context.py --mode packages` 找到受影响包，加载其规范
+索引并核对跨层契约；纯文档变更只做相关内容、引用和解析检查。
 
 #### 2.3 回滚 `[on demand]`
 

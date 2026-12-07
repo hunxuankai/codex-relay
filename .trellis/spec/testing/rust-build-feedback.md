@@ -8,7 +8,7 @@
   集成测试，或启动完整 Tauri 开发应用。
 - 目标是避免同一源码变化同时触发 Tauri watcher 与手动 Cargo、避免随机 target 冷编译，并防止
   重复 TLS provider 扩大依赖图。
-- 快速入口只用于行为切片；提交前仍必须运行完整 `npm run check`。
+- 快速入口可作为局部任务的最终验证；提交前按 [验证范围规则](verification.md) 核对影响范围与证据，不默认运行全仓检查。
 
 ### 2. 签名
 
@@ -77,7 +77,7 @@ scripts/check-rust-dependency-graph.ps1
 ### 5. 良好/基线/错误用例
 
 - 良好：Rust TDD 使用 `dev:safe:no-watch` 加 `test:rust:lib -- provider_http`，只编译/链接 core
-  test target，完成后再运行 workspace 完整检查。
+  test target；最终只补受影响 package 的静态检查和消费者回归，触发全量条件时才扩大到 workspace/全仓。
 - 良好：纯 Vue 修改只运行 `dev:frontend`，不启动 Rust watcher。
 - 基线：没有开发应用时直接运行快速 Rust 测试，门禁静默通过。
 - 错误：每个任务创建带随机后缀的 `CARGO_TARGET_DIR`，把缓存命中变成完整冷编译。
@@ -93,7 +93,7 @@ scripts/check-rust-dependency-graph.ps1
 - `test:rust-deps`：合成 core 依赖图断言出现 Tauri 失败、无 Tauri 通过。
 - `check:rust:deps`：真实 Cargo feature 图不含 `aws-lc-sys` 且含 ring，core 真实依赖树不含 Tauri。
 - Provider HTTP/gateway tests：断言 Client 可构造，代理、认证、JSON、SSE、重定向与错误分类不变。
-- 完成前运行 path safety、provider workflow 和 `npm run check`；报告区分编译时间与测试执行时间。
+- 按受影响范围运行 path safety、provider workflow 等必要专项与相关包检查；全仓门禁按 [验证范围规则](verification.md) 触发。报告区分编译与测试执行时间。
 
 Provider 编译反馈基准必须至少连续 3 次更新时间戳但不改源码内容，再运行完整快速 npm 入口；
 每次墙钟和 Cargo 编译/链接时间都要记录。只报告缓存命中或第一次新 package 冷生成不能证明稳定
@@ -217,8 +217,8 @@ npm run test:rust:lib -- provider_http
   偶然缓存命中。
 - release-console `process_backend_persists_safe_output_before_the_command_completes` 在相关修复时连续
   运行至少 3 次，并运行完整 `local_verification` 集成套件。
-- 完成前运行 `npm run check`；GitHub Actions 的冷 runner 也必须通过当前完整 core 测试后才能
-  进入 Draft 构建。
+- 进程边界改动完成前覆盖 core/release-console 的直接调用方、进程与路径安全专项；全仓检查按
+  [验证范围规则](verification.md) 触发。GitHub 发布 Actions 仍须通过既有全量门禁后进入 Draft 构建。
 
 ### 7. 错误与正确做法
 

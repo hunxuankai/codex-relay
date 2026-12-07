@@ -82,7 +82,7 @@ codex:
 - 复杂任务在 `task.py start` 前必须有 `prd.md`、`design.md` 和 `implement.md`。
 - 自动创建任务或进入规划不自动等于批准实施；必须确认用户已明确要求或批准实施。
 - 工作开始、每个阶段和暂停前更新 `implement.md`。
-- 提交前执行 Trellis check、完整验证和 spec 更新判断；完成本任务全部相关提交后再执行最终 push 并验证远端状态。
+- 提交前执行 Trellis check，按 `../testing/verification.md` 覆盖本任务全部受影响范围并复核可复用证据，完成 spec 更新判断；提交/归档不自动触发全量。全部相关提交完成后再执行最终 push 并验证远端状态。
 
 ## 用户提交与推送授权
 
