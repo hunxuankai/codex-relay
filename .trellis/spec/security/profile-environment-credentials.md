@@ -28,6 +28,9 @@ CLI Profile 发现、Key 状态/编辑/转换、连接档案关联与同步、�
 - 两种方式均只管理已支持的自定义 Responses Provider。其他主认证、认证 Header、受管或不确定组合继续安全只读。
 - 新建模型组默认 Token，用户可选 env；已有入口或组复用保留原方式。关联表单显式保存认证方式，档案是共享 Key 权威来源。
   已关联入口始终 `connectionManaged`，独立 prepare/save 不得绕过档案。偏好损坏不得降级成未关联可编辑。
+- CLI 关联表单未编辑时以 `keyStatus.authMode`（实际扫描结果）回填，缺失才使用 `binding.authMode`，两者均缺失才默认 Token；
+  旧绑定不能覆盖已识别的实际方式。扫描或关联刷新不得清空 `dirty` 或覆盖草稿，只有目标/关联类型切换才重新初始化。
+  读取不触发认证转换或存储修复，显式保存仍经过后端指纹与冲突保护；全局关联不提交 CLI 方式。
 - 普通列表只显示安全名称、主机、状态与变量名。未关联入口只在默认层同 ID 供应商中按实际值精确匹配命名 Key；
   关联入口按档案引用并核对实际凭据。来源不可读或不匹配返回无名称，不猜当前选择/其他终端/`auth.json`。
 - 五分钟单次编辑 token 绑定 Profile、模式、Provider、目录配置指纹、目标文件/凭据基线和展示过的 Key ID。
@@ -55,6 +58,7 @@ CLI Profile 发现、Key 状态/编辑/转换、连接档案关联与同步、�
 | 已关联，或 prepare 后新建关联 | `PROFILE_CONNECTION_MANAGED`，不允许独立写入 |
 | 偏好损坏/未知模式/错误字段类型 | 安全错误，保留原件 |
 | env 双字段且变量缺失 | 显示 env 未检测到及遮蔽提示，不显示 Token 已生效 |
+| CLI 实际方式与历史绑定不同，表单未编辑 | 按实际方式回填；已编辑则保留草稿，不自动写入 |
 | 原方式/目录/目标变量基线漂移 | `PROFILE_KEY_CONFLICT` / `EXTERNAL_MODIFICATION_CONFLICT`，不覆盖 |
 | Key 来源删除/改名/替换 | `PROFILE_PROVIDER_KEY_UNAVAILABLE` |
 | 当前 Key 无法确定 | `PROFILE_CURRENT_KEY_UNAVAILABLE`，选择/输入来源 |
@@ -78,6 +82,8 @@ CLI Profile 发现、Key 状态/编辑/转换、连接档案关联与同步、�
 - `provider_preference_service`：v5 无 authMode 只读解释为 env，显式 v6 模式持久化，历史版本/未知版本门禁。
 - `group_launch_tests`：新组默认 Token、env 可选、复用保留、Token 命令完整性、部分应用失败恢复全部资源。
 - Vue/typed IPC：模式展示、目标说明、切换清空草稿、显式保存沿用当前 Key、取消/卸载/晚响应不写，关联和分组请求携带模式。
+- `ConnectionBindingPanel.test.ts` / `CliProfilesView.test.ts`：双向方式不一致时实际扫描优先、缺失回退、扫描晚到更新、
+  后台刷新保留未保存草稿、显式保存携带选择、失败保留草稿、目标重置和全局关联不携带认证方式。
 - `safe_log`、事务故障注入、`path_safety` 与直接消费者回归；Windows 原生测试仅用随机隔离子键。
 - `cli_profile_contract` 为显式 ignored 集成：必须指定 `CODEX_RELAY_PROFILE_CONTRACT_EXE`，临时 Home/隔离环境与本地 Mock，
   验证相同进程环境两次启动读取不同 Token，清理实际路径。不得借用真实配置或凭据。
@@ -91,3 +97,7 @@ CLI Profile 发现、Key 状态/编辑/转换、连接档案关联与同步、�
 错误：通过 Key 管理器向普通列表回传旧 Token，或按 Providers 当前选中项推测 Profile Key。
 
 正确：前端仅提交新输入或 ID，后端精确解析真实目标值；已关联条目由档案引用同步。
+
+错误：用历史 `binding.authMode` 覆盖当前扫描方式，或把扫描方式变更和目标切换放进同一清空草稿的 watcher。
+
+正确：未编辑时按 `实际方式 ?? 绑定方式 ?? 'bearerToken'` 回填，目标身份变化与扫描刷新分别处理，刷新保留已编辑草稿。

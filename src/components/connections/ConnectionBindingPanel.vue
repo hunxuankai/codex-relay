@@ -15,15 +15,16 @@ const dirty = shallowRef(false)
 const authMode = shallowRef<ProfileAuthMode>(props.authMode ?? 'bearerToken')
 const selected = computed(() => state.catalog.value?.profiles.find(profile => profile.id === connectionId.value))
 const validSelection = computed(() => Boolean(selected.value?.baseUrls.some(item => item.id === urlId.value) && selected.value?.apiKeys.some(item => item.id === keyId.value)))
-watch(() => [props.target, props.kind, props.authMode], async () => {
+watch(() => [props.target, props.kind], async () => {
   connectionId.value = ''; urlId.value = ''; keyId.value = ''; dirty.value = false
   authMode.value = props.authMode ?? 'bearerToken'
   await state.refresh()
 }, { immediate: true })
-watch(() => state.catalog.value, catalog => {
+// 扫描结果描述当前配置；关联记录仅作回退，后台刷新不得覆盖编辑草稿。
+watch([() => state.catalog.value, () => props.authMode], ([catalog]) => {
   if (dirty.value) return
   const binding = props.kind === 'global' ? catalog?.globalBindings[props.target] : catalog?.cliBindings[props.target]
-  authMode.value = binding?.authMode ?? props.authMode ?? 'bearerToken'
+  authMode.value = props.authMode ?? binding?.authMode ?? 'bearerToken'
   const profile = binding && catalog?.profiles.find(item => item.id === binding.connectionId)
   if (binding && profile) {
     connectionId.value = binding.connectionId

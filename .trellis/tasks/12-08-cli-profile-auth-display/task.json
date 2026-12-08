@@ -1,0 +1,31 @@
+{
+  "id": "cli-profile-auth-display",
+  "name": "cli-profile-auth-display",
+  "title": "修复 CLI Profile 关联认证方式回填不一致",
+  "description": "以扫描出的实际认证方式回填 CLI 关联表单，并保护未保存草稿和全局关联行为。",
+  "status": "in_progress",
+  "dev_type": "frontend",
+  "scope": "cli-profile-auth-display",
+  "package": null,
+  "priority": "P2",
+  "creator": "kai",
+  "assignee": "kai",
+  "createdAt": "2026-12-08",
+  "completedAt": null,
+  "branch": null,
+  "base_branch": "main",
+  "worktree_path": null,
+  "commit": null,
+  "pr_url": null,
+  "subtasks": [],
+  "children": [],
+  "parent": null,
+  "relatedFiles": [
+    "src/components/connections/ConnectionBindingPanel.vue",
+    "src/components/connections/ConnectionBindingPanel.test.ts",
+    "src/views/CliProfilesView.test.ts",
+    ".trellis/spec/security/profile-environment-credentials.md"
+  ],
+  "notes": "",
+  "meta": {}
+}

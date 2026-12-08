@@ -145,6 +145,37 @@ describe('CLI Profiles', () => {
     wrapper.unmount()
   })
 
+  it('已关联 Token Profile 的状态和关联方式都按扫描结果展示', async () => {
+    const missing = { exists: false, len: 0, modifiedUnixMillis: null, sha256: null }
+    commands.listConnectionProfiles.mockResolvedValue({
+      profiles: [{
+        id: 'connection', name: '共享档案', revision: 1,
+        baseUrls: [{ id: 'url', name: '主地址', url: 'https://vendor.example.test/v1' }],
+        apiKeys: [{ id: 'primary', name: '主用' }],
+      }],
+      globalBindings: {},
+      cliBindings: { agentrouter: { connectionId: 'connection', baseUrlId: 'url', apiKeyId: 'primary', authMode: 'envKey' } },
+      fingerprints: { config: missing, auth: missing, providers: missing, preferences: missing },
+    } satisfies ConnectionList)
+    commands.listCliProfiles.mockResolvedValue({
+      ...inventory,
+      profiles: [{ ...inventory.profiles[0], variable: null, keyStatus: {
+        authMode: 'bearerToken', presence: 'set', matchedKeyName: '主用', inherited: false,
+        shadowedToken: false, restriction: 'connectionManaged', sharedWith: [],
+      } }],
+    } satisfies CliProfileList)
+    const wrapper = mount(CliProfilesView)
+    await flushPromises()
+    const card = wrapper.get('[aria-label="CLI Profile 列表"] > li')
+    expect(card.text()).toContain('当前 Key（配置内 Token）：主用')
+    const panel = wrapper.getComponent(ConnectionBindingPanel)
+    const mode = panel.findAllComponents(ElSelect).find(item => item.props('ariaLabel') === '选择关联认证方式')!
+    expect(mode.props('modelValue')).toBe('bearerToken')
+    expect(panel.text()).toContain('Token 以明文写入当前 Profile')
+    expect(commands.bindCliConnection).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
   it('已关联 Profile 通过现有表单换 Key 并刷新，不进入独立 Key 编辑', async () => {
     const missing = { exists: false, len: 0, modifiedUnixMillis: 0, sha256: '' }
     const connection: ConnectionList = {
