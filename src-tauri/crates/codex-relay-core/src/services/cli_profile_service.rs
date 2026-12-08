@@ -10,6 +10,7 @@ use crate::models::cli_profile::{
 };
 use crate::models::provider::ProviderApiKeySummary;
 use crate::services::cli_profile_catalog::{CliProfileCatalog, ProfileConfig};
+use crate::services::provider_preference_service::ProviderPreferenceService;
 use crate::services::provider_secret_service::{
     NamedApiKey, ProviderSecretService, ProviderSecretStore,
 };
@@ -66,13 +67,11 @@ impl CliProfileService {
     }
 
     pub fn prepare_key_edit(&self, profile_name: &str) -> Result<ProfileKeyEdit, AppError> {
-        if crate::services::provider_preference_service::ProviderPreferenceService::new(
-            self.paths.provider_preferences_file.clone(),
-        )
-        .load()?
-        .connections
-        .cli_bindings
-        .contains_key(profile_name)
+        if ProviderPreferenceService::new(self.paths.provider_preferences_file.clone())
+            .load()?
+            .connections
+            .cli_bindings
+            .contains_key(profile_name)
         {
             return Err(AppError::new(
                 "PROFILE_CONNECTION_MANAGED",
@@ -244,6 +243,8 @@ impl CliProfileService {
 
     pub fn list(&self) -> Result<CliProfileList, AppError> {
         let catalog = CliProfileCatalog::read(&self.paths)?;
+        let preferences =
+            ProviderPreferenceService::new(self.paths.provider_preferences_file.clone()).load()?;
         let provider_secrets = OnceCell::new();
         let profiles = catalog
             .profiles
@@ -256,7 +257,15 @@ impl CliProfileService {
                 variable: profile.variable.clone(),
                 inherits_default: profile.inherits_default,
                 problem: profile.problem,
-                key_status: self.key_status(&catalog, profile, &provider_secrets),
+                key_status: self.key_status(
+                    &catalog,
+                    profile,
+                    &provider_secrets,
+                    preferences
+                        .connections
+                        .cli_bindings
+                        .contains_key(&profile.name),
+                ),
             })
             .collect();
         Ok(CliProfileList {
@@ -271,6 +280,7 @@ impl CliProfileService {
         catalog: &CliProfileCatalog,
         profile: &ProfileConfig,
         provider_secrets: &OnceCell<Option<ProviderSecretStore>>,
+        connection_managed: bool,
     ) -> Option<ProfileKeyStatus> {
         if profile.problem.is_some() {
             return None;
@@ -278,7 +288,11 @@ impl CliProfileService {
         let variable = profile.variable.as_deref()?;
         let user_value = self.environment.user_value(variable);
         let shared_with = shared_references(catalog, profile, variable);
-        let restriction = key_restriction(&*self.environment, variable, &shared_with, &user_value);
+        let restriction = if connection_managed {
+            Some(KeyRestriction::ConnectionManaged)
+        } else {
+            key_restriction(&*self.environment, variable, &shared_with, &user_value)
+        };
         let user = match &user_value {
             Ok(UserValue::Text(bytes)) if bytes.len() > 2 => VariablePresence::Set,
             Ok(UserValue::Text(_) | UserValue::Missing) => VariablePresence::NotDetected,
@@ -607,6 +621,124 @@ name = "Shared name"
 base_url = "https://vendor.test"
 "#;
         fs::write(&paths.config_file, config).unwrap();
+    }
+
+    #[test]
+    fn lists_bound_profiles_as_connection_managed_without_writing_state() {
+        use crate::models::connection::{ConnectionBinding, ConnectionMetadata};
+        use crate::services::provider_preference_service::{NamedBaseUrl, ProviderPreferenceStore};
+
+        let (_temporary, paths) = temporary_paths();
+        for (name, variable) in [
+            ("bound-existing", "EXISTING_API_KEY"),
+            ("bound-missing", "MISSING_API_KEY"),
+            ("unbound", "UNBOUND_API_KEY"),
+        ] {
+            write_profile(&paths, name, variable);
+        }
+        let mut preferences = ProviderPreferenceStore::default();
+        preferences.connections.profiles.insert(
+            "connection".into(),
+            ConnectionMetadata {
+                name: "共享档案".into(),
+                base_urls: vec![NamedBaseUrl {
+                    id: PRIMARY_KEY_ID.into(),
+                    name: "主地址".into(),
+                    url: "https://vendor.test".into(),
+                }],
+                revision: 1,
+            },
+        );
+        for name in ["bound-existing", "bound-missing"] {
+            preferences.connections.cli_bindings.insert(
+                name.into(),
+                ConnectionBinding {
+                    connection_id: "connection".into(),
+                    base_url_id: PRIMARY_KEY_ID.into(),
+                    api_key_id: BACKUP_KEY_ID.into(),
+                    variable: None,
+                    profile_sha256: None,
+                },
+            );
+        }
+        fs::create_dir_all(&paths.app_data_dir).unwrap();
+        let original = serde_json::to_vec(&preferences).unwrap();
+        fs::write(&paths.provider_preferences_file, &original).unwrap();
+        let environment = Arc::new(FakeEnvironment {
+            users: Mutex::new(BTreeMap::from([(
+                "EXISTING_API_KEY".into(),
+                text("test-key-bound-profile-not-real"),
+            )])),
+            ..Default::default()
+        });
+        let service = service_at(paths.clone(), environment.clone());
+        let list = serde_json::to_value(service.list().unwrap()).unwrap();
+        for name in ["bound-existing", "bound-missing"] {
+            let profile = list["profiles"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|profile| profile["name"] == name)
+                .unwrap();
+            assert_eq!(
+                profile["keyStatus"]["restriction"],
+                json!("connectionManaged")
+            );
+            assert_eq!(
+                profile["keyStatus"]["user"],
+                json!(if name == "bound-existing" {
+                    "set"
+                } else {
+                    "notDetected"
+                })
+            );
+            assert_eq!(
+                service.prepare_key_edit(name).unwrap_err().code(),
+                "PROFILE_CONNECTION_MANAGED"
+            );
+        }
+        let unbound = list["profiles"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|profile| profile["name"] == "unbound")
+            .unwrap();
+        assert_eq!(unbound["keyStatus"]["restriction"], json!(null));
+        assert!(service.prepare_key_edit("unbound").is_ok());
+        assert_eq!(
+            fs::read(&paths.provider_preferences_file).unwrap(),
+            original
+        );
+        assert_eq!(fs::read_dir(&paths.app_data_dir).unwrap().count(), 1);
+        assert!(!paths.providers_file.exists());
+        assert!(!paths.auth_file.exists());
+        assert!(!paths.backups_dir.exists());
+        assert!(
+            environment.user_value("EXISTING_API_KEY").unwrap()
+                == text("test-key-bound-profile-not-real")
+        );
+        assert!(!list.to_string().contains("test-key-"));
+    }
+
+    #[test]
+    fn list_rejects_invalid_connection_metadata_without_repairing_it() {
+        let (_temporary, paths) = temporary_paths();
+        write_profile(&paths, "fixture", "VENDOR_API_KEY");
+        fs::create_dir_all(&paths.app_data_dir).unwrap();
+        let original = b"invalid connection metadata";
+        fs::write(&paths.provider_preferences_file, original).unwrap();
+        let service = service_at(paths.clone(), Arc::new(FakeEnvironment::default()));
+
+        assert_eq!(
+            service.list().unwrap_err().code(),
+            "INVALID_PROVIDER_PREFERENCES"
+        );
+        assert_eq!(
+            fs::read(&paths.provider_preferences_file).unwrap(),
+            original
+        );
+        assert_eq!(fs::read_dir(&paths.app_data_dir).unwrap().count(), 1);
+        assert!(!paths.backups_dir.exists());
     }
 
     #[test]

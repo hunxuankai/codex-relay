@@ -9,6 +9,7 @@ export type ProfileProblem =
 export type VariablePresence = 'set' | 'notDetected' | 'unavailable'
 
 export type KeyRestriction =
+  | 'connectionManaged'
   | 'sharedVariable'
   | 'systemVariable'
   | 'notDedicated'

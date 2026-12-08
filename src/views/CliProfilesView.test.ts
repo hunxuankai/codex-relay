@@ -1,7 +1,10 @@
 import { flushPromises, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { ElSelect } from 'element-plus'
+import ConnectionBindingPanel from '../components/connections/ConnectionBindingPanel.vue'
 import { RelayCommandError } from '../services/tauri'
 import type { CliProfileList } from '../types/cliProfile'
+import type { ConnectionList } from '../types/connection'
 import CliProfilesView from './CliProfilesView.vue'
 
 const commands = vi.hoisted(() => ({
@@ -10,6 +13,10 @@ const commands = vi.hoisted(() => ({
   saveProfileEnvKey: vi.fn(),
   applyProfileProviderKey: vi.fn(),
   openProfileEnvironmentSettings: vi.fn(),
+  listConnectionProfiles: vi.fn(),
+  bindCliConnection: vi.fn(),
+  listCliModelGroups: vi.fn(),
+  onProvidersChanged: vi.fn(),
 }))
 
 vi.mock('../services/tauri', async (importOriginal) => ({
@@ -49,11 +56,82 @@ describe('CLI Profiles', () => {
     commands.listCliProfiles.mockResolvedValue(inventory)
     commands.prepareProfileKeyEdit.mockResolvedValue(edit)
     commands.openProfileEnvironmentSettings.mockResolvedValue(undefined)
+    commands.listConnectionProfiles.mockResolvedValue({ profiles: [], globalBindings: {}, cliBindings: {}, fingerprints: {} })
+    commands.listCliModelGroups.mockResolvedValue([])
+    commands.onProvidersChanged.mockResolvedValue(() => {})
     writeText.mockResolvedValue(undefined)
     vi.stubGlobal('navigator', { clipboard: { writeText } })
   })
 
   afterEach(() => vi.unstubAllGlobals())
+
+  it.each(['set', 'notDetected'] as const)('已关联 Profile 在用户变量为 %s 时引导改选档案 Key', async (user) => {
+    commands.listCliProfiles.mockResolvedValue({
+      ...inventory,
+      profiles: [{
+        ...inventory.profiles[0],
+        keyStatus: { ...inventory.profiles[0].keyStatus, user, restriction: 'connectionManaged' },
+      }, inventory.profiles[1]],
+    })
+    const wrapper = mount(CliProfilesView)
+    await flushPromises()
+    const card = wrapper.get('[aria-label="CLI Profile 列表"] > li:nth-child(1)')
+    expect(card.text()).toContain('Key 由连接档案管理，请在下方选择 Key 并保存关联。')
+    expect(card.find('[aria-label="设置 agentrouter 的 Key"]').exists()).toBe(false)
+    expect(card.find('[aria-label="更换 agentrouter 的 Key"]').exists()).toBe(false)
+    expect(card.get('[aria-label="agentrouter 的连接档案关联"]').text()).toContain('保存关联')
+    await card.get('[aria-label="复制 agentrouter 的启动命令"]').trigger('click')
+    expect(writeText).toHaveBeenCalledWith('codex -p agentrouter')
+    expect(commands.prepareProfileKeyEdit).not.toHaveBeenCalled()
+    expect(commands.saveProfileEnvKey).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('已关联 Profile 通过现有表单换 Key 并刷新，不进入独立 Key 编辑', async () => {
+    const missing = { exists: false, len: 0, modifiedUnixMillis: 0, sha256: '' }
+    const connection: ConnectionList = {
+      profiles: [{
+        id: 'connection', name: '共享档案', revision: 1,
+        baseUrls: [{ id: 'url', name: '主地址', url: 'https://vendor.example.test/v1' }],
+        apiKeys: [{ id: 'primary', name: '主用' }, { id: 'backup', name: '备用' }],
+      }],
+      globalBindings: {},
+      cliBindings: { agentrouter: { connectionId: 'connection', baseUrlId: 'url', apiKeyId: 'primary' } },
+      fingerprints: { config: missing, auth: missing, providers: missing, preferences: missing },
+    }
+    commands.listConnectionProfiles.mockResolvedValue(connection)
+    commands.listCliProfiles.mockResolvedValue({
+      ...inventory,
+      profiles: [{
+        ...inventory.profiles[0],
+        keyStatus: { ...inventory.profiles[0].keyStatus, restriction: 'connectionManaged' },
+      }],
+    })
+    commands.bindCliConnection.mockResolvedValue({
+      ...connection,
+      cliBindings: { agentrouter: { ...connection.cliBindings.agentrouter, apiKeyId: 'backup' } },
+    })
+    const wrapper = mount(CliProfilesView)
+    await flushPromises()
+    const panel = wrapper.getComponent(ConnectionBindingPanel)
+    const key = panel.findAllComponents(ElSelect).find(item => item.props('ariaLabel') === '选择关联 Key')!
+    expect(key.props('modelValue')).toBe('primary')
+    key.vm.$emit('update:modelValue', 'backup')
+    key.vm.$emit('change', 'backup')
+    await flushPromises()
+    await panel.findAll('button').find(item => item.text() === '保存关联')!.trigger('click')
+    await flushPromises()
+    expect(commands.bindCliConnection).toHaveBeenCalledWith({
+      target: 'agentrouter', connectionId: 'connection', baseUrlId: 'url', apiKeyId: 'backup',
+      expectedFiles: connection.fingerprints,
+    })
+    expect(key.props('modelValue')).toBe('backup')
+    expect(commands.listCliProfiles).toHaveBeenCalledTimes(2)
+    expect(commands.prepareProfileKeyEdit).not.toHaveBeenCalled()
+    expect(commands.saveProfileEnvKey).not.toHaveBeenCalled()
+    expect(commands.applyProfileProviderKey).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
 
   it('lists native launch commands and explains read-only and process status', async () => {
     const wrapper = mount(CliProfilesView)
