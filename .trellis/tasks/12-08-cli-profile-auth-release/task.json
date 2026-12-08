@@ -2,7 +2,7 @@
   "id": "cli-profile-auth-release",
   "name": "cli-profile-auth-release",
   "title": "发布 CLI Profiles 双认证方式更新",
-  "description": "为双认证识别、编辑与切换发布 Windows 更新，完成版本同步、全量门禁、普通构建、Draft 审计、签名核验、公开与在线更新检查。",
+  "description": "v0.7.0 已公开，候选 22d42d2、Run 48063955086 成功；Draft/公钥验签/Latest/下载/tag/历史清理验证通过，发布证据见 release-evidence.md；进入提交归档与最终推送。",
   "status": "in_progress",
   "dev_type": null,
   "scope": null,
@@ -26,7 +26,10 @@
     "src-tauri/Cargo.toml",
     "src-tauri/crates/codex-relay-core/Cargo.toml",
     "src-tauri/Cargo.lock",
-    ".github/release-notes.md"
+    ".github/release-notes.md",
+    "src-tauri/crates/codex-relay-core/src/infrastructure/user_environment.rs",
+    "src-tauri/crates/codex-relay-core/src/services/group_launch_tests.rs",
+    ".trellis/spec/backend/rust-guidelines.md"
   ],
   "notes": "",
   "meta": {}
