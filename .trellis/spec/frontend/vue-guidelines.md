@@ -125,6 +125,8 @@ await tauri.switchProvider(providerId)
 - 创建输入中的 API Key 默认密码显示；专用密钥管理器打开后默认明文显示，并提供统一隐藏/显示与逐项复制。
 - 完整密钥只短暂存在 `useProviderApiKeyManager`，不进入 localStorage、日志、通知、快照或普通 composable 状态；关闭和 scope dispose 必须清空。
 
-## 测试
+## 测试与安全预览
 
 组件和视图使用 Vitest + Vue Test Utils，通过 mock `src/services/tauri.ts` 或 composable 边界验证用户行为，不访问真实文件系统。
+
+纯前端布局走查可使用 `npm run dev:frontend` 配合开发态隔离预览参数 `?preview=default|onboarding|empty|error`（可选 `&theme=dark|light`）。预览模块 `src/preview/mockTauriPreview.ts` 只能通过 `import.meta.env.DEV` 动态导入，确保 `vite build` 生产产物完全剥离，且仅允许使用 `test-key-*-not-real` 假密钥与 `.example.test` 保留域名。

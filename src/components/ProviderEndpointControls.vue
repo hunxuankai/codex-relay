@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, onBeforeUnmount, shallowRef } from 'vue'
 import { ElButton, ElSegmented } from 'element-plus'
 import type { ProviderProfile } from '../types/provider'
+import AppIcon from './AppIcon.vue'
 
 const props = defineProps<{
   provider: ProviderProfile
@@ -12,6 +13,9 @@ const emit = defineEmits<{
   select: [baseUrlId: string]
   manage: []
 }>()
+
+const copied = shallowRef(false)
+let copyTimer: ReturnType<typeof setTimeout> | null = null
 
 const options = computed(() =>
   props.provider.baseUrls.map((entry) => ({ label: entry.name, value: entry.id })),
@@ -28,13 +32,34 @@ const currentLabel = computed(() => {
 function select(value: string | number | boolean) {
   if (typeof value === 'string') emit('select', value)
 }
+
+async function copyUrl() {
+  if (!props.provider.baseUrl) return
+  try {
+    await navigator.clipboard.writeText(props.provider.baseUrl)
+    copied.value = true
+    if (copyTimer) clearTimeout(copyTimer)
+    copyTimer = setTimeout(() => {
+      copied.value = false
+    }, 2000)
+  } catch {
+    copied.value = false
+  }
+}
+
+onBeforeUnmount(() => {
+  if (copyTimer) clearTimeout(copyTimer)
+})
 </script>
 
 <template>
   <section class="provider-control" aria-label="Base URL 设置">
     <header class="control-header">
-      <div>
-        <h2 class="control-title">Base URL</h2>
+      <div class="control-meta">
+        <h2 class="control-title">
+          <AppIcon name="globe" :size="15" />
+          <span>Base URL</span>
+        </h2>
         <p class="current-label" role="status">{{ currentLabel }}</p>
       </div>
       <ElButton
@@ -48,7 +73,7 @@ function select(value: string | number | boolean) {
       </ElButton>
     </header>
 
-    <div class="segmented-scroll" role="group" aria-label="选择 Base URL">
+    <div class="segmented-scroll" role="group">
       <ElSegmented
         v-if="options.length > 0"
         size="small"
@@ -58,24 +83,35 @@ function select(value: string | number | boolean) {
         aria-label="选择 Base URL"
         @change="select"
       />
-      <p v-else class="empty-message">没有受管地址，请先添加。</p>
+      <p v-else class="empty-message">暂无受管地址，点击“管理”新增或纳管外部地址。</p>
     </div>
 
-    <p class="actual-value">
-      <span>当前实际地址</span>
-      <code>{{ provider.baseUrl || '未设置' }}</code>
-    </p>
+    <div class="actual-value">
+      <code class="actual-url" :title="provider.baseUrl || '未设置'">{{ provider.baseUrl || '未设置' }}</code>
+      <ElButton
+        v-if="provider.baseUrl"
+        text
+        size="small"
+        native-type="button"
+        class="copy-url-button"
+        :aria-label="copied ? '已复制 Base URL' : '复制当前 Base URL'"
+        @click="copyUrl"
+      >
+        <AppIcon :name="copied ? 'check' : 'copy'" :size="14" />
+      </ElButton>
+    </div>
   </section>
 </template>
 
 <style scoped>
 .provider-control {
   display: grid;
-  gap: 0.55rem;
+  align-content: start;
+  gap: 0.48rem;
   min-width: 0;
   border: 1px solid var(--border);
-  border-radius: 0.7rem;
-  padding: 0.75rem;
+  border-radius: var(--radius-lg);
+  padding: 0.7rem 0.8rem;
   background: var(--surface);
 }
 
@@ -83,7 +119,13 @@ function select(value: string | number | boolean) {
   display: flex;
   align-items: start;
   justify-content: space-between;
-  gap: 0.75rem;
+  gap: 0.6rem;
+}
+
+.control-meta {
+  display: grid;
+  gap: 0.12rem;
+  min-width: 0;
 }
 
 .control-header :deep(.el-button) {
@@ -93,18 +135,21 @@ function select(value: string | number | boolean) {
 
 .control-title,
 .current-label,
-.actual-value,
 .empty-message {
   margin: 0;
 }
 
 .control-title {
-  font-size: 1rem;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  font-size: 0.9rem;
+  font-weight: 650;
+  color: var(--text-primary);
 }
 
 .current-label,
-.empty-message,
-.actual-value span {
+.empty-message {
   color: var(--text-secondary);
   font-size: 0.78rem;
 }
@@ -123,14 +168,28 @@ function select(value: string | number | boolean) {
 
 .actual-value {
   display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 0.2rem 0.5rem;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.35rem;
+  padding: 0.25rem 0.45rem;
+  border-radius: var(--radius-sm);
+  background: var(--surface-muted);
+  border: 1px solid var(--border-subtle);
+  min-width: 0;
 }
 
-.actual-value code {
+.actual-url {
+  flex: 1;
   min-width: 0;
-  overflow-wrap: anywhere;
-  color: var(--text-primary);
+  font-size: 0.78rem;
+  color: var(--text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.copy-url-button {
+  flex: 0 0 auto;
+  padding-inline: 0.35rem;
 }
 </style>

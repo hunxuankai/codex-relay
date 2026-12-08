@@ -16,9 +16,14 @@ const emit = defineEmits<{
   close: []
 }>()
 
+const requestTitleId = 'provider-trace-request-title'
+const responseTitleId = 'provider-trace-response-title'
+
 const closeButton = useTemplateRef<ButtonInstance>('closeButton')
 const previousFocus = shallowRef<HTMLElement | null>(null)
+const copiedSection = shallowRef<'request' | 'response' | null>(null)
 let focusTimer: ReturnType<typeof setTimeout> | undefined
+let copyTimer: ReturnType<typeof setTimeout> | undefined
 let componentActive = true
 
 function formatDuration(durationMs: number) {
@@ -39,16 +44,32 @@ function scheduleFocus() {
   focusTimer = setTimeout(focusCloseButton, 0)
 }
 
+async function copyBody(section: 'request' | 'response', content: string) {
+  try {
+    await navigator.clipboard.writeText(content)
+    copiedSection.value = section
+    if (copyTimer !== undefined) clearTimeout(copyTimer)
+    copyTimer = setTimeout(() => {
+      copiedSection.value = null
+    }, 2000)
+  } catch {
+    copiedSection.value = null
+  }
+}
+
 onBeforeUnmount(() => {
   componentActive = false
   if (focusTimer !== undefined) clearTimeout(focusTimer)
+  if (copyTimer !== undefined) clearTimeout(copyTimer)
   focusTimer = undefined
+  copyTimer = undefined
   previousFocus.value = null
 })
 
 watch(
   () => props.open,
   async (open) => {
+    copiedSection.value = null
     if (open) {
       previousFocus.value = document.activeElement instanceof HTMLElement
         ? document.activeElement
@@ -60,7 +81,7 @@ watch(
     }
     await nextTick()
     if (!componentActive) return
-    previousFocus.value?.focus()
+    if (previousFocus.value?.isConnected) previousFocus.value.focus()
     previousFocus.value = null
   },
   { immediate: true },
@@ -87,23 +108,33 @@ function handleModelValue(value: boolean) {
     <div class="trace-dialog-content">
       <section
         class="trace-section"
-        aria-labelledby="provider-trace-request-title"
+        :aria-labelledby="requestTitleId"
         :aria-busy="loading"
       >
         <div class="trace-heading">
-          <h3 id="provider-trace-request-title">请求</h3>
-          <span v-if="trace && !loading" class="trace-summary">
-            {{ trace.request.method }} {{ trace.request.url }}
-          </span>
-          <span v-else class="trace-summary">等待测试请求</span>
+          <div class="trace-heading-left">
+            <h3 :id="requestTitleId">请求</h3>
+            <span v-if="trace && !loading" class="trace-summary mono">
+              {{ trace.request.method }} {{ trace.request.url }}
+            </span>
+            <span v-else class="trace-summary">等待测试请求</span>
+          </div>
+          <ElButton
+            v-if="trace && !loading"
+            size="small"
+            text
+            native-type="button"
+            aria-label="复制请求正文"
+            @click="copyBody('request', trace.request.body)"
+          >
+            {{ copiedSection === 'request' ? '已复制' : '复制' }}
+          </ElButton>
         </div>
         <div v-if="loading" class="trace-loading" role="status" aria-live="polite">
           <span class="trace-loading-indicator" aria-hidden="true"></span>
           <span>正在生成请求…</span>
         </div>
-        <pre v-else-if="trace" class="trace-body" aria-label="API 请求正文">
-          {{ trace.request.body }}
-        </pre>
+        <pre v-else-if="trace" class="trace-body" aria-label="API 请求正文">{{ trace.request.body }}</pre>
         <p v-else class="trace-no-response" role="status">
           本次测试没有生成可展示的请求。
         </p>
@@ -111,21 +142,33 @@ function handleModelValue(value: boolean) {
 
       <section
         class="trace-section"
-        aria-labelledby="provider-trace-response-title"
+        :aria-labelledby="responseTitleId"
         :aria-busy="loading"
       >
         <div class="trace-heading">
-          <h3 id="provider-trace-response-title">响应</h3>
-          <span class="trace-summary">
-            {{ loading ? '等待测试完成' : trace ? `耗时 ${formatDuration(durationMs)}` : '无可展示响应' }}
-          </span>
+          <div class="trace-heading-left">
+            <h3 :id="responseTitleId">响应</h3>
+            <span class="trace-summary">
+              {{ loading ? '等待测试完成' : trace ? `耗时 ${formatDuration(durationMs)}` : '无可展示响应' }}
+            </span>
+          </div>
+          <ElButton
+            v-if="trace?.response && !loading"
+            size="small"
+            text
+            native-type="button"
+            aria-label="复制响应正文"
+            @click="copyBody('response', trace.response.body)"
+          >
+            {{ copiedSection === 'response' ? '已复制' : '复制' }}
+          </ElButton>
         </div>
         <div v-if="loading" class="trace-loading" role="status" aria-live="polite">
           <span class="trace-loading-indicator" aria-hidden="true"></span>
           <span>正在等待响应…</span>
         </div>
         <template v-else-if="trace?.response">
-          <p class="trace-response-status">HTTP {{ trace.response.status }}</p>
+          <p class="trace-response-status mono">HTTP {{ trace.response.status }}</p>
           <p v-if="trace.response.bodyTruncated" class="trace-truncated" role="note">
             响应正文已截断，仅显示安全上限内的内容。
           </p>
@@ -159,15 +202,28 @@ function handleModelValue(value: boolean) {
 .trace-dialog-content,
 .trace-section {
   display: grid;
-  gap: 0.75rem;
+  gap: 0.65rem;
 }
 
 .trace-heading,
+.trace-heading-left,
 .trace-dialog-actions {
   display: flex;
   align-items: center;
+  gap: 0.6rem;
+}
+
+.trace-heading {
   justify-content: space-between;
-  gap: 0.75rem;
+}
+
+.trace-heading-left {
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.trace-dialog-actions {
+  justify-content: flex-end;
 }
 
 .trace-heading h3,
@@ -177,20 +233,25 @@ function handleModelValue(value: boolean) {
   margin: 0;
 }
 
+.trace-heading h3 {
+  font-size: 0.94rem;
+  font-weight: 650;
+}
+
 .trace-summary {
   min-width: 0;
   overflow-wrap: anywhere;
   color: var(--text-secondary);
-  font-size: 0.85rem;
+  font-size: 0.82rem;
 }
 
 .trace-loading {
   display: flex;
   align-items: center;
   gap: 0.55rem;
-  min-height: 4.5rem;
+  min-height: 4rem;
   border: 1px dashed var(--border-strong);
-  border-radius: 0.55rem;
+  border-radius: var(--radius-md);
   padding: 0.75rem;
   color: var(--text-secondary);
 }
@@ -206,26 +267,29 @@ function handleModelValue(value: boolean) {
 }
 
 .trace-body {
-  max-height: 18rem;
+  max-height: 17rem;
   margin: 0;
   overflow: auto;
   border: 1px solid var(--border);
-  border-radius: 0.55rem;
-  padding: 0.75rem;
+  border-radius: var(--radius-md);
+  padding: 0.7rem 0.8rem;
   background: var(--surface-muted);
   color: var(--text-primary);
-  font: 0.82rem/1.55 ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: 0.8rem;
+  line-height: 1.55;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
 
 .trace-response-status {
   color: var(--text-secondary);
+  font-size: 0.82rem;
   font-weight: 600;
 }
 
 .trace-no-response,
 .trace-truncated {
+  font-size: 0.82rem;
   color: var(--text-secondary);
 }
 

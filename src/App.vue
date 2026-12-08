@@ -1,13 +1,10 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, shallowRef, watch } from 'vue'
-import { ElButton, ElConfigProvider } from 'element-plus'
+import { ElConfigProvider } from 'element-plus'
 import zhCn from 'element-plus/es/locale/lang/zh-cn'
-import aboutIcon from './assets/icons/about.svg'
-import backupsIcon from './assets/icons/backups.svg'
-import healthIcon from './assets/icons/health.svg'
-import providersIcon from './assets/icons/providers.svg'
-import settingsIcon from './assets/icons/settings.svg'
 import AppNotification from './components/AppNotification.vue'
+import AppSidebar, { type AppSection } from './components/AppSidebar.vue'
+import AppStatusBar from './components/AppStatusBar.vue'
 import HealthStatus from './components/HealthStatus.vue'
 import SelfCheckErrorBanner from './components/SelfCheckErrorBanner.vue'
 import UpdateAvailableBanner from './components/UpdateAvailableBanner.vue'
@@ -24,7 +21,6 @@ import OnboardingView from './views/OnboardingView.vue'
 import ProvidersView from './views/ProvidersView.vue'
 import SettingsView from './views/SettingsView.vue'
 
-type AppView = 'providers' | 'health' | 'backups' | 'settings' | 'about'
 type AppMessage = { level: 'success' | 'error'; message: string }
 
 const providerState = useProviders()
@@ -36,8 +32,8 @@ const updater = useUpdater({
     return proxy?.enabled && proxy.url ? proxy.url : undefined
   },
 })
-const activeView = shallowRef<AppView>('providers')
-const providerPage = shallowRef<'default' | 'profiles' | 'connections'>('default')
+
+const activeSection = shallowRef<AppSection>('global')
 const healthCheckTarget = shallowRef<{ id: string } | null>(null)
 const onboardingDismissed = shallowRef(false)
 const startCreatingProvider = shallowRef(false)
@@ -60,10 +56,11 @@ const showOnboarding = computed(() => {
   return !settings.firstRunCompleted &&
     (providerState.providers.value.length === 0 || configMissing.value)
 })
+const healthLevel = computed(() => healthState.report.value?.level ?? null)
 const healthLabel = computed(() => {
-  if (healthState.report.value?.level === 'normal') return '正常'
-  if (healthState.report.value?.level === 'warning') return '警告'
-  if (healthState.report.value?.level === 'error') return '错误'
+  if (healthLevel.value === 'normal') return '正常'
+  if (healthLevel.value === 'warning') return '警告'
+  if (healthLevel.value === 'error') return '错误'
   return '检查中'
 })
 const selfCheckErrorCount = computed(
@@ -81,10 +78,7 @@ const operationText = computed(
     providerState.error.value?.message ??
     settingsState.error.value?.message ??
     healthState.error.value?.message ??
-    '暂无操作',
-)
-const appTitle = computed(() =>
-  appVersion.value ? `Codex Relay v${appVersion.value}` : 'Codex Relay',
+    '就绪',
 )
 
 async function completeOnboarding() {
@@ -105,19 +99,17 @@ async function addFirstProvider() {
   onboardingDismissed.value = true
   pendingFirstProvider.value = true
   startCreatingProvider.value = true
-  providerPage.value = 'default'
-  activeView.value = 'providers'
+  activeSection.value = 'global'
 }
 
 function openExistingCliProfiles() {
   onboardingDismissed.value = true
-  providerPage.value = 'profiles'
-  selectView('providers')
+  selectSection('profiles')
 }
 
 async function configureLater() {
   if (!(await completeOnboarding())) return
-  activeView.value = 'providers'
+  activeSection.value = 'global'
 }
 
 async function importCurrentKey(name: string) {
@@ -161,16 +153,16 @@ async function handleBackupRestored() {
   lastOperation.value = message
 }
 
-function selectView(view: AppView) {
-  activeView.value = view
+function selectSection(section: AppSection) {
+  activeSection.value = section
   healthCheckTarget.value = null
-  if (view !== 'providers') startCreatingProvider.value = false
+  if (section !== 'global') startCreatingProvider.value = false
 }
 
 function openSelfCheckErrorDetails() {
   const id = firstSelfCheckErrorId.value
   if (!id) return
-  selectView('health')
+  selectSection('health')
   healthCheckTarget.value = { id }
 }
 
@@ -216,8 +208,8 @@ onUnmounted(() => {
 <template>
   <ElConfigProvider :locale="zhCn" size="default" :z-index="3000">
     <div v-if="startupLoading" class="startup-screen" aria-live="polite">
-      <strong>Codex Relay</strong>
-      <span>正在加载本机配置…</span>
+      <strong class="startup-title">Codex Relay</strong>
+      <span class="startup-subtitle">正在读取本机配置与自检状态…</span>
     </div>
 
     <OnboardingView
@@ -236,130 +228,85 @@ onUnmounted(() => {
     />
 
     <div v-else class="app-shell">
-    <header class="app-header">
-      <div>
-        <p class="eyebrow">{{ appTitle }}</p>
-        <h1>Provider 控制台</h1>
-      </div>
-      <nav class="app-nav" aria-label="主导航">
-        <ElButton
-          text
-          native-type="button"
-          aria-label="打开 Providers"
-          :aria-current="activeView === 'providers' ? 'page' : undefined"
-          @click="selectView('providers')"
-        ><img :src="providersIcon" alt="" />Providers</ElButton>
-        <ElButton
-          text
-          native-type="button"
-          aria-label="打开自检"
-          :aria-current="activeView === 'health' ? 'page' : undefined"
-          @click="selectView('health')"
-        ><img :src="healthIcon" alt="" />自检</ElButton>
-        <ElButton
-          text
-          native-type="button"
-          aria-label="打开备份与恢复"
-          :aria-current="activeView === 'backups' ? 'page' : undefined"
-          @click="selectView('backups')"
-        ><img :src="backupsIcon" alt="" />备份</ElButton>
-        <ElButton
-          text
-          native-type="button"
-          aria-label="打开设置"
-          :aria-current="activeView === 'settings' ? 'page' : undefined"
-          @click="selectView('settings')"
-        ><img :src="settingsIcon" alt="" />设置</ElButton>
-        <ElButton
-          text
-          native-type="button"
-          aria-label="打开关于"
-          :aria-current="activeView === 'about' ? 'page' : undefined"
-          @click="selectView('about')"
-        ><img :src="aboutIcon" alt="" />关于</ElButton>
-      </nav>
-    </header>
-
-    <UpdateAvailableBanner
-      v-if="updater.release.value"
-      class="update-available-banner-slot"
-      :version="updater.release.value.version"
-      @view-update="selectView('settings')"
-    />
-
-    <SelfCheckErrorBanner
-      v-if="selfCheckErrorCount > 0"
-      class="self-check-error-banner-slot"
-      :error-count="selfCheckErrorCount"
-      @view-details="openSelfCheckErrorDetails"
-    />
-
-    <AppNotification
-      class="app-notification-slot"
-      :message="appMessage?.message ?? null"
-      :level="appMessage?.level ?? 'success'"
-      :message-id="appMessageId"
-    />
-
-    <section class="app-content">
-      <div v-if="activeView === 'providers'" class="provider-workspace">
-        <nav class="provider-pages" aria-label="供应商使用方式">
-          <ElButton
-            native-type="button"
-            :type="providerPage === 'default' ? 'primary' : 'default'"
-            :aria-current="providerPage === 'default' ? 'page' : undefined"
-            aria-label="打开全局配置"
-            @click="providerPage = 'default'"
-          >全局配置</ElButton>
-          <ElButton native-type="button" :type="providerPage === 'connections' ? 'primary' : 'default'" :aria-current="providerPage === 'connections' ? 'page' : undefined" aria-label="打开连接档案" @click="providerPage = 'connections'">连接档案</ElButton>
-          <ElButton
-            native-type="button"
-            :type="providerPage === 'profiles' ? 'primary' : 'default'"
-            :aria-current="providerPage === 'profiles' ? 'page' : undefined"
-            aria-label="打开 CLI Profiles"
-            @click="providerPage = 'profiles'"
-          >CLI Profiles</ElButton>
-        </nav>
-        <ProvidersView
-          v-if="providerPage === 'default'"
-          :key="startCreatingProvider ? 'providers-create' : 'providers-list'"
-          :start-creating="startCreatingProvider"
-          :network-proxy-enabled="settingsState.settings.value?.networkProxy.enabled ?? false"
-          @provider-created="handleProviderCreated"
-          @create-cancelled="handleCreateCancelled"
+      <div class="app-body">
+        <AppSidebar
+          :active-section="activeSection"
+          :app-version="appVersion"
+          :active-provider-name="providerState.activeProvider.value?.name ?? null"
+          :health-level="healthLevel"
+          :self-check-error-count="selfCheckErrorCount"
+          :update-version="updater.release.value?.version ?? null"
+          @select="selectSection"
         />
-        <ConnectionsView v-else-if="providerPage === 'connections'" />
-        <CliProfilesView v-else :network-proxy-enabled="settingsState.settings.value?.networkProxy.enabled ?? false" />
-      </div>
-      <HealthStatus
-        v-else-if="activeView === 'health'"
-        class="health-view"
-        :report="healthState.report.value"
-        :loading="healthState.loading.value"
-        :busy="healthState.busy.value"
-        :error-message="healthState.error.value?.message ?? null"
-        :target-check="healthCheckTarget"
-        @rerun="healthState.runExtended"
-      />
-      <BackupsView v-else-if="activeView === 'backups'" @restored="handleBackupRestored" />
-      <SettingsView v-else-if="activeView === 'settings'" :updater="updater" />
-      <AboutView
-        v-else
-        :app-version="appVersion"
-        :config-directory="healthState.report.value?.configDirectory ?? null"
-        @open-directory="settingsState.openDirectory"
-      />
-    </section>
 
-    <footer class="status-bar" aria-label="应用状态" aria-live="polite" role="status">
-      <span>配置目录：{{ healthState.report.value?.configDirectory ?? '正在检测' }}</span>
-      <span>当前 Provider：{{ providerState.activeProvider.value?.name ?? '未设置' }}</span>
-      <span>最近操作：{{ operationText }}</span>
-      <span>自检：{{ healthLabel }}</span>
-      <ElButton text native-type="button" aria-label="打开 Codex 配置目录" @click="settingsState.openDirectory">
-        打开目录
-      </ElButton>
-    </footer>
+        <div class="workspace-column">
+          <div class="banner-stack">
+            <UpdateAvailableBanner
+              v-if="updater.release.value"
+              class="update-available-banner-slot"
+              :version="updater.release.value.version"
+              @view-update="selectSection('settings')"
+            />
+            <SelfCheckErrorBanner
+              v-if="selfCheckErrorCount > 0"
+              class="self-check-error-banner-slot"
+              :error-count="selfCheckErrorCount"
+              @view-details="openSelfCheckErrorDetails"
+            />
+            <AppNotification
+              class="app-notification-slot"
+              :message="appMessage?.message ?? null"
+              :level="appMessage?.level ?? 'success'"
+              :message-id="appMessageId"
+            />
+          </div>
+
+          <section class="app-content">
+            <ProvidersView
+              v-if="activeSection === 'global'"
+              :key="startCreatingProvider ? 'providers-create' : 'providers-list'"
+              :start-creating="startCreatingProvider"
+              :network-proxy-enabled="settingsState.settings.value?.networkProxy.enabled ?? false"
+              @provider-created="handleProviderCreated"
+              @create-cancelled="handleCreateCancelled"
+            />
+            <ConnectionsView v-else-if="activeSection === 'connections'" />
+            <CliProfilesView
+              v-else-if="activeSection === 'profiles'"
+              :network-proxy-enabled="settingsState.settings.value?.networkProxy.enabled ?? false"
+            />
+            <HealthStatus
+              v-else-if="activeSection === 'health'"
+              class="health-view"
+              :report="healthState.report.value"
+              :loading="healthState.loading.value"
+              :busy="healthState.busy.value"
+              :error-message="healthState.error.value?.message ?? null"
+              :target-check="healthCheckTarget"
+              @rerun="healthState.runExtended"
+              @open-providers="selectSection('global')"
+            />
+            <BackupsView v-else-if="activeSection === 'backups'" @restored="handleBackupRestored" />
+            <SettingsView v-else-if="activeSection === 'settings'" :updater="updater" />
+            <AboutView
+              v-else
+              :app-version="appVersion"
+              :config-directory="healthState.report.value?.configDirectory ?? null"
+              @open-directory="settingsState.openDirectory"
+            />
+          </section>
+        </div>
+      </div>
+
+      <AppStatusBar
+        :config-directory="healthState.report.value?.configDirectory ?? null"
+        :active-provider-name="providerState.activeProvider.value?.name ?? null"
+        :operation-text="operationText"
+        :health-level="healthLevel"
+        :health-label="healthLabel"
+        @open-directory="settingsState.openDirectory"
+        @open-health="selectSection('health')"
+      />
     </div>
   </ElConfigProvider>
 </template>
@@ -369,166 +316,87 @@ onUnmounted(() => {
   display: grid;
   min-height: 100vh;
   place-content: center;
-  gap: 0.5rem;
+  gap: 0.45rem;
   text-align: center;
+}
+
+.startup-title {
+  font-size: 1.2rem;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.startup-subtitle {
+  font-size: 0.88rem;
+  color: var(--text-secondary);
 }
 
 .app-shell {
   display: grid;
-  grid-template-rows: auto auto auto auto minmax(0, 1fr) auto;
+  grid-template-rows: minmax(0, 1fr) auto;
   height: 100dvh;
   min-height: 100vh;
+  overflow: hidden;
 }
 
-.app-header {
-  grid-row: 1;
+.app-body {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  min-width: 0;
+  min-height: 0;
 }
 
-.update-available-banner-slot {
-  grid-row: 2;
+.workspace-column {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  min-width: 0;
+  min-height: 0;
 }
 
-.self-check-error-banner-slot {
-  grid-row: 3;
+.banner-stack {
+  display: grid;
+  min-width: 0;
 }
 
 .app-notification-slot {
-  grid-row: 4;
   margin-block: 0.5rem;
   margin-inline: 1rem;
-}
-
-.app-content {
-  grid-row: 5;
-}
-
-.status-bar {
-  grid-row: 6;
-}
-
-.app-header,
-.app-nav,
-.status-bar {
-  display: flex;
-  align-items: center;
-  gap: 0.6rem;
-}
-
-.app-header {
-  justify-content: space-between;
-  border-bottom: 1px solid var(--border);
-  padding: 0.75rem 1rem;
-  background: var(--surface);
-}
-
-.app-header h1,
-.eyebrow {
-  margin: 0;
-}
-
-.app-header h1 {
-  font-size: 1.5rem;
-  line-height: 1.2;
-}
-
-.eyebrow {
-  color: var(--accent);
-  font-weight: 700;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
 }
 
 .app-content {
   min-width: 0;
   min-height: 0;
   overflow: auto;
-}
-
-.app-nav :deep(.el-button) {
-  display: inline-flex;
-  align-items: center;
-}
-
-.app-nav :deep(.el-button > span) {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.45rem;
-}
-
-.app-nav :deep(.el-button[aria-current='page']) {
-  border-color: var(--accent);
-  color: var(--accent-strong);
-  background: var(--accent-soft);
-}
-
-.app-nav img {
-  width: 1.15rem;
-  height: 1.15rem;
-}
-
-.provider-workspace {
-  display: grid;
-  grid-template-rows: auto minmax(0, 1fr);
-  min-width: 0;
-  height: 100%;
-}
-
-.provider-pages {
   display: flex;
-  flex-wrap: wrap;
-  gap: 0.5rem;
-  padding: 0.55rem 1rem;
-  border-bottom: 1px solid var(--border);
-  background: var(--surface);
+  flex-direction: column;
 }
 
-.provider-pages :deep(.el-button + .el-button) {
-  margin-left: 0;
+.app-content > * {
+  flex: 0 0 auto;
+}
+
+.app-content > .providers-view {
+  flex: 1 1 auto;
+  min-height: 0;
 }
 
 .health-view {
-  padding: 1rem;
+  padding: 1rem 1.25rem;
 }
 
-.status-bar {
-  flex-wrap: wrap;
-  border-top: 1px solid var(--border);
-  padding: 0.5rem 0.75rem;
-  font-size: 0.82rem;
-  background: var(--surface);
-}
-
-.status-bar :deep(.el-button) {
-  margin-left: auto;
-}
-
-@media (max-width: 760px) {
+@media (max-width: 640px) {
   .app-shell {
     height: auto;
+    overflow: visible;
   }
 
-  .provider-workspace {
-    height: auto;
-  }
-}
-
-@media (max-width: 720px) {
-  .app-header {
-    align-items: stretch;
-    flex-direction: column;
+  .app-body {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
   }
 
-  .app-nav {
-    flex-wrap: wrap;
-  }
-
-  .status-bar {
-    align-items: stretch;
-    flex-direction: column;
-  }
-
-  .status-bar :deep(.el-button) {
-    margin-left: 0;
+  .app-content {
+    overflow: visible;
   }
 }
 </style>

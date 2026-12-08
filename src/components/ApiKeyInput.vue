@@ -1,8 +1,8 @@
 <script setup lang="ts">
-import { shallowRef } from 'vue'
+import { computed, shallowRef, useId } from 'vue'
 import { ElButton, ElInput } from 'element-plus'
 
-defineProps<{
+const props = defineProps<{
   disabled?: boolean
   invalid?: boolean
   describedBy?: string
@@ -10,6 +10,10 @@ defineProps<{
 
 const model = defineModel<string>({ required: true })
 const visible = shallowRef(false)
+const helpId = useId()
+const mergedDescribedBy = computed(() =>
+  props.describedBy ? `${props.describedBy} ${helpId}` : helpId,
+)
 </script>
 
 <template>
@@ -24,27 +28,26 @@ const visible = shallowRef(false)
         :disabled="disabled"
         placeholder="输入 API Key"
         :aria-invalid="invalid ? 'true' : undefined"
-        :aria-describedby="describedBy"
+        :aria-describedby="mergedDescribedBy"
         autocomplete="off"
         spellcheck="false"
       />
       <ElButton
         native-type="button"
         :aria-label="visible ? '隐藏 API Key' : '显示 API Key'"
-        :disabled="disabled"
         @click="visible = !visible"
       >
         {{ visible ? '隐藏' : '显示' }}
       </ElButton>
     </div>
-    <p class="field-help">密钥仅保存在本机明文配置文件中。</p>
+    <p :id="helpId" class="field-help">密钥仅保存在本机明文配置文件中，不会上传到任何远端服务。</p>
   </div>
 </template>
 
 <style scoped>
 .api-key-field {
   display: grid;
-  gap: 0.45rem;
+  gap: 0.35rem;
 }
 
 .input-row {
@@ -59,13 +62,14 @@ const visible = shallowRef(false)
 }
 
 .field-label {
-  font-weight: 700;
+  font-size: 0.85rem;
+  font-weight: 600;
 }
 
 .field-help {
   margin: 0;
   color: var(--text-secondary);
-  font-size: 0.82rem;
+  font-size: 0.8rem;
+  font-weight: 400;
 }
-
 </style>

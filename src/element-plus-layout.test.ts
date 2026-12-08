@@ -33,7 +33,7 @@ describe('Element Plus layout integration', () => {
   })
 
   it('applies navigation icon spacing to the content wrapper created by ElButton', () => {
-    expect(readFileSync('src/App.vue', 'utf8')).toContain('.app-nav :deep(.el-button > span)')
+    expect(readFileSync('src/components/AppSidebar.vue', 'utf8')).toContain('.app-nav :deep(.el-button > span)')
   })
 
   it('keeps the Provider detail summary and common switchers compact on desktop', () => {

@@ -14,6 +14,7 @@ const emit = defineEmits<{
 const backupState = useBackups()
 const restoreDirectoryName = shallowRef<string | null>(null)
 const expandedDirectoryName = shallowRef<string | null>(null)
+
 const selectedBackup = computed(
   () =>
     backupState.backups.value.find(
@@ -46,11 +47,24 @@ function toggleFiles(directoryName: string) {
 <template>
   <main class="backups-view">
     <header class="view-header">
-      <div>
-        <p class="eyebrow">Backups</p>
-        <h1>备份与恢复</h1>
+      <div class="header-copy">
+        <div class="title-row">
+          <h1>备份与恢复</h1>
+          <span v-if="!backupState.loading.value" class="count-pill">
+            {{ backupState.backups.value.length }} 份可用
+          </span>
+        </div>
+        <p class="view-subtitle">
+          每次受管配置写入前都会自动创建事务快照（最多保留最近 20 份）；恢复前也会再次备份当前状态。
+        </p>
       </div>
-      <ElButton native-type="button" :disabled="backupState.loading.value" @click="backupState.refresh">
+      <ElButton
+        size="small"
+        native-type="button"
+        :loading="backupState.loading.value"
+        :disabled="backupState.loading.value"
+        @click="backupState.refresh"
+      >
         刷新列表
       </ElButton>
     </header>
@@ -62,6 +76,7 @@ function toggleFiles(directoryName: string) {
     <ElEmpty
       v-else-if="backupState.backups.value.length === 0 && backupState.unavailableBackups.value.length === 0"
       description="暂无可恢复的事务备份。"
+      :image-size="64"
     />
     <ul
       v-if="!backupState.loading.value && backupState.backups.value.length > 0"
@@ -91,6 +106,7 @@ function toggleFiles(directoryName: string) {
       title="确认恢复备份"
       :message="restoreMessage"
       confirm-label="恢复"
+      :busy="backupState.busy.value"
       @confirm="confirmRestore"
       @cancel="restoreDirectoryName = null"
     />
@@ -101,30 +117,56 @@ function toggleFiles(directoryName: string) {
 .backups-view,
 .backup-list {
   display: grid;
-  gap: 1rem;
+  align-content: start;
+  gap: 0.75rem;
 }
 
 .backups-view {
-  padding: 1.25rem;
+  padding: 0.9rem 1.1rem;
+  min-width: 0;
+}
+
+.view-header,
+.title-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
 }
 
 .view-header {
-  display: flex;
-  align-items: center;
   justify-content: space-between;
-  gap: 1rem;
+  align-items: start;
+}
+
+.header-copy {
+  display: grid;
+  gap: 0.2rem;
+  min-width: 0;
 }
 
 .view-header h1,
-.eyebrow {
+.view-subtitle {
   margin: 0;
 }
 
-.eyebrow {
-  color: var(--accent);
+.view-header h1 {
+  font-size: 1.2rem;
   font-weight: 700;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
+}
+
+.view-subtitle {
+  color: var(--text-secondary);
+  font-size: 0.83rem;
+}
+
+.count-pill {
+  padding: 0.08rem 0.5rem;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  font-size: 0.76rem;
+  color: var(--text-secondary);
 }
 
 .backup-list {

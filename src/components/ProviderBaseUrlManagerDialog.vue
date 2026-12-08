@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import { computed, shallowRef, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, shallowRef, watch } from 'vue'
 import { ElButton, ElDialog, ElInput } from 'element-plus'
 import type { ProviderBaseUrlDraft, ProviderBaseUrlSummary } from '../types/provider'
 
 interface DraftRow extends ProviderBaseUrlDraft {
   draftId: string
+  touched?: boolean
 }
 
 const props = defineProps<{
@@ -22,7 +23,10 @@ const emit = defineEmits<{
 }>()
 
 const drafts = shallowRef<DraftRow[]>([])
+const showAllErrors = shallowRef(false)
+const previousFocus = shallowRef<HTMLElement | null>(null)
 let nextDraftId = 0
+let unmounted = false
 
 function newDraftId() {
   nextDraftId += 1
@@ -31,17 +35,42 @@ function newDraftId() {
 
 function resetDrafts() {
   nextDraftId = 0
-  drafts.value = props.entries.map((entry) => ({ ...entry, draftId: `saved-${entry.id}` }))
+  showAllErrors.value = false
+  drafts.value = props.entries.map((entry) => ({
+    ...entry,
+    draftId: `saved-${entry.id}`,
+    touched: true,
+  }))
 }
 
 watch(
   () => props.open,
-  (open) => {
-    if (open) resetDrafts()
-    else drafts.value = []
+  async (open) => {
+    if (open) {
+      previousFocus.value = document.activeElement instanceof HTMLElement ? document.activeElement : null
+      resetDrafts()
+      return
+    }
+    drafts.value = []
+    await nextTick()
+    if (!unmounted && previousFocus.value?.isConnected) {
+      previousFocus.value.focus()
+    }
+    previousFocus.value = null
   },
   { immediate: true },
 )
+
+onBeforeUnmount(() => {
+  unmounted = true
+  const target = previousFocus.value
+  previousFocus.value = null
+  if (props.open && target?.isConnected) {
+    setTimeout(() => {
+      if (target.isConnected) target.focus()
+    }, 0)
+  }
+})
 
 function normalizedUrl(value: string): string | null {
   try {
@@ -89,21 +118,38 @@ const externalAlreadyAdded = computed(() => {
   return Boolean(external && drafts.value.some((row) => normalizedUrl(row.url) === external))
 })
 
+function shouldShowError(row: DraftRow): boolean {
+  return Boolean(showAllErrors.value || row.touched)
+}
+
 function updateDraft(index: number, field: 'name' | 'url', value: string) {
   drafts.value = drafts.value.map((row, rowIndex) =>
-    rowIndex === index ? { ...row, [field]: value } : row,
+    rowIndex === index ? { ...row, [field]: value, touched: true } : row,
+  )
+}
+
+function markTouched(index: number) {
+  drafts.value = drafts.value.map((row, rowIndex) =>
+    rowIndex === index ? { ...row, touched: true } : row,
   )
 }
 
 function addDraft(url = '') {
   drafts.value = [
     ...drafts.value,
-    { id: null, name: '', url, draftId: newDraftId() },
+    { id: null, name: '', url, draftId: newDraftId(), touched: false },
   ]
 }
 
 function canDelete(row: DraftRow) {
   return drafts.value.length > 1 && row.id !== props.selectedBaseUrlId
+}
+
+function deleteDisabledReason(row: DraftRow): string | undefined {
+  if (props.busy) return '操作进行中'
+  if (drafts.value.length <= 1) return '至少需要保留 1 个受管地址'
+  if (row.id === props.selectedBaseUrlId) return '当前正在使用该地址，请先切换后再删除'
+  return undefined
 }
 
 function removeDraft(index: number) {
@@ -113,6 +159,7 @@ function removeDraft(index: number) {
 }
 
 function save() {
+  showAllErrors.value = true
   if (props.busy || hasErrors.value) return
   emit('save', drafts.value.map(({ id, name, url }) => ({
     id,
@@ -122,7 +169,7 @@ function save() {
 }
 
 function handleModelValue(value: boolean) {
-  if (!value && props.open) emit('close')
+  if (!value && props.open && !props.busy) emit('close')
 }
 </script>
 
@@ -131,16 +178,19 @@ function handleModelValue(value: boolean) {
     class="provider-manager-dialog"
     :model-value="open"
     :title="`管理 ${providerName} 的 Base URL`"
-    width="min(44rem, calc(100vw - 2rem))"
+    width="min(46rem, calc(100vw - 2rem))"
     :close-on-click-modal="false"
+    :close-on-press-escape="!busy"
+    :show-close="!busy"
     destroy-on-close
     @update:model-value="handleModelValue"
   >
     <div class="dialog-content">
       <slot name="before-fields" />
       <aside v-if="externalUrl && !externalAlreadyAdded" class="external-callout">
-        <p>当前外部地址：<code>{{ externalUrl }}</code></p>
+        <p>检测到当前外部地址：<code class="mono">{{ externalUrl }}</code></p>
         <ElButton
+          size="small"
           native-type="button"
           aria-label="保存当前外部地址为命名项"
           :disabled="busy"
@@ -157,11 +207,13 @@ function handleModelValue(value: boolean) {
             <ElInput
               :model-value="row.name"
               :name="`base-url-name-${index}`"
+              placeholder="例如：主用地址"
               :disabled="busy"
-              :aria-invalid="errors[index]?.name ? 'true' : undefined"
+              :aria-invalid="shouldShowError(row) && errors[index]?.name ? 'true' : undefined"
               @input="updateDraft(index, 'name', String($event))"
+              @blur="markTouched(index)"
             />
-            <span v-if="errors[index]?.name" class="field-error" role="alert">
+            <span v-if="shouldShowError(row) && errors[index]?.name" class="field-error" role="alert">
               {{ errors[index]?.name }}
             </span>
           </label>
@@ -171,11 +223,13 @@ function handleModelValue(value: boolean) {
               :model-value="row.url"
               :name="`base-url-value-${index}`"
               type="url"
+              placeholder="https://api.example.test/v1"
               :disabled="busy"
-              :aria-invalid="errors[index]?.url ? 'true' : undefined"
+              :aria-invalid="shouldShowError(row) && errors[index]?.url ? 'true' : undefined"
               @input="updateDraft(index, 'url', String($event))"
+              @blur="markTouched(index)"
             />
-            <span v-if="errors[index]?.url" class="field-error" role="alert">
+            <span v-if="shouldShowError(row) && errors[index]?.url" class="field-error" role="alert">
               {{ errors[index]?.url }}
             </span>
           </label>
@@ -184,8 +238,10 @@ function handleModelValue(value: boolean) {
             <ElButton
               type="danger"
               plain
+              size="small"
               native-type="button"
               :aria-label="`删除地址 ${row.name.trim() || index + 1}`"
+              :title="deleteDisabledReason(row)"
               :disabled="busy || !canDelete(row)"
               @click="removeDraft(index)"
             >
@@ -196,12 +252,13 @@ function handleModelValue(value: boolean) {
       </ol>
 
       <ElButton
+        class="add-entry-button"
         native-type="button"
         aria-label="新增 Base URL"
         :disabled="busy"
         @click="addDraft()"
       >
-        新增地址
+        + 新增地址
       </ElButton>
     </div>
 
@@ -212,6 +269,7 @@ function handleModelValue(value: boolean) {
           type="primary"
           native-type="button"
           aria-label="保存 Base URL 列表"
+          :title="hasErrors ? '请先补全并修正标红项后再保存' : undefined"
           :loading="busy"
           :disabled="hasErrors"
           @click="save"
@@ -228,11 +286,11 @@ function handleModelValue(value: boolean) {
 .field,
 .draft-list {
   display: grid;
-  gap: 0.75rem;
+  gap: 0.7rem;
 }
 
 .draft-list {
-  max-height: min(52vh, 30rem);
+  max-height: min(52vh, 28rem);
   margin: 0;
   padding: 0;
   overflow-y: auto;
@@ -242,21 +300,23 @@ function handleModelValue(value: boolean) {
 .draft-row {
   display: grid;
   grid-template-columns: minmax(9rem, 0.7fr) minmax(14rem, 1.4fr) auto;
-  gap: 0.75rem;
+  gap: 0.7rem;
   align-items: start;
   border: 1px solid var(--border);
-  border-radius: 0.7rem;
-  padding: 0.75rem;
+  border-radius: var(--radius-md);
+  padding: 0.7rem;
+  background: var(--surface-muted);
 }
 
 .field {
   gap: 0.3rem;
+  font-size: 0.84rem;
   font-weight: 600;
 }
 
 .field-error {
   color: var(--danger);
-  font-size: 0.8rem;
+  font-size: 0.78rem;
   font-weight: 400;
 }
 
@@ -264,7 +324,7 @@ function handleModelValue(value: boolean) {
 .dialog-actions {
   display: flex;
   align-items: center;
-  gap: 0.5rem;
+  gap: 0.45rem;
 }
 
 .row-actions {
@@ -275,21 +335,30 @@ function handleModelValue(value: boolean) {
   justify-content: flex-end;
 }
 
+.add-entry-button {
+  justify-self: start;
+}
+
 .current-badge {
+  padding: 0.1rem 0.4rem;
+  border-radius: 4px;
   color: var(--accent-strong);
-  font-size: 0.8rem;
-  font-weight: 700;
+  background: var(--accent-soft);
+  font-size: 0.75rem;
+  font-weight: 650;
 }
 
 .external-callout {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 1rem;
+  gap: 0.75rem;
   border: 1px solid var(--warning-border);
-  border-radius: 0.7rem;
-  padding: 0.75rem;
+  border-radius: var(--radius-md);
+  padding: 0.65rem 0.75rem;
   background: var(--warning-soft);
+  color: var(--warning);
+  font-size: 0.84rem;
 }
 
 .external-callout p {
@@ -297,7 +366,7 @@ function handleModelValue(value: boolean) {
   overflow-wrap: anywhere;
 }
 
-@media (max-width: 760px) {
+@media (max-width: 720px) {
   .draft-row {
     grid-template-columns: 1fr;
   }

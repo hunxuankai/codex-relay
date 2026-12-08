@@ -2,6 +2,7 @@
 import { computed } from 'vue'
 import { ElButton, ElSegmented } from 'element-plus'
 import type { ProviderProfile } from '../types/provider'
+import AppIcon from './AppIcon.vue'
 
 const props = defineProps<{
   provider: ProviderProfile
@@ -24,6 +25,12 @@ const currentLabel = computed(() => {
   if (props.provider.apiKeyStatus === 'external') return '当前使用外部密钥'
   return '尚未配置受管密钥'
 })
+const credentialAlert = computed(() => {
+  if (props.provider.disabledReason) return props.provider.disabledReason
+  if (props.provider.apiKeyStatus === 'missing') return '缺少受管 API Key。'
+  if (props.provider.apiKeyStatus === 'external') return '检测到外部密钥，可通过下方入口命名导入。'
+  return null
+})
 
 function select(value: string | number | boolean) {
   if (typeof value === 'string') emit('select', value)
@@ -33,8 +40,11 @@ function select(value: string | number | boolean) {
 <template>
   <section class="provider-control" aria-label="API Key 设置">
     <header class="control-header">
-      <div>
-        <h2 class="control-title">API Key</h2>
+      <div class="control-meta">
+        <h2 class="control-title">
+          <AppIcon name="key" :size="15" />
+          <span>API Key</span>
+        </h2>
         <p class="current-label" role="status">{{ currentLabel }}</p>
       </div>
       <ElButton
@@ -48,7 +58,7 @@ function select(value: string | number | boolean) {
       </ElButton>
     </header>
 
-    <div class="segmented-scroll" role="group" aria-label="选择 API Key">
+    <div class="segmented-scroll" role="group">
       <ElSegmented
         v-if="options.length > 0"
         size="small"
@@ -58,24 +68,28 @@ function select(value: string | number | boolean) {
         aria-label="选择 API Key"
         @change="select"
       />
-      <p v-else class="empty-message">没有受管密钥，请先添加。</p>
+      <p v-else class="empty-message">暂无受管密钥，点击“管理与查看”新增。</p>
     </div>
 
-    <p v-if="provider.disabledReason" class="disabled-reason" role="note">
+    <p v-if="credentialAlert" class="disabled-reason" role="note">
+      {{ credentialAlert }}
+    </p>
+    <p v-else-if="provider.disabledReason" class="disabled-reason" role="note">
       {{ provider.disabledReason }}
     </p>
-    <p class="secret-note">密钥值仅在“管理与查看”对话框中显示。</p>
+    <p class="secret-note">明文仅在打开“管理与查看”时临时载入，关闭即清空。</p>
   </section>
 </template>
 
 <style scoped>
 .provider-control {
   display: grid;
-  gap: 0.55rem;
+  align-content: start;
+  gap: 0.48rem;
   min-width: 0;
   border: 1px solid var(--border);
-  border-radius: 0.7rem;
-  padding: 0.75rem;
+  border-radius: var(--radius-lg);
+  padding: 0.7rem 0.8rem;
   background: var(--surface);
 }
 
@@ -83,7 +97,13 @@ function select(value: string | number | boolean) {
   display: flex;
   align-items: start;
   justify-content: space-between;
-  gap: 0.75rem;
+  gap: 0.6rem;
+}
+
+.control-meta {
+  display: grid;
+  gap: 0.12rem;
+  min-width: 0;
 }
 
 .control-header :deep(.el-button) {
@@ -100,7 +120,12 @@ function select(value: string | number | boolean) {
 }
 
 .control-title {
-  font-size: 1rem;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  font-size: 0.9rem;
+  font-weight: 650;
+  color: var(--text-primary);
 }
 
 .current-label,
@@ -123,8 +148,8 @@ function select(value: string | number | boolean) {
 }
 
 .disabled-reason {
-  color: var(--warning-text);
-  font-size: 0.82rem;
+  color: var(--warning);
+  font-size: 0.8rem;
+  font-weight: 500;
 }
-
 </style>

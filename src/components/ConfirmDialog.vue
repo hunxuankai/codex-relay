@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { nextTick, shallowRef, useTemplateRef, watch } from 'vue'
+import { nextTick, onBeforeUnmount, shallowRef, useId, useTemplateRef, watch } from 'vue'
 import { ElButton, ElDialog } from 'element-plus'
 import type { ButtonInstance } from 'element-plus'
 
@@ -10,8 +10,9 @@ const props = withDefaults(
     message: string
     confirmLabel?: string
     tone?: 'danger' | 'neutral'
+    busy?: boolean
   }>(),
-  { confirmLabel: '确认', tone: 'danger' },
+  { confirmLabel: '确认', tone: 'danger', busy: false },
 )
 
 const emit = defineEmits<{
@@ -19,16 +20,33 @@ const emit = defineEmits<{
   cancel: []
 }>()
 
+const messageId = useId()
 const cancelButton = useTemplateRef<ButtonInstance>('cancelButton')
 const previousFocus = shallowRef<HTMLElement | null>(null)
+let focusTimer: ReturnType<typeof setTimeout> | null = null
+let unmounted = false
+
+function clearFocusTimer() {
+  if (focusTimer !== null) {
+    clearTimeout(focusTimer)
+    focusTimer = null
+  }
+}
 
 function focusCancelButton() {
+  if (unmounted) return
   const element = cancelButton.value?.$el
-  if (element instanceof HTMLButtonElement) element.focus()
+  if (element instanceof HTMLButtonElement && !element.disabled) {
+    element.focus()
+  }
 }
 
 function scheduleCancelFocus() {
-  setTimeout(focusCancelButton, 0)
+  clearFocusTimer()
+  focusTimer = setTimeout(() => {
+    focusTimer = null
+    focusCancelButton()
+  }, 0)
 }
 
 watch(
@@ -37,18 +55,27 @@ watch(
     if (open) {
       previousFocus.value = document.activeElement instanceof HTMLElement ? document.activeElement : null
       await nextTick()
-      scheduleCancelFocus()
+      if (!unmounted) scheduleCancelFocus()
       return
     }
+    clearFocusTimer()
     await nextTick()
-    previousFocus.value?.focus()
+    if (!unmounted && previousFocus.value?.isConnected) {
+      previousFocus.value.focus()
+    }
     previousFocus.value = null
   },
   { immediate: true },
 )
 
+onBeforeUnmount(() => {
+  unmounted = true
+  clearFocusTimer()
+  previousFocus.value = null
+})
+
 function handleModelValue(value: boolean) {
-  if (!value && props.open) emit('cancel')
+  if (!value && props.open && !props.busy) emit('cancel')
 }
 </script>
 
@@ -60,20 +87,22 @@ function handleModelValue(value: boolean) {
     width="min(28rem, calc(100vw - 2rem))"
     :show-close="false"
     :close-on-click-modal="false"
+    :close-on-press-escape="!busy"
     destroy-on-close
     role="alertdialog"
-    aria-describedby="confirm-dialog-message"
+    :aria-describedby="messageId"
     @update:model-value="handleModelValue"
     @open-auto-focus="scheduleCancelFocus"
     @opened="scheduleCancelFocus"
   >
-    <p id="confirm-dialog-message" class="dialog-message">{{ message }}</p>
+    <p :id="messageId" class="dialog-message">{{ message }}</p>
     <template #footer>
       <div class="dialog-actions">
         <ElButton
           ref="cancelButton"
           native-type="button"
           aria-label="取消确认"
+          :disabled="busy"
           @click="emit('cancel')"
         >
           取消
@@ -83,6 +112,8 @@ function handleModelValue(value: boolean) {
           :type="props.tone === 'danger' ? 'danger' : 'primary'"
           native-type="button"
           aria-label="确认操作"
+          :loading="busy"
+          :disabled="busy"
           @click="emit('confirm')"
         >
           {{ confirmLabel }}
@@ -96,12 +127,13 @@ function handleModelValue(value: boolean) {
 .dialog-message {
   margin: 0;
   color: var(--text-primary);
+  font-size: 0.92rem;
   line-height: 1.65;
 }
 
 .dialog-actions {
   display: flex;
   justify-content: flex-end;
-  gap: 0.75rem;
+  gap: 0.6rem;
 }
 </style>

@@ -1,11 +1,11 @@
 <script setup lang="ts">
-import { computed, shallowRef, watch } from 'vue'
+import { computed, shallowRef, useId, watch } from 'vue'
 import { ElButton, ElCheckbox, ElTag } from 'element-plus'
 import type { TagProps } from 'element-plus'
 import type { ProviderProfile } from '../types/provider'
 import type {
-  ProviderAvailabilityResult,
   CodexTestStage,
+  ProviderAvailabilityResult,
   ProviderTestKind,
   ProviderTestStatus,
 } from '../types/providerAvailability'
@@ -29,6 +29,10 @@ const emit = defineEmits<{
   requestCodexTest: [useProxy: boolean]
   cancel: []
 }>()
+
+const uid = useId()
+const apiHeadingId = `${uid}-api`
+const codexHeadingId = `${uid}-codex`
 
 const skipProxy = shallowRef(true)
 const traceDialogOpen = shallowRef(false)
@@ -172,12 +176,11 @@ function blockedReason(
 <template>
   <section class="provider-availability-panel" aria-label="Provider 可用性测试">
     <header class="availability-header">
-      <div>
-        <p class="eyebrow">可用性测试</p>
-        <h2 class="availability-title">验证当前 Provider 配置</h2>
+      <div class="availability-heading">
+        <h2 class="availability-title">连通性与兼容性测试</h2>
+        <p class="availability-summary">仅在手动点击后发起请求，结果仅保留于当前会话，不会修改任何配置。</p>
       </div>
       <div class="availability-options">
-        <p class="availability-summary">仅在你点击后发起请求，测试结果不会持久化。</p>
         <ElCheckbox
           v-model="skipProxy"
           name="provider-test-skip-proxy"
@@ -200,11 +203,14 @@ function blockedReason(
     </p>
 
     <div class="availability-test-list">
-      <section class="availability-test-card" aria-labelledby="api-availability-title">
+      <section class="availability-test-card" :aria-labelledby="apiHeadingId">
         <div class="test-content">
           <div class="test-copy">
-            <h3 id="api-availability-title">API 可用性</h3>
-            <p>发送一次无工具、非流式、最多 16 个输出 token 的最小 Responses 请求，可能产生少量费用。</p>
+            <div class="card-title-row">
+              <h3 :id="apiHeadingId">API 可用性</h3>
+              <ElTag type="info" effect="plain" size="small">轻量探测</ElTag>
+            </div>
+            <p>发送一次无工具、非流式、最多 16 个输出 token 的最小 Responses 请求，验证地址、密钥与响应格式。</p>
           </div>
           <div
             v-if="apiResult"
@@ -213,7 +219,7 @@ function blockedReason(
             aria-live="polite"
           >
             <div class="result-heading">
-              <ElTag :type="statusType(apiResult.status)" effect="plain">
+              <ElTag :type="statusType(apiResult.status)" effect="plain" size="small">
                 {{ statusLabel(apiResult.status) }}
               </ElTag>
               <span>{{ apiResult.message }}</span>
@@ -225,48 +231,54 @@ function blockedReason(
               <span v-if="apiResult.httpStatus !== null">HTTP {{ apiResult.httpStatus }}</span>
             </div>
           </div>
+          <div class="test-extra-actions">
+            <ElButton
+              v-if="runningKind === 'api' || (apiResult?.trace && apiResult.status !== 'cancelled')"
+              type="primary"
+              plain
+              size="small"
+              native-type="button"
+              :aria-label="`查看 ${provider.name} 的 API 请求与响应`"
+              @click="openTraceDialog"
+            >
+              查看请求与响应
+            </ElButton>
+          </div>
+        </div>
+        <div class="test-cta">
           <ElButton
-            v-if="runningKind === 'api' || (apiResult?.trace && apiResult.status !== 'cancelled')"
+            v-if="runningKind === 'api'"
+            type="warning"
+            plain
+            size="small"
+            native-type="button"
+            :aria-label="`取消 ${provider.name} 的 API 可用性测试`"
+            :disabled="cancelling"
+            :loading="cancelling"
+            @click="emit('cancel')"
+          >
+            {{ cancelling ? '正在取消…' : '取消 API 可用性测试' }}
+          </ElButton>
+          <ElButton
+            v-else
             type="primary"
             plain
             size="small"
             native-type="button"
-            :aria-label="`查看 ${provider.name} 的 API 请求与响应`"
-            @click="openTraceDialog"
+            :aria-label="`测试 ${provider.name} 的 API 可用性`"
+            :disabled="isTestDisabled(provider, disabled, runningKind) || cancelling"
+            @click="startApiTest"
           >
-            查看请求与响应
+            测试 API 可用性
           </ElButton>
         </div>
-        <ElButton
-          v-if="runningKind === 'api'"
-          type="warning"
-          plain
-          native-type="button"
-          :aria-label="`取消 ${provider.name} 的 API 可用性测试`"
-          :disabled="cancelling"
-          :loading="cancelling"
-          @click="emit('cancel')"
-        >
-          {{ cancelling ? '正在取消…' : '取消 API 可用性测试' }}
-        </ElButton>
-        <ElButton
-          v-else
-          type="primary"
-          plain
-          native-type="button"
-          :aria-label="`测试 ${provider.name} 的 API 可用性`"
-          :disabled="isTestDisabled(provider, disabled, runningKind) || cancelling"
-          @click="startApiTest"
-        >
-          测试 API 可用性
-        </ElButton>
       </section>
 
-      <section class="availability-test-card" aria-labelledby="codex-availability-title">
+      <section class="availability-test-card" :aria-labelledby="codexHeadingId">
         <div class="test-content">
           <div class="test-copy">
-            <div class="advanced-heading">
-              <h3 id="codex-availability-title">Codex 兼容性</h3>
+            <div class="card-title-row">
+              <h3 :id="codexHeadingId">Codex 兼容性</h3>
               <ElTag type="warning" effect="plain" size="small">高级</ElTag>
             </div>
             <p>先检测本机 Codex 能力并运行隔离安全预检，通过后发送一次正常 Codex 回合；token 消耗和等待时间可能明显高于 API 测试。</p>
@@ -278,7 +290,7 @@ function blockedReason(
             aria-live="polite"
           >
             <div class="result-heading">
-              <ElTag :type="statusType(codexResult.status)" effect="plain">
+              <ElTag :type="statusType(codexResult.status)" effect="plain" size="small">
                 {{ statusLabel(codexResult.status) }}
               </ElTag>
               <span>{{ codexResult.message }}</span>
@@ -289,35 +301,39 @@ function blockedReason(
               <span>{{ formatTestedAt(codexResult.testedAt) }}</span>
               <span v-if="codexResult.codexVersion">Codex CLI {{ codexResult.codexVersion }}</span>
               <span v-if="codexStageLabel">阶段：{{ codexStageLabel }}</span>
-              <span v-if="codexResult.httpStatus">HTTP {{ codexResult.httpStatus }}</span>
+              <span v-if="codexResult.httpStatus !== null">HTTP {{ codexResult.httpStatus }}</span>
             </div>
             <p v-if="codexResult.codexDiagnostics?.missingCapabilities.length" class="missing-capabilities">
               缺少必要参数：{{ codexResult.codexDiagnostics.missingCapabilities.join('、') }}
             </p>
           </div>
         </div>
-        <ElButton
-          v-if="runningKind === 'codex'"
-          type="warning"
-          plain
-          native-type="button"
-          :aria-label="`取消 ${provider.name} 的 Codex 兼容性测试`"
-          :disabled="cancelling"
-          :loading="cancelling"
-          @click="emit('cancel')"
-        >
-          {{ cancelling ? '正在取消…' : '取消 Codex 兼容性测试' }}
-        </ElButton>
-        <ElButton
-          v-else
-          plain
-          native-type="button"
-          :aria-label="`运行 ${provider.name} 的 Codex 兼容性测试`"
-          :disabled="isTestDisabled(provider, disabled, runningKind) || cancelling"
-          @click="emit('requestCodexTest', !skipProxy)"
-        >
-          运行 Codex 兼容性测试
-        </ElButton>
+        <div class="test-cta">
+          <ElButton
+            v-if="runningKind === 'codex'"
+            type="warning"
+            plain
+            size="small"
+            native-type="button"
+            :aria-label="`取消 ${provider.name} 的 Codex 兼容性测试`"
+            :disabled="cancelling"
+            :loading="cancelling"
+            @click="emit('cancel')"
+          >
+            {{ cancelling ? '正在取消…' : '取消 Codex 兼容性测试' }}
+          </ElButton>
+          <ElButton
+            v-else
+            plain
+            size="small"
+            native-type="button"
+            :aria-label="`运行 ${provider.name} 的 Codex 兼容性测试`"
+            :disabled="isTestDisabled(provider, disabled, runningKind) || cancelling"
+            @click="emit('requestCodexTest', !skipProxy)"
+          >
+            运行 Codex 兼容性测试
+          </ElButton>
+        </div>
       </section>
     </div>
   </section>
@@ -334,119 +350,146 @@ function blockedReason(
 </template>
 
 <style scoped>
-.provider-availability-panel,
+.provider-availability-panel {
+  display: grid;
+  gap: 0.65rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  padding: 0.75rem 0.85rem;
+  background: var(--surface);
+  min-width: 0;
+}
+
 .availability-test-list,
 .test-content,
-.test-copy {
+.test-copy,
+.availability-heading {
   display: grid;
 }
 
-.provider-availability-panel,
 .availability-test-list {
-  gap: 1rem;
+  gap: 0.6rem;
+}
+
+.availability-heading {
+  gap: 0.15rem;
 }
 
 .availability-header,
 .availability-test-card,
-.advanced-heading,
+.card-title-row,
 .result-heading,
 .result-metadata {
   display: flex;
   align-items: center;
 }
 
-.availability-header,
+.availability-header {
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0.5rem 0.85rem;
+}
+
 .availability-test-card {
   justify-content: space-between;
-  gap: 1rem;
+  gap: 0.75rem;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  padding: 0.65rem 0.75rem;
+  background: var(--surface-muted);
 }
 
 .availability-title,
 .availability-summary,
 .test-copy h3,
-.test-copy p {
+.test-copy p,
+.running-status,
+.disabled-reason,
+.missing-capabilities {
   margin: 0;
 }
 
-.availability-options {
-  display: grid;
-  justify-items: end;
-  gap: 0.45rem;
+.availability-title {
+  font-size: 0.92rem;
+  font-weight: 650;
+  color: var(--text-primary);
+}
+
+.test-copy h3 {
+  font-size: 0.88rem;
+  font-weight: 650;
+  color: var(--text-primary);
 }
 
 .availability-summary,
-.running-status,
-.disabled-reason,
-.test-copy p {
+.test-copy p,
+.missing-capabilities {
+  font-size: 0.8rem;
   color: var(--text-secondary);
-}
-
-.availability-summary {
-  max-width: 24rem;
-  text-align: right;
+  line-height: 1.45;
 }
 
 .running-status {
-  margin: 0;
+  padding: 0.4rem 0.6rem;
+  border-radius: var(--radius-sm);
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+  font-size: 0.82rem;
 }
 
 .disabled-reason {
-  margin: 0;
-}
-
-.availability-test-card {
-  border: 1px solid var(--border);
-  border-radius: 0.8rem;
-  padding: 1rem;
-  background: var(--surface-muted);
+  padding: 0.4rem 0.6rem;
+  border-radius: var(--radius-sm);
+  background: var(--warning-soft);
+  border: 1px solid var(--warning-border);
+  color: var(--warning);
+  font-size: 0.8rem;
 }
 
 .test-copy {
-  gap: 0.45rem;
-  max-width: 34rem;
+  gap: 0.25rem;
 }
 
 .test-content {
-  gap: 0.75rem;
+  gap: 0.5rem;
+  flex: 1;
+  min-width: 0;
 }
 
-.advanced-heading,
+.test-cta {
+  flex: 0 0 auto;
+}
+
+.card-title-row,
 .result-heading,
 .result-metadata {
-  gap: 0.5rem;
+  gap: 0.45rem;
 }
 
 .test-result {
   display: grid;
-  gap: 0.45rem;
-}
-
-.test-result :deep(.el-button) {
-  justify-self: start;
+  gap: 0.35rem;
+  padding-top: 0.35rem;
+  border-top: 1px dashed var(--border);
 }
 
 .result-heading {
   align-items: flex-start;
+  font-size: 0.84rem;
 }
 
 .missing-capabilities {
-  margin: 0;
   overflow-wrap: anywhere;
-  color: var(--text-secondary);
 }
 
 .result-metadata {
   flex-wrap: wrap;
-  color: var(--text-secondary);
-  font-size: 0.8rem;
+  color: var(--text-tertiary);
+  font-size: 0.76rem;
 }
 
-.eyebrow {
-  margin: 0;
-  color: var(--accent);
-  font-weight: 700;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
+.test-extra-actions:empty {
+  display: none;
 }
 
 @media (max-width: 760px) {
@@ -456,16 +499,7 @@ function blockedReason(
     flex-direction: column;
   }
 
-  .availability-summary {
-    max-width: none;
-    text-align: left;
-  }
-
-  .availability-options {
-    justify-items: start;
-  }
-
-  .availability-test-card :deep(.el-button) {
+  .test-cta :deep(.el-button) {
     width: 100%;
   }
 }

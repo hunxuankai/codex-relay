@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { onMounted } from 'vue'
-import { ElAlert, ElButton, ElEmpty } from 'element-plus'
+import { computed, onMounted, shallowRef } from 'vue'
+import { ElAlert, ElButton, ElEmpty, ElSegmented } from 'element-plus'
 import AppNotification from '../components/AppNotification.vue'
 import CliProfileList from '../components/CliProfileList.vue'
 import ProfileKeyDialog from '../components/ProfileKeyDialog.vue'
@@ -8,11 +8,36 @@ import ConnectionBindingPanel from '../components/connections/ConnectionBindingP
 import ModelDiscoveryPanel from '../components/connections/ModelDiscoveryPanel.vue'
 import { useCliProfiles } from '../composables/useCliProfiles'
 
+type CliTab = 'profiles' | 'discovery'
+
 const {
-  inventory, edit, loading, busy, saving, readError, actionError, success,
-  refresh, prepare, cancel, save, applyProviderKey, keepCurrentKey, changeAuthMode, copy, openWindowsSettings,
+  inventory,
+  edit,
+  loading,
+  busy,
+  saving,
+  readError,
+  actionError,
+  success,
+  refresh,
+  prepare,
+  cancel,
+  save,
+  applyProviderKey,
+  keepCurrentKey,
+  changeAuthMode,
+  copy,
+  openWindowsSettings,
 } = useCliProfiles()
+
 withDefaults(defineProps<{ networkProxyEnabled?: boolean }>(), { networkProxyEnabled: false })
+
+const activeTab = shallowRef<CliTab>('profiles')
+const profileCount = computed(() => inventory.value?.profiles.length ?? 0)
+const tabOptions = computed(() => [
+  { label: `已配置 Profiles (${profileCount.value})`, value: 'profiles' },
+  { label: '模型发现与批量分组', value: 'discovery' },
+])
 
 onMounted(refresh)
 </script>
@@ -20,26 +45,36 @@ onMounted(refresh)
 <template>
   <main class="cli-profiles-view" aria-label="CLI Profiles">
     <header class="profiles-page-header">
-      <div>
+      <div class="header-copy">
         <h1>CLI Profiles</h1>
-        <p>关联连接档案、获取模型分组，并用原生 Profile 命令启动 Codex。</p>
+        <p>管理独立 <code>*.config.toml</code> 启动配置、认证方式与模型分组，不影响全局配置。</p>
       </div>
       <div class="profiles-page-actions">
-        <ElButton native-type="button" aria-label="打开 Windows 环境变量" @click="openWindowsSettings">
+        <ElButton size="small" native-type="button" aria-label="打开 Windows 环境变量" @click="openWindowsSettings">
           Windows 环境变量
         </ElButton>
-        <ElButton native-type="button" :loading="loading" :disabled="busy" @click="refresh">刷新</ElButton>
+        <ElButton size="small" native-type="button" :loading="loading" :disabled="busy" @click="refresh">
+          刷新
+        </ElButton>
       </div>
     </header>
-    <div v-if="inventory" class="profile-location">
-      <span>扫描目录</span><code>{{ inventory.codexHome }}</code>
-      <span>终端应使用同一 <code>CODEX_HOME</code>，独立文件适用于 Codex CLI 0.134.0 及以上。</span>
+
+    <div class="toolbar-row">
+      <ElSegmented
+        v-model="activeTab"
+        :options="tabOptions"
+        aria-label="CLI Profiles 工作区切换"
+      />
+      <div v-if="inventory" class="profile-location" :title="`扫描目录：${inventory.codexHome}`">
+        <span class="loc-label">目录</span>
+        <code class="mono loc-path">{{ inventory.codexHome }}</code>
+      </div>
     </div>
-    <p class="profile-help">仅解析用户配置。配置内 Token 修改后可在原终端重新启动 Codex；环境变量修改后需刷新终端环境。已运行的 Codex 不会热更新，项目配置、脚本和启动参数仍可覆盖。</p>
 
     <AppNotification :message="success?.message ?? null" :message-id="success?.id" level="success" />
     <AppNotification :message="actionError" level="error" />
     <AppNotification :message="readError" level="error" />
+
     <ElAlert
       v-if="inventory?.pendingWrite"
       title="有一次保存结果未确认，请核对 Windows 用户变量。Relay 不会自动还原旧值。"
@@ -48,17 +83,42 @@ onMounted(refresh)
       show-icon
     />
 
-    <ModelDiscoveryPanel :network-proxy-enabled="networkProxyEnabled" @applied="refresh" />
-    <section aria-label="Profile 扫描结果" :aria-busy="loading">
+    <section v-if="activeTab === 'profiles'" class="tab-panel" aria-label="Profile 扫描结果" :aria-busy="loading">
+      <p class="profile-help">
+        独立文件适用于 Codex CLI 0.134.0+，终端需使用同一 <code>CODEX_HOME</code>。配置内 Token 修改后在原终端重启 Codex 生效；环境变量修改后需刷新终端环境。
+      </p>
+
       <CliProfileList
         v-if="inventory?.profiles.length"
         :profiles="inventory.profiles"
         :edit-blocked="busy || Boolean(readError)"
         @copy="copy"
         @edit="prepare"
-      ><template #connection="{ profile }"><ConnectionBindingPanel :target="profile.name" :auth-mode="profile.keyStatus?.authMode" kind="cli" :disabled="busy" @saved="refresh" /></template></CliProfileList>
-      <p v-else-if="loading" role="status">正在扫描配置目录…</p>
-      <ElEmpty v-else-if="inventory && !readError" description="未找到独立的 *.config.toml Profile 文件。" :image-size="72" />
+      >
+        <template #connection="{ profile }">
+          <ConnectionBindingPanel
+            :target="profile.name"
+            :auth-mode="profile.keyStatus?.authMode"
+            kind="cli"
+            :disabled="busy"
+            @saved="refresh"
+          />
+        </template>
+      </CliProfileList>
+      <p v-else-if="loading" class="loading-text" role="status">正在扫描配置目录…</p>
+      <div v-else-if="inventory && !readError" class="empty-wrap">
+        <ElEmpty description="未找到独立的 *.config.toml Profile 文件。" :image-size="64" />
+        <ElButton type="primary" plain native-type="button" @click="activeTab = 'discovery'">
+          从连接档案发现模型并生成 Profile
+        </ElButton>
+      </div>
+    </section>
+
+    <section v-else class="tab-panel" aria-label="模型发现与分组工作区">
+      <ModelDiscoveryPanel
+        :network-proxy-enabled="networkProxyEnabled"
+        @applied="refresh"
+      />
     </section>
 
     <ProfileKeyDialog
@@ -79,50 +139,88 @@ onMounted(refresh)
   align-content: start;
   min-width: 0;
   min-height: 0;
-  gap: 0.75rem;
-  padding: 1rem;
+  gap: 0.7rem;
+  padding: 0.9rem 1.1rem;
   overflow-y: auto;
 }
 
 .profiles-page-header,
 .profiles-page-actions,
+.toolbar-row,
 .profile-location {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 0.4rem 0.65rem;
+  gap: 0.45rem 0.65rem;
 }
 
-.profiles-page-header {
+.profiles-page-header,
+.toolbar-row {
   justify-content: space-between;
+}
+
+.header-copy {
+  display: grid;
+  gap: 0.15rem;
+  min-width: 0;
 }
 
 .profiles-page-header h1,
 .profiles-page-header p,
-.profile-help {
+.profile-help,
+.loading-text {
   margin: 0;
 }
 
 .profiles-page-header h1 {
-  font-size: 1.5rem;
+  font-size: 1.2rem;
+  font-weight: 700;
 }
 
 .profiles-page-header p,
-.profile-location,
-.profile-help {
+.profile-help,
+.loading-text {
   color: var(--text-secondary);
-  font-size: 0.875rem;
+  font-size: 0.82rem;
   overflow-wrap: anywhere;
 }
 
-.profiles-page-actions :deep(.el-button + .el-button) {
-  margin-left: 0;
+.profile-location {
+  max-width: 100%;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  padding: 0.3rem 0.6rem;
+  background: var(--surface);
+  font-size: 0.78rem;
+  color: var(--text-secondary);
 }
 
-.profile-location {
-  border: 1px solid var(--border);
-  border-radius: 0.6rem;
-  padding: 0.45rem 0.7rem;
-  background: var(--surface-muted);
+.loc-label {
+  color: var(--text-tertiary);
+  flex-shrink: 0;
+}
+
+.loc-path {
+  color: var(--text-primary);
+  max-width: 18rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tab-panel {
+  display: grid;
+  gap: 0.65rem;
+  min-width: 0;
+}
+
+.empty-wrap {
+  display: grid;
+  justify-items: center;
+  gap: 0.5rem;
+  padding: 1rem;
+  border: 1px dashed var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
 }
 </style>

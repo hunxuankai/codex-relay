@@ -61,6 +61,7 @@ const baseUrlManagerProviderId = shallowRef<string | null>(null)
 const apiKeyManagerProviderId = shallowRef<string | null>(null)
 const apiKeyManagerSuccessMessage = shallowRef<string | null>(null)
 const apiKeyManagerSuccessMessageId = shallowRef(0)
+
 const interactionBusy = computed(() =>
   providerState.busy.value ||
   availabilityState.busy.value ||
@@ -87,6 +88,15 @@ const apiKeyManagerProvider = computed(
     (provider) => provider.id === apiKeyManagerProviderId.value,
   ) ?? null,
 )
+
+const selectedUseDisabledReason = computed(() => {
+  const selected = providerState.selectedProvider.value
+  if (!selected) return null
+  if (selected.isActive) return '当前已为生效 Provider'
+  if (!selected.isValid) return selected.validationMessage ?? '配置无效，无法启用'
+  if (!selected.configurationComplete) return selected.disabledReason ?? '配置不完整，请先补齐后再启用'
+  return null
+})
 
 function openCreate() {
   editorMode.value = 'create'
@@ -293,33 +303,94 @@ watch(apiKeyManagerProvider, (provider) => {
         @submit="submitEditor"
         @cancel="cancelEditor"
       />
+
       <article
         v-else-if="providerState.selectedProvider.value"
         class="selected-provider-detail"
         aria-label="所选 Provider 详情"
       >
         <header class="selected-provider-header">
-          <div>
-            <p class="eyebrow">{{ providerState.selectedProvider.value.id }}</p>
-            <h1>{{ providerState.selectedProvider.value.name }}</h1>
+          <div class="header-top-row">
+            <div class="header-title-row">
+              <h1>{{ providerState.selectedProvider.value.name }}</h1>
+              <ProviderStatus :provider="providerState.selectedProvider.value" show-viewing-state />
+            </div>
+
+            <div class="detail-actions">
+              <ElButton
+                type="primary"
+                size="small"
+                native-type="button"
+                aria-label="使用所选 Provider"
+                :title="selectedUseDisabledReason ?? '切换为当前全局生效配置'"
+                :disabled="
+                  interactionBusy ||
+                  providerState.selectedProvider.value.isActive ||
+                  !providerState.selectedProvider.value.isValid ||
+                  !providerState.selectedProvider.value.configurationComplete
+                "
+                @click="providerState.switchTo(providerState.selectedProvider.value.id)"
+              >
+                {{ providerState.selectedProvider.value.isActive ? '当前已生效' : '使用此 Provider' }}
+              </ElButton>
+              <ElButton
+                size="small"
+                native-type="button"
+                aria-label="编辑所选 Provider"
+                :disabled="interactionBusy"
+                @click="openEdit(providerState.selectedProvider.value.id)"
+              >
+                编辑
+              </ElButton>
+              <ElButton
+                type="danger"
+                plain
+                size="small"
+                native-type="button"
+                aria-label="删除所选 Provider"
+                :title="providerState.selectedProvider.value.isActive ? '请先切换到其他 Provider 后再删除' : '删除此 Provider'"
+                :disabled="interactionBusy || providerState.selectedProvider.value.isActive"
+                @click="requestDelete(providerState.selectedProvider.value.id)"
+              >
+                删除
+              </ElButton>
+            </div>
           </div>
-          <ProviderStatus :provider="providerState.selectedProvider.value" />
+
+          <dl class="selected-provider-fields">
+            <div><dt>ID</dt><dd class="mono">{{ providerState.selectedProvider.value.id }}</dd></div>
+            <div><dt>Wire API</dt><dd class="mono">{{ providerState.selectedProvider.value.wireApi }}</dd></div>
+            <div>
+              <dt>状态</dt>
+              <dd :title="providerState.selectedProvider.value.disabledReason ?? '配置完整'">
+                {{
+                  providerState.selectedProvider.value.configurationComplete
+                    ? '配置完整 · 可随时应用'
+                    : providerState.selectedProvider.value.disabledReason ?? '配置不完整'
+                }}
+              </dd>
+            </div>
+          </dl>
         </header>
-        <dl class="selected-provider-fields">
-          <div><dt>Provider ID</dt><dd>{{ providerState.selectedProvider.value.id }}</dd></div>
-          <div><dt>Wire API</dt><dd>{{ providerState.selectedProvider.value.wireApi }}</dd></div>
-          <div>
-            <dt>配置状态</dt>
-            <dd>
-              {{
-                providerState.selectedProvider.value.configurationComplete
-                  ? '配置完整'
-                  : providerState.selectedProvider.value.disabledReason ?? '配置不完整'
-              }}
-            </dd>
-          </div>
-        </dl>
-        <ConnectionBindingPanel :key="providerState.selectedProvider.value.id" :target="providerState.selectedProvider.value.id" kind="global" :disabled="interactionBusy" @saved="providerState.refresh" />
+
+        <aside
+          v-if="providerState.currentAuthImportAvailable.value && providerState.activeProvider.value"
+          class="import-key-callout"
+        >
+          <p>检测到当前 <code>auth.json</code> 中存在尚未纳管到当前 Provider 的 API Key。</p>
+          <ElButton
+            type="warning"
+            plain
+            size="small"
+            native-type="button"
+            aria-label="导入当前 auth.json 密钥"
+            :disabled="interactionBusy"
+            @click="confirmImportCurrentKey = true"
+          >
+            导入当前密钥
+          </ElButton>
+        </aside>
+
         <div class="provider-switch-controls">
           <ProviderEndpointControls
             :provider="providerState.selectedProvider.value"
@@ -334,6 +405,7 @@ watch(apiKeyManagerProvider, (provider) => {
             @manage="openApiKeyManager(providerState.selectedProvider.value.id)"
           />
         </div>
+
         <ProviderPreferenceControls
           :provider="providerState.selectedProvider.value"
           :model-catalog="providerState.modelCatalog.value"
@@ -342,6 +414,15 @@ watch(apiKeyManagerProvider, (provider) => {
           @update-fast="updateSelectedFast"
           @configure="openEdit(providerState.selectedProvider.value.id)"
         />
+
+        <ConnectionBindingPanel
+          :key="providerState.selectedProvider.value.id"
+          :target="providerState.selectedProvider.value.id"
+          kind="global"
+          :disabled="interactionBusy"
+          @saved="providerState.refresh"
+        />
+
         <ProviderAvailabilityPanel
           :provider="providerState.selectedProvider.value"
           :api-result="selectedApiResult"
@@ -355,61 +436,14 @@ watch(apiKeyManagerProvider, (provider) => {
           @request-codex-test="requestCodexTest"
           @cancel="cancelAvailabilityTest"
         />
-        <div class="detail-actions">
-          <ElButton
-            native-type="button"
-            aria-label="编辑所选 Provider"
-            :disabled="interactionBusy"
-            @click="openEdit(providerState.selectedProvider.value.id)"
-          >
-            编辑
-          </ElButton>
-          <ElButton
-            type="primary"
-            native-type="button"
-            aria-label="使用所选 Provider"
-            :disabled="
-              interactionBusy ||
-              providerState.selectedProvider.value.isActive ||
-              !providerState.selectedProvider.value.isValid ||
-              !providerState.selectedProvider.value.configurationComplete
-            "
-            @click="providerState.switchTo(providerState.selectedProvider.value.id)"
-          >
-            使用此 Provider
-          </ElButton>
-          <ElButton
-            type="danger"
-            plain
-            native-type="button"
-            aria-label="删除所选 Provider"
-            :disabled="interactionBusy || providerState.selectedProvider.value.isActive"
-            @click="requestDelete(providerState.selectedProvider.value.id)"
-          >
-            删除
-          </ElButton>
-        </div>
-        <aside
-          v-if="providerState.currentAuthImportAvailable.value && providerState.activeProvider.value"
-          class="import-key-callout"
-        >
-          <p>检测到当前 auth.json 中存在尚未保存到当前 Provider 的 API Key。</p>
-          <ElButton
-            type="warning"
-            plain
-            native-type="button"
-            aria-label="导入当前 auth.json 密钥"
-            :disabled="interactionBusy"
-            @click="confirmImportCurrentKey = true"
-          >
-            导入当前密钥
-          </ElButton>
-        </aside>
       </article>
+
       <div v-else class="detail-placeholder">
-        <p class="eyebrow">Codex Relay</p>
-        <h1>安全管理 Codex Provider</h1>
-        <p>选择一个 Provider 查看详情，或新增 Provider 开始配置。</p>
+        <h1>管理全局 Codex Provider</h1>
+        <p>从左侧选择一个 Provider 查看与切换配置，或点击“新增”创建第一份配置。</p>
+        <ElButton type="primary" native-type="button" :disabled="interactionBusy" @click="openCreate">
+          新增 Provider
+        </ElButton>
       </div>
     </section>
 
@@ -418,6 +452,7 @@ watch(apiKeyManagerProvider, (provider) => {
       title="确认删除 Provider"
       :message="`确定删除「${deleteProvider?.name ?? ''}」吗？将从 config.toml 删除对应 Provider 配置，并从 providers.json 删除对应 API Key；其他 Provider 会保留，操作前会自动创建备份。`"
       confirm-label="删除"
+      :busy="providerState.busy.value"
       @confirm="confirmDelete"
       @cancel="deleteProviderId = null"
     />
@@ -457,7 +492,7 @@ watch(apiKeyManagerProvider, (provider) => {
     <ConfirmDialog
       :open="Boolean(confirmCodexTestRequest)"
       title="确认运行 Codex 兼容性测试"
-      message="这会在本机启动 Codex 并向 Provider 发送一次正常 Codex 回合，可能产生高于 API 测试的 token 消耗；不会修改当前 config.toml 或 auth.json。是否继续？"
+      message="这会在本机隔离环境中启动 Codex 并向 Provider 发送一次正常 Codex 回合，可能产生高于 API 测试的 token 消耗；不会修改当前 config.toml 或 auth.json。是否继续？"
       confirm-label="继续测试"
       tone="neutral"
       @confirm="confirmCodexTest"
@@ -469,7 +504,7 @@ watch(apiKeyManagerProvider, (provider) => {
 <style scoped>
 .providers-view {
   display: grid;
-  grid-template-columns: minmax(17rem, 0.8fr) minmax(25rem, 1.5fr);
+  grid-template-columns: minmax(14.5rem, 17.5rem) minmax(0, 1fr);
   grid-template-rows: minmax(0, 1fr);
   height: 100%;
   min-height: 0;
@@ -481,7 +516,7 @@ watch(apiKeyManagerProvider, (provider) => {
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior-y: contain;
-  padding: 1rem;
+  padding: 0.85rem 1rem;
 }
 
 .providers-column {
@@ -496,100 +531,138 @@ watch(apiKeyManagerProvider, (provider) => {
 }
 
 .detail-placeholder {
-  align-self: center;
+  display: grid;
+  justify-items: start;
+  gap: 0.65rem;
+  padding: 2rem 1rem;
   max-width: 34rem;
   color: var(--text-secondary);
 }
 
+.detail-placeholder h1,
+.detail-placeholder p {
+  margin: 0;
+}
+
+.detail-placeholder h1 {
+  font-size: 1.2rem;
+  color: var(--text-primary);
+}
+
 .selected-provider-detail,
-.selected-provider-fields,
 .provider-switch-controls {
   display: grid;
   gap: 0.75rem;
   min-width: 0;
 }
 
+.selected-provider-header {
+  display: grid;
+  gap: 0.5rem;
+  padding-bottom: 0.65rem;
+  border-bottom: 1px solid var(--border);
+}
+
+.header-top-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.45rem 0.75rem;
+}
+
+.header-title-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem;
+  min-width: 0;
+}
+
+.header-title-row h1 {
+  margin: 0;
+  font-size: 1.22rem;
+  font-weight: 700;
+  line-height: 1.25;
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+
 .selected-provider-fields {
+  display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.45rem;
+  margin: 0;
+  min-width: 0;
+}
+
+.selected-provider-fields div {
+  display: flex;
+  align-items: baseline;
+  gap: 0.35rem;
+  min-width: 0;
+  padding: 0.22rem 0.5rem;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  font-size: 0.78rem;
+}
+
+.selected-provider-fields dt {
+  color: var(--text-tertiary);
+  flex-shrink: 0;
+}
+
+.selected-provider-fields dd {
+  margin: 0;
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.detail-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem;
+  flex-shrink: 0;
 }
 
 .provider-switch-controls {
   grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 
-.selected-provider-header,
-.detail-actions,
 .import-key-callout {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 0.75rem;
-}
-
-.selected-provider-header h1,
-.selected-provider-fields {
-  margin: 0;
-}
-
-.selected-provider-header h1 {
-  font-size: 1.75rem;
-  line-height: 1.15;
-}
-
-.selected-provider-fields div {
-  display: grid;
-  gap: 0.2rem;
-  min-width: 0;
-  border: 1px solid var(--border);
-  border-radius: 0.65rem;
-  padding: 0.55rem 0.65rem;
-  background: var(--surface);
-}
-
-.selected-provider-fields dt {
-  color: var(--text-secondary);
-  font-size: 0.78rem;
-}
-
-.selected-provider-fields dd {
-  margin: 0;
-  overflow-wrap: anywhere;
-}
-
-.detail-actions {
-  flex-wrap: wrap;
-  justify-content: flex-start;
-}
-
-.import-key-callout {
+  gap: 0.65rem;
   border: 1px solid var(--warning-border);
-  border-radius: 0.7rem;
-  padding: 0.7rem;
+  border-radius: var(--radius-md);
+  padding: 0.55rem 0.75rem;
   background: var(--warning-soft);
+  color: var(--warning);
+  font-size: 0.84rem;
 }
 
 .import-key-callout p {
   margin: 0;
 }
 
-.eyebrow {
-  margin: 0;
-  color: var(--accent);
-  font-weight: 700;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-}
-
 @media (max-width: 760px) {
   .providers-view {
-    grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: auto;
+    display: flex;
+    flex-direction: column;
+    flex: 0 0 auto;
     height: auto;
-    min-height: 100%;
+    min-height: 0;
   }
 
   .providers-column,
   .provider-detail {
+    flex: 0 0 auto;
     overflow: visible;
     overscroll-behavior-y: auto;
   }
