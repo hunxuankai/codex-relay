@@ -133,3 +133,66 @@ fn legacy_connection_catalog_is_read_only_and_secret_free() {
     assert!(!paths.providers_file.exists());
     assert!(!paths.provider_preferences_file.exists());
 }
+
+#[tokio::test]
+async fn creating_connection_rejects_drifted_global_bindings_without_panicking_or_writing() {
+    let root = tempfile::tempdir().unwrap();
+    let paths = AppPaths::for_test(root.path().join("codex"), root.path().join("relay")).unwrap();
+    fs::create_dir_all(&paths.codex_home).unwrap();
+    fs::create_dir_all(&paths.app_data_dir).unwrap();
+    fs::write(
+        &paths.config_file,
+        "model_provider = 'example'\n[model_providers.example]\nname = 'Example'\nbase_url = 'https://example.test/v1'\nwire_api = 'responses'\n",
+    )
+    .unwrap();
+    fs::write(
+        &paths.providers_file,
+        r#"{"version":1,"providers":{"example":{"apiKey":"test-key-existing-not-real"}}}"#,
+    )
+    .unwrap();
+    let providers = ProviderService::new(paths.clone(), "test");
+    let service = providers.connection_service();
+    let input = |name: &str| CreateConnectionInput {
+        name: name.into(),
+        base_url_name: "Primary".into(),
+        base_url: "https://connection.test/v1".into(),
+        api_key_name: "Primary".into(),
+        api_key: "test-key-connection-not-real".into(),
+        expected_files: service.list().unwrap().fingerprints,
+    };
+    service.create(input("First")).await.unwrap();
+    let original_config = fs::read(&paths.config_file).unwrap();
+    for changed_config in [
+        "# externally removed table\nmodel = 'kept'\n",
+        "[model_providers]\n",
+        "[model_providers.other]\nbase_url = 'https://other.test/v1'\n",
+        "[model_providers]\nexample = 'not a table'\n",
+        "[model_providers.example]\nname = 'Example'\n",
+        "[model_providers.example]\nbase_url = 42\n",
+        "[model_providers.example]\nbase_url = 'https://external.test/v1'\n",
+    ] {
+        fs::write(&paths.config_file, changed_config).unwrap();
+        let before = service.list().unwrap();
+        let backups = providers.list_backups().unwrap().backups.len();
+
+        let error = service.create(input("Second")).await.unwrap_err();
+
+        assert_eq!(error.code(), "EXTERNAL_MODIFICATION_CONFLICT");
+        let after = service.list().unwrap();
+        assert_eq!(after.fingerprints, before.fingerprints);
+        assert_eq!(
+            serde_json::to_value(&after.profiles).unwrap(),
+            serde_json::to_value(&before.profiles).unwrap()
+        );
+        assert_eq!(providers.list_backups().unwrap().backups.len(), backups);
+    }
+
+    fs::write(&paths.config_file, original_config).unwrap();
+    let created = service.create(input("Second")).await.unwrap();
+    assert!(
+        created
+            .profiles
+            .iter()
+            .any(|profile| profile.name == "Second")
+    );
+}

@@ -221,7 +221,12 @@ pub(crate) async fn persist(
             let same_reference = previous_binding == Some(binding);
             if same_reference {
                 let doc = super::config_service::parse_document(&before.config)?;
-                if doc["model_providers"][provider]["base_url"].as_str() != Some(old_url) {
+                let current_url = doc
+                    .get("model_providers")
+                    .and_then(|providers| providers.get(provider))
+                    .and_then(|provider| provider.get("base_url"))
+                    .and_then(Item::as_str);
+                if current_url != Some(old_url) {
                     return Err(conflict());
                 }
             }

@@ -37,6 +37,11 @@ Rust 和 TypeScript 字段统一 camelCase，command 仅委托共享服务并在
   `providers.json` v3 的 `connectionKeys` 保存档案的命名 Key；已绑定 Provider 的条目只在内存投影，不另存 Key 或 URL 值副本。
 - v1/v2 密钥与 v1—v5 偏好只读规范化（v5 CLI 绑定补 envKey）；旧 Provider 各自映射一个档案，不按相同值合并。
   首次显式保存才通过备份事务升级。v4 的 `gpt-6-astra/ultra` 精确兼容为 `max`，不可因 schema 升级漏掉。
+- 全局绑定的 TOML 路由属于可被外部修改的输入。连接档案写操作核对旧引用时，必须逐层使用
+  `get` 检查 `model_providers`、Provider 和 `base_url`；路径缺失、Provider/地址类型不符或值漂移均返回
+  `EXTERNAL_MODIFICATION_CONFLICT`，不创建备份或覆盖外部内容。不得用链式索引触发 panic，
+  否则 Tauri 异步 command 无正常响应，前端会一直等待。配置修正后使用新指纹可以重试。
+  TOML 无法解析或根 `model_providers` 非表时，继续保留既有配置解析错误。
 - 创建、重命名、排序和选择保留现有 ID。绑定入口各自选择地址和 Key；保存共享实际值同步全部明确引用，其他入口不改选。
   被引用条目不能删除，有效档案至少一条地址和一把 Key。已有 Profile 只有显式关联才改写。
 - 模型获取由用户显式触发，只访问所选 URL 的 `/models`；保留服务路径前缀，不猜测 `/v1`。
@@ -70,6 +75,7 @@ Rust 和 TypeScript 字段统一 camelCase，command 仅委托共享服务并在
 | 条件 | 必需结果 |
 | --- | --- |
 | 受管文件/路由/环境基线漂移 | `EXTERNAL_MODIFICATION_CONFLICT` 或明确引用失效，不覆盖外部内容 |
+| 全局绑定仍存在，但 TOML 表缺失、Provider/地址字段缺失或类型不符 | `EXTERNAL_MODIFICATION_CONFLICT`，不 panic、不写入；前端结束 busy 并显示安全错误 |
 | 档案/条目被引用 | `CONNECTION_ENTRY_IN_USE` |
 | 同名未知 Profile | `MODEL_PROFILE_NAME_CONFLICT` |
 | plan 过期、重复消费、非法模型或成员 | `INVALID_CONNECTION_REFERENCE`，不写入 |
@@ -89,6 +95,9 @@ Rust 和 TypeScript 字段统一 camelCase，command 仅委托共享服务并在
 ## 6. 必需测试及断言点
 
 - connection_workflow/connection_service_tests：旧格式读取不写、多个入口独立关联、共享同步、占用删除、未知 TOML 保留及备份精确恢复。
+- 创建连接回归覆盖已迁移全局绑定的表删除、空表、Provider 删除/非表、地址缺失/非字符串/改值；
+  断言冲突错误、四文件指纹和档案列表不变、备份数量不变，恢复配置后可创建；typed IPC 与
+  useConnections 断言冲突传递、busy 清理、安全消息和重试。
 - coordinated_tests/隔离 Windows 原生测试：第二文件失败、暂存/提交/回读/marker 失败，恢复全部字节、类型和存在状态；新增外部引用不能被覆盖。
 - model_discovery/model_http：仅所选地址、两 Key 分组、失败重试、取消、晚响应、来源过期、重定向/大小/结构/敏感 ID 拒绝。
 - group_launch_tests：预览不写、手选成员、同名冲突、两组部分失败恢复、单次 plan、历史回读及过期禁用复制。
@@ -100,3 +109,8 @@ Rust 和 TypeScript 字段统一 camelCase，command 仅委托共享服务并在
 错误：遍历全部 Profile 文件备份、前端读取完整 Key 后拼命令，或 prepare 返回后只检查组件是否仍挂载。
 
 正确：只备份绑定与当前操作目标；发现/应用只传 ID，由后端解析 Key；异步返回同时核对操作序列和批次，草稿失效后禁止发出写操作。
+
+错误：对旧绑定直接读取 `doc["model_providers"][provider]["base_url"]`；列表刷新后的新指纹只能证明
+编辑基线一致，不能证明旧引用路径仍然存在。
+
+正确：逐层 `get(...).and_then(...)`，将缺失和不匹配映射为冲突；保留用户外部修改并结束请求。

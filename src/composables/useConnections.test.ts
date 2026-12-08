@@ -1,6 +1,7 @@
 import { effectScope } from 'vue'
 import { describe, expect, it, vi } from 'vitest'
 import { useConnections } from './useConnections'
+import { RelayCommandError } from '../services/tauri'
 import type { ConnectionList } from '../types/connection'
 
 describe('useConnections', () => {
@@ -21,6 +22,31 @@ describe('useConnections', () => {
     expect(state.catalog.value?.profiles[0]?.id).toBe('new')
     expect(state.busy.value).toBe(false)
     scope.stop()
+  })
+  it('创建遇到配置冲突后结束加载、显示安全错误，并允许重试', async () => {
+    const missing = { exists: false, len: 0, modifiedUnixMillis: null, sha256: null }
+    const initial: ConnectionList = { profiles: [], globalBindings: {}, cliBindings: {}, fingerprints: { config: missing, auth: missing, providers: missing, preferences: missing } }
+    const scope = effectScope()
+    const state = scope.run(() => useConnections({ listConnectionProfiles: vi.fn().mockResolvedValue(initial) }))!
+    try {
+      await state.refresh()
+      let fail!: (error: Error) => void
+      const saving = state.mutate(() => new Promise((_resolve, reject) => { fail = reject }))
+      expect(state.busy.value).toBe(true)
+      fail(new RelayCommandError('EXTERNAL_MODIFICATION_CONFLICT', '关联配置或凭据已变化，请刷新后核对再保存。'))
+      expect(await saving).toBe(false)
+      expect(state.busy.value).toBe(false)
+      expect(state.error.value).toBe('关联配置或凭据已变化，请刷新后核对再保存。')
+      expect(state.catalog.value).toEqual(initial)
+
+      const updated = { ...initial, profiles: [{ id: 'new', name: '新档案', baseUrls: [], apiKeys: [], revision: 1 }] }
+      expect(await state.mutate(async () => updated)).toBe(true)
+      expect(state.busy.value).toBe(false)
+      expect(state.error.value).toBeNull()
+      expect(state.catalog.value?.profiles[0]?.id).toBe('new')
+    } finally {
+      scope.stop()
+    }
   })
   it('忽略旧刷新和卸载后的返回', async () => {
     const responses: Array<(value: ConnectionList) => void> = []

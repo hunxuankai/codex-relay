@@ -1,0 +1,32 @@
+{
+  "id": "connection-create-hang",
+  "name": "connection-create-hang",
+  "title": "修复创建连接档案持续转圈",
+  "description": "复现并修复全局关联配置缺失触发 TOML 索引 panic、创建 IPC 无返回；保留冲突及无写入边界。",
+  "status": "in_progress",
+  "dev_type": "backend",
+  "scope": null,
+  "package": null,
+  "priority": "P2",
+  "creator": "kai",
+  "assignee": "kai",
+  "createdAt": "2026-12-08",
+  "completedAt": null,
+  "branch": null,
+  "base_branch": "main",
+  "worktree_path": null,
+  "commit": null,
+  "pr_url": null,
+  "subtasks": [],
+  "children": [],
+  "parent": null,
+  "relatedFiles": [
+    "src-tauri/crates/codex-relay-core/src/services/connection_state.rs",
+    "src-tauri/crates/codex-relay-core/tests/connection_workflow.rs",
+    "src/composables/useConnections.test.ts",
+    "src/services/connection.test.ts",
+    ".trellis/spec/project/connection-model-groups.md"
+  ],
+  "notes": "",
+  "meta": {}
+}
