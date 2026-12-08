@@ -70,7 +70,15 @@ function references(id: string) {
   </main>
 </template>
 <style scoped>
-.connections-view { display: grid; align-content: start; gap: .8rem; padding: 1rem; overflow-y: auto; min-width: 0; }
+.connections-view {
+  display: grid;
+  grid-auto-rows: max-content;
+  align-content: start;
+  gap: .8rem;
+  padding: 1rem;
+  overflow-y: auto;
+  min-width: 0;
+}
 header,.actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem; }
 h1,h2,p { margin: 0; }
 .help,header p { color: var(--text-secondary); font-size: .875rem; overflow-wrap: anywhere; }
