@@ -58,7 +58,7 @@
     "typecheck:release-console": "npm run typecheck --workspace @codex-relay/release-console"
   },
   "type": "module",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "workspaces": [
     "tools/release-console"
   ]

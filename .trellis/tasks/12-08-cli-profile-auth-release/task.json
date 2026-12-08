@@ -1,0 +1,33 @@
+{
+  "id": "cli-profile-auth-release",
+  "name": "cli-profile-auth-release",
+  "title": "发布 CLI Profiles 双认证方式更新",
+  "description": "为双认证识别、编辑与切换发布 Windows 更新，完成版本同步、全量门禁、普通构建、Draft 审计、签名核验、公开与在线更新检查。",
+  "status": "in_progress",
+  "dev_type": null,
+  "scope": null,
+  "package": null,
+  "priority": "P2",
+  "creator": "kai",
+  "assignee": "kai",
+  "createdAt": "2026-12-08",
+  "completedAt": null,
+  "branch": null,
+  "base_branch": "main",
+  "worktree_path": null,
+  "commit": null,
+  "pr_url": null,
+  "subtasks": [],
+  "children": [],
+  "parent": null,
+  "relatedFiles": [
+    "package.json",
+    "package-lock.json",
+    "src-tauri/Cargo.toml",
+    "src-tauri/crates/codex-relay-core/Cargo.toml",
+    "src-tauri/Cargo.lock",
+    ".github/release-notes.md"
+  ],
+  "notes": "",
+  "meta": {}
+}
