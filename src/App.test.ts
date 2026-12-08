@@ -180,7 +180,7 @@ describe('App', () => {
     expect(wrapper.find('[data-view="providers"]').exists()).toBe(false)
     expect(state.settingsState.save).not.toHaveBeenCalled()
 
-    await wrapper.get('[aria-label="打开默认供应商"]').trigger('click')
+    await wrapper.get('[aria-label="打开全局配置"]').trigger('click')
     expect(wrapper.find('[data-view="providers"]').exists()).toBe(true)
     expect(wrapper.find('[data-view="cli-profiles"]').exists()).toBe(false)
     await wrapper.get('[aria-label="打开 CLI Profiles"]').trigger('click')

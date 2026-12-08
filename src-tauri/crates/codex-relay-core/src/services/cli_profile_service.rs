@@ -66,6 +66,20 @@ impl CliProfileService {
     }
 
     pub fn prepare_key_edit(&self, profile_name: &str) -> Result<ProfileKeyEdit, AppError> {
+        if crate::services::provider_preference_service::ProviderPreferenceService::new(
+            self.paths.provider_preferences_file.clone(),
+        )
+        .load()?
+        .connections
+        .cli_bindings
+        .contains_key(profile_name)
+        {
+            return Err(AppError::new(
+                "PROFILE_CONNECTION_MANAGED",
+                "此 Profile 已关联连接档案，请在档案中管理 Key 或重新选择关联。",
+                "bound profile cannot bypass connection store",
+            ));
+        }
         let catalog = CliProfileCatalog::read(&self.paths)?;
         let profile = catalog
             .profiles
@@ -353,7 +367,7 @@ fn shared_references(
         .as_deref()
         .is_some_and(|active| active.eq_ignore_ascii_case(variable))
     {
-        references.push("默认供应商".to_owned());
+        references.push("全局配置".to_owned());
     }
     references.extend(
         catalog

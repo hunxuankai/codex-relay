@@ -4,6 +4,7 @@ export type BackupFileName =
   | 'providers.json'
   | 'provider-preferences.json'
   | 'metadata.json'
+  | 'profiles.json'
 
 export interface BackupMetadata {
   schemaVersion: number
@@ -15,6 +16,7 @@ export interface BackupMetadata {
   authExisted: boolean
   providersExisted: boolean
   preferencesExisted: boolean
+  profilesExisted?: boolean
   appVersion: string
 }
 

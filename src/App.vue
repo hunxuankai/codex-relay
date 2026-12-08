@@ -19,6 +19,7 @@ import * as relay from './services/tauri'
 import AboutView from './views/AboutView.vue'
 import BackupsView from './views/BackupsView.vue'
 import CliProfilesView from './views/CliProfilesView.vue'
+import ConnectionsView from './views/ConnectionsView.vue'
 import OnboardingView from './views/OnboardingView.vue'
 import ProvidersView from './views/ProvidersView.vue'
 import SettingsView from './views/SettingsView.vue'
@@ -36,7 +37,7 @@ const updater = useUpdater({
   },
 })
 const activeView = shallowRef<AppView>('providers')
-const providerPage = shallowRef<'default' | 'profiles'>('default')
+const providerPage = shallowRef<'default' | 'profiles' | 'connections'>('default')
 const healthCheckTarget = shallowRef<{ id: string } | null>(null)
 const onboardingDismissed = shallowRef(false)
 const startCreatingProvider = shallowRef(false)
@@ -307,9 +308,10 @@ onUnmounted(() => {
             native-type="button"
             :type="providerPage === 'default' ? 'primary' : 'default'"
             :aria-current="providerPage === 'default' ? 'page' : undefined"
-            aria-label="打开默认供应商"
+            aria-label="打开全局配置"
             @click="providerPage = 'default'"
-          >默认供应商</ElButton>
+          >全局配置</ElButton>
+          <ElButton native-type="button" :type="providerPage === 'connections' ? 'primary' : 'default'" :aria-current="providerPage === 'connections' ? 'page' : undefined" aria-label="打开连接档案" @click="providerPage = 'connections'">连接档案</ElButton>
           <ElButton
             native-type="button"
             :type="providerPage === 'profiles' ? 'primary' : 'default'"
@@ -326,7 +328,8 @@ onUnmounted(() => {
           @provider-created="handleProviderCreated"
           @create-cancelled="handleCreateCancelled"
         />
-        <CliProfilesView v-else />
+        <ConnectionsView v-else-if="providerPage === 'connections'" />
+        <CliProfilesView v-else :network-proxy-enabled="settingsState.settings.value?.networkProxy.enabled ?? false" />
       </div>
       <HealthStatus
         v-else-if="activeView === 'health'"

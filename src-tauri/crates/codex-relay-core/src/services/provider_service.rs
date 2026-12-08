@@ -42,7 +42,7 @@ const CONSISTENT_READ_ATTEMPTS: usize = 3;
 #[derive(Clone)]
 pub struct ProviderService {
     paths: AppPaths,
-    transaction_service: TransactionService,
+    pub(super) transaction_service: TransactionService,
     backup_service: BackupService,
     secret_service: ProviderSecretService,
     preference_service: ProviderPreferenceService,
@@ -95,10 +95,24 @@ impl ProviderService {
         CliProfileService::new(self.transaction_service.clone())
     }
 
+    pub fn connection_service(&self) -> crate::services::connection_service::ConnectionService {
+        crate::services::connection_service::ConnectionService::new(self.clone())
+    }
+
+    fn connection_outcome(&self) -> Result<ProviderMutationOutcome, AppError> {
+        Ok(ProviderMutationOutcome {
+            providers: self.list_providers()?.providers,
+            message: "连接配置已保存并同步引用；请重新打开终端或 Codex 以使用新配置。".into(),
+        })
+    }
+
     pub async fn restore_backup(
         &self,
         directory_name: &str,
     ) -> Result<ProviderMutationOutcome, AppError> {
+        if self.connection_service().restore(directory_name).await? {
+            return self.connection_outcome();
+        }
         self.transaction_service
             .restore_backup(directory_name)
             .await?;
@@ -474,6 +488,33 @@ impl ProviderService {
         &self,
         input: SaveProviderBaseUrlsInput,
     ) -> Result<ProviderMutationOutcome, AppError> {
+        if let Some(binding) = self
+            .preference_service
+            .load()?
+            .connections
+            .global_bindings
+            .get(&input.provider_id)
+            .cloned()
+        {
+            let service = self.connection_service();
+            let state = service.list()?;
+            let name = state
+                .profiles
+                .iter()
+                .find(|profile| profile.id == binding.connection_id)
+                .ok_or_else(crate::services::connection_store::invalid_connection)?
+                .name
+                .clone();
+            service
+                .save_urls(crate::models::connection::SaveConnectionUrlsInput {
+                    connection_id: binding.connection_id,
+                    name,
+                    entries: input.entries,
+                    expected_files: input.expected_files,
+                })
+                .await?;
+            return self.connection_outcome();
+        }
         let provider_id = config_service::validate_provider_id(&input.provider_id)?;
         let disk = self.read_consistent_state(AuthReadMode::Lenient)?;
         let provider = disk
@@ -620,6 +661,25 @@ impl ProviderService {
         &self,
         input: SelectProviderBaseUrlInput,
     ) -> Result<ProviderMutationOutcome, AppError> {
+        if let Some(binding) = self
+            .preference_service
+            .load()?
+            .connections
+            .global_bindings
+            .get(&input.provider_id)
+            .cloned()
+        {
+            self.connection_service()
+                .bind_global(crate::models::connection::BindConnectionInput {
+                    target: input.provider_id,
+                    connection_id: binding.connection_id,
+                    base_url_id: input.base_url_id,
+                    api_key_id: binding.api_key_id,
+                    expected_files: input.expected_files,
+                })
+                .await?;
+            return self.connection_outcome();
+        }
         let provider_id = config_service::validate_provider_id(&input.provider_id)?;
         let disk = self.read_consistent_state(AuthReadMode::Lenient)?;
         let provider = disk
@@ -716,6 +776,23 @@ impl ProviderService {
         &self,
         input: SaveProviderApiKeysInput,
     ) -> Result<ProviderMutationOutcome, AppError> {
+        if let Some(binding) = self
+            .preference_service
+            .load()?
+            .connections
+            .global_bindings
+            .get(&input.provider_id)
+            .cloned()
+        {
+            self.connection_service()
+                .save_keys(crate::models::connection::SaveConnectionKeysInput {
+                    connection_id: binding.connection_id,
+                    entries: input.entries,
+                    expected_files: input.expected_files,
+                })
+                .await?;
+            return self.connection_outcome();
+        }
         let provider_id = config_service::validate_provider_id(&input.provider_id)?;
         let disk = self.read_consistent_state(AuthReadMode::Strict)?;
         if !disk
@@ -881,6 +958,25 @@ impl ProviderService {
         &self,
         input: SelectProviderApiKeyInput,
     ) -> Result<ProviderMutationOutcome, AppError> {
+        if let Some(binding) = self
+            .preference_service
+            .load()?
+            .connections
+            .global_bindings
+            .get(&input.provider_id)
+            .cloned()
+        {
+            self.connection_service()
+                .bind_global(crate::models::connection::BindConnectionInput {
+                    target: input.provider_id,
+                    connection_id: binding.connection_id,
+                    base_url_id: binding.base_url_id,
+                    api_key_id: input.api_key_id,
+                    expected_files: input.expected_files,
+                })
+                .await?;
+            return self.connection_outcome();
+        }
         let provider_id = config_service::validate_provider_id(&input.provider_id)?;
         let disk = self.read_consistent_state(AuthReadMode::Strict)?;
         if !disk
@@ -985,14 +1081,58 @@ impl ProviderService {
             .cloned()
             .ok_or_else(|| provider_not_found(&provider_id))?;
         let display_name = provider_display_name(&provider);
+        if disk
+            .preference_store
+            .connections
+            .profiles
+            .contains_key(&provider_id)
+        {
+            let has_other_binding = disk
+                .preference_store
+                .connections
+                .cli_bindings
+                .values()
+                .any(|binding| binding.connection_id == provider_id)
+                || disk
+                    .preference_store
+                    .connections
+                    .global_bindings
+                    .values()
+                    .any(|binding| binding.connection_id == provider_id);
+            if has_other_binding {
+                return Err(AppError::new(
+                    "CONNECTION_ENTRY_IN_USE",
+                    "该 Provider 的连接档案仍被其他入口使用，请先解除关联。",
+                    "provider delete would orphan connection bindings",
+                ));
+            }
+        }
         let new_config = config_service::delete_provider(&disk.config_source, &provider_id)?;
         let mut new_store = disk.store.clone();
         new_store.providers.remove(&provider_id);
         let mut new_preferences = disk.preference_store.clone();
         new_preferences.providers.remove(&provider_id);
         new_preferences
+            .connections
+            .global_bindings
+            .remove(&provider_id);
+        new_preferences
             .provider_order
             .retain(|id| id != &provider_id);
+        new_preferences.connections.profiles.remove(&provider_id);
+        new_preferences
+            .connections
+            .global_bindings
+            .remove(&provider_id);
+        new_preferences
+            .connections
+            .cli_bindings
+            .retain(|_, binding| binding.connection_id != provider_id);
+        new_preferences
+            .connections
+            .model_groups
+            .retain(|_, group| group.connection_id != provider_id);
+        new_store.connection_keys.remove(&provider_id);
 
         self.transaction_service
             .execute(
@@ -1298,6 +1438,16 @@ impl ProviderService {
         &self,
         input: ImportCurrentApiKeyInput,
     ) -> Result<ProviderMutationOutcome, AppError> {
+        if self
+            .preference_service
+            .load()?
+            .connections
+            .global_bindings
+            .contains_key(&input.provider_id)
+        {
+            self.connection_service().import_current_key(input).await?;
+            return self.connection_outcome();
+        }
         let expected_provider_id = config_service::validate_provider_id(&input.provider_id)?;
         let disk = self.read_consistent_state(AuthReadMode::Strict)?;
         let active = config_service::current_provider_id(&disk.document)
@@ -1411,7 +1561,8 @@ impl ProviderService {
                     preference.hydrate_legacy_base_url(base_url)?;
                 }
             }
-            let preference_store = loaded_preferences.store;
+            let mut preference_store = loaded_preferences.store;
+            crate::services::connection_store::project(&mut preference_store, &mut store)?;
             let auth_key = match auth_mode {
                 AuthReadMode::Lenient => self.auth_service.read_api_key().ok().flatten(),
                 AuthReadMode::Strict => self.auth_service.read_api_key()?,
@@ -1866,7 +2017,10 @@ fn validate_provider_written(
         ));
     }
 
-    let store = ProviderSecretService::new(paths.providers_file.clone()).load_read_only()?;
+    let mut store = ProviderSecretService::new(paths.providers_file.clone()).load_read_only()?;
+    let mut preferences =
+        ProviderPreferenceService::new(paths.provider_preferences_file.clone()).load()?;
+    crate::services::connection_store::project(&mut preferences, &mut store)?;
     let actual_key = configured_key(&store, &expected.id);
     if actual_key.as_deref() != expected_key {
         return Err(post_write_validation_error(
@@ -2367,7 +2521,7 @@ mod tests {
             ProviderApiKeyStatus::Managed
         );
         let switched_files = service.current_fingerprints().unwrap();
-        assert_eq!(switched_files.preferences, before.preferences);
+        assert_ne!(switched_files.preferences, before.preferences);
 
         service
             .reorder_providers(ReorderProvidersInput {
@@ -3798,7 +3952,7 @@ wire_api = "chat_completions"
 
         let providers: serde_json::Value =
             serde_json::from_slice(&fs::read(&paths.providers_file).unwrap()).unwrap();
-        assert_eq!(providers["version"], 2);
+        assert_eq!(providers["version"], 3);
     }
 
     #[tokio::test]
@@ -3820,7 +3974,7 @@ wire_api = "chat_completions"
 
         let preferences: serde_json::Value =
             serde_json::from_slice(&fs::read(&paths.provider_preferences_file).unwrap()).unwrap();
-        assert_eq!(preferences["version"], 4);
+        assert_eq!(preferences["version"], 5);
         assert_eq!(
             preferences["providers"]["provider-b"]["modelPreference"]["fastEnabled"],
             false
@@ -3851,7 +4005,7 @@ wire_api = "chat_completions"
 
         let preferences: serde_json::Value =
             serde_json::from_slice(&fs::read(&paths.provider_preferences_file).unwrap()).unwrap();
-        assert_eq!(preferences["version"], 4);
+        assert_eq!(preferences["version"], 5);
         assert_eq!(
             preferences["providers"]["provider-b"]["modelPreference"]["fastEnabled"],
             false

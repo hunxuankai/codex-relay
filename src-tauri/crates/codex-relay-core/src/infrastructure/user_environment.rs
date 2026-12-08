@@ -4,6 +4,8 @@ use sha2::{Digest, Sha256};
 use std::sync::Arc;
 use zeroize::Zeroizing;
 
+#[cfg(test)]
+pub(crate) mod test_environment;
 #[cfg(windows)]
 mod windows;
 

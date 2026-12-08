@@ -1,6 +1,9 @@
 pub mod backup;
 pub mod cli_profile;
+pub mod connection;
 pub mod health;
+pub mod model_discovery;
+pub mod model_groups;
 pub mod provider;
 pub mod provider_availability;
 pub mod settings;

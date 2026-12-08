@@ -82,6 +82,15 @@ impl BackupService {
         transaction: &ConfigTransaction,
         snapshot: &FileSnapshot,
     ) -> Result<BackupSummary, AppError> {
+        self.create_backup_with_profiles(transaction, snapshot, None)
+    }
+
+    pub(crate) fn create_backup_with_profiles(
+        &self,
+        transaction: &ConfigTransaction,
+        snapshot: &FileSnapshot,
+        profiles: Option<&[u8]>,
+    ) -> Result<BackupSummary, AppError> {
         fs::create_dir_all(&self.root).map_err(AppError::from)?;
         let directory_name = format!(
             "{}-{}",
@@ -107,6 +116,7 @@ impl BackupService {
             auth_existed: snapshot.auth.is_some(),
             providers_existed: snapshot.providers.is_some(),
             preferences_existed: snapshot.preferences.is_some(),
+            profiles_existed: profiles.is_some(),
             app_version: self.app_version.clone(),
         };
 
@@ -123,6 +133,7 @@ impl BackupService {
                 PREFERENCES_FILE_NAME,
                 snapshot.preferences.as_deref(),
             )?;
+            write_optional_snapshot(&directory, "profiles.json", profiles)?;
             let mut metadata_json =
                 serde_json::to_string_pretty(&metadata).map_err(AppError::from)?;
             metadata_json.push('\n');
@@ -398,6 +409,7 @@ fn read_metadata(path: &Path) -> Result<ParsedBackupMetadata, AppError> {
                     auth_existed: legacy.auth_existed,
                     providers_existed: legacy.providers_existed,
                     preferences_existed: legacy.preferences_existed,
+                    profiles_existed: false,
                     app_version: legacy.app_version,
                 },
                 compatibility,

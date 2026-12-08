@@ -9,7 +9,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use uuid::Uuid;
 
-const PROVIDER_SECRET_VERSION: u32 = 2;
+const PROVIDER_SECRET_VERSION: u32 = 3;
 const MAX_SECRET_ENTRY_NAME_LEN: usize = 100;
 const MAX_API_KEY_LEN: usize = 16 * 1024;
 const LEGACY_DEFAULT_ENTRY_ID: &str = "legacy-default";
@@ -43,6 +43,14 @@ pub struct NormalizedNamedApiKeys {
 pub struct ProviderSecretStore {
     pub version: u32,
     pub providers: BTreeMap<String, ProviderSecret>,
+    #[serde(
+        default,
+        rename = "connectionKeys",
+        skip_serializing_if = "BTreeMap::is_empty"
+    )]
+    pub connection_keys: BTreeMap<String, Vec<NamedApiKey>>,
+    #[serde(skip)]
+    pub projected_providers: BTreeSet<String>,
 }
 
 impl Default for ProviderSecretStore {
@@ -50,6 +58,8 @@ impl Default for ProviderSecretStore {
         Self {
             version: PROVIDER_SECRET_VERSION,
             providers: BTreeMap::new(),
+            connection_keys: BTreeMap::new(),
+            projected_providers: BTreeSet::new(),
         }
     }
 }
@@ -330,7 +340,11 @@ pub fn serialize_store(store: &ProviderSecretStore) -> Result<Vec<u8>, AppError>
         ));
     }
     validate_store(store)?;
-    let mut json = serde_json::to_string_pretty(store).map_err(AppError::from)?;
+    let mut persisted = store.clone();
+    for id in &store.projected_providers {
+        persisted.providers.remove(id);
+    }
+    let mut json = serde_json::to_string_pretty(&persisted).map_err(AppError::from)?;
     json.push('\n');
     Ok(json.into_bytes())
 }
@@ -346,6 +360,7 @@ pub fn parse_store(bytes: &[u8]) -> Result<LoadedProviderSecretStore, AppError> 
 
     match version.version {
         1 => parse_legacy_store(bytes),
+        2 => parse_v2_store(bytes),
         PROVIDER_SECRET_VERSION => {
             let store = serde_json::from_slice::<ProviderSecretStore>(bytes).map_err(|error| {
                 AppError::new(
@@ -366,6 +381,22 @@ pub fn parse_store(bytes: &[u8]) -> Result<LoadedProviderSecretStore, AppError> 
             format!("unsupported providers.json version: {unsupported}"),
         )),
     }
+}
+
+fn parse_v2_store(bytes: &[u8]) -> Result<LoadedProviderSecretStore, AppError> {
+    let mut store = serde_json::from_slice::<ProviderSecretStore>(bytes).map_err(|error| {
+        AppError::new(
+            "INVALID_PROVIDER_SECRETS",
+            "无法解析 providers.json。损坏文件已备份，请重新设置 Provider 的 API Key。",
+            error.to_string(),
+        )
+    })?;
+    store.version = PROVIDER_SECRET_VERSION;
+    validate_store(&store)?;
+    Ok(LoadedProviderSecretStore {
+        store,
+        needs_upgrade: true,
+    })
 }
 
 fn parse_legacy_store(bytes: &[u8]) -> Result<LoadedProviderSecretStore, AppError> {
@@ -407,6 +438,8 @@ fn parse_legacy_store(bytes: &[u8]) -> Result<LoadedProviderSecretStore, AppErro
     let store = ProviderSecretStore {
         version: PROVIDER_SECRET_VERSION,
         providers,
+        connection_keys: BTreeMap::new(),
+        projected_providers: BTreeSet::new(),
     };
     validate_store(&store)?;
     Ok(LoadedProviderSecretStore {
@@ -416,6 +449,17 @@ fn parse_legacy_store(bytes: &[u8]) -> Result<LoadedProviderSecretStore, AppErro
 }
 
 fn validate_store(store: &ProviderSecretStore) -> Result<(), AppError> {
+    for (id, entries) in &store.connection_keys {
+        validate_provider_id(id)?;
+        let selected = entries.first().ok_or_else(|| {
+            AppError::new(
+                "PROVIDER_API_KEYS_REQUIRED",
+                "档案至少需要一把 Key。",
+                "empty connection keys",
+            )
+        })?;
+        normalize_named_api_keys(entries.clone(), &selected.id)?;
+    }
     if store.version != PROVIDER_SECRET_VERSION {
         return Err(AppError::new(
             "UNSUPPORTED_PROVIDER_SECRET_VERSION",
@@ -554,11 +598,11 @@ mod tests {
 
         let store = service.load_or_create().unwrap();
 
-        assert_eq!(store.version, 2);
+        assert_eq!(store.version, 3);
         assert!(store.providers.is_empty());
         assert_eq!(
             fs::read_to_string(path).unwrap(),
-            "{\n  \"version\": 2,\n  \"providers\": {}\n}\n"
+            "{\n  \"version\": 3,\n  \"providers\": {}\n}\n"
         );
     }
 
@@ -708,7 +752,7 @@ mod tests {
     }
 
     #[test]
-    fn version_one_store_is_normalized_to_version_two_without_losing_the_key() {
+    fn version_one_store_is_normalized_to_version_three_without_losing_the_key() {
         let loaded = parse_store(
             br#"{
   "version": 1,
@@ -723,7 +767,7 @@ mod tests {
         .unwrap();
 
         assert!(loaded.needs_upgrade);
-        assert_eq!(loaded.store.version, 2);
+        assert_eq!(loaded.store.version, 3);
         let provider = &loaded.store.providers["provider-a"];
         assert_eq!(provider.selected_api_key_id, LEGACY_DEFAULT_ENTRY_ID);
         assert_eq!(provider.api_keys.len(), 1);
@@ -732,7 +776,7 @@ mod tests {
         assert_eq!(provider.api_keys[0].api_key, "test-key-legacy-not-real");
 
         let rendered = String::from_utf8(serialize_store(&loaded.store).unwrap()).unwrap();
-        assert!(rendered.contains("\"version\": 2"));
+        assert!(rendered.contains("\"version\": 3"));
         assert!(rendered.contains("\"apiKeys\""));
         assert!(rendered.contains("\"selectedApiKeyId\""));
         let value: serde_json::Value = serde_json::from_str(&rendered).unwrap();

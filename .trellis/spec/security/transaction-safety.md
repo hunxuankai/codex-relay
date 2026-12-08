@@ -6,6 +6,11 @@ Provider 创建、编辑、删除、列表排序、地址与密钥管理、Fast 
 
 CLI Profile 用户变量写入同样使用该服务和共享锁，但注册表事务的隔离、暂存与回滚不同于文件事务；见 [CLI Profile 环境变量凭据](profile-environment-credentials.md)。下文的文件快照流程不得用于环境变量明文。
 
+连接档案同步及模型组应用扩展为四文件、明确受管 Profile 和多个 KTM 用户变量的协调事务。
+普通 Provider 操作也必须包含已有绑定的动态快照；`profilesExisted` 为 true 而缺少 `profiles.json` 时拒绝恢复。
+不得遍历并接管未关联文件，提交前再次核对外部共享引用和系统同名变量。完整契约及回归点见
+[连接档案与 CLI 模型分组](../project/connection-model-groups.md)。
+
 ## 强制顺序
 
 1. 获取应用级共享异步写锁。
@@ -24,7 +29,7 @@ CLI Profile 用户变量写入同样使用该服务和共享锁，但注册表�
 - `config.toml` 使用 `toml_edit::DocumentMut` 局部修改，保留注释、未知字段、其他 Provider、MCP、features、sandbox 和 profiles。
 - Fast 开启写顶层 `service_tier="fast"` 并单向确保 `features.fast_mode=true`；关闭只删除 `service_tier`。不得因关闭 Fast 重写或删除 feature gate。
 - 目标无默认模型时保留现有顶层 `model`。
-- JSON 使用两空格缩进和末尾换行；`providers.json` 只修改目标 ID，保留版本和其他条目；`provider-preferences.json` v1/v2/v3 只读迁移只在成功用户事务写 v4。
+- JSON 使用两空格缩进和末尾换行；保留无关 Provider 条目；旧密钥 v1/v2 与偏好 v1—v4 只读迁移，仅在成功用户事务分别写 v3/v5。
 - `metadata.json` 不含密钥，但原文件快照可能含明文密钥。
 
 ## 回滚契约

@@ -20,6 +20,9 @@ pub struct AppState {
     pub provider_service: ProviderService,
     pub cli_profile_service: CliProfileService,
     pub provider_availability_service: ProviderAvailabilityService,
+    pub model_discovery_service:
+        codex_relay_core::services::model_discovery_service::ModelDiscoveryService,
+    pub group_launch_service: codex_relay_core::services::group_launch_service::GroupLaunchService,
     pub settings_service: SettingsService,
     pub autostart_service: AutostartService,
     pub self_check_service: SelfCheckService,
@@ -40,6 +43,14 @@ impl AppState {
         settings_service.bootstrap()?;
         let provider_service = ProviderService::new(paths.clone(), app_version.clone());
         let cli_profile_service = provider_service.cli_profile_service();
+        let model_discovery_service =
+            codex_relay_core::services::model_discovery_service::ModelDiscoveryService::new(
+                provider_service.connection_service(),
+            );
+        let group_launch_service =
+            codex_relay_core::services::group_launch_service::GroupLaunchService::new(
+                model_discovery_service.clone(),
+            );
         let provider_availability_service = ProviderAvailabilityService::new(
             provider_service.clone(),
             settings_service.clone(),
@@ -56,6 +67,8 @@ impl AppState {
             paths,
             provider_service,
             cli_profile_service,
+            model_discovery_service,
+            group_launch_service,
             provider_availability_service,
             settings_service,
             autostart_service,

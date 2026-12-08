@@ -137,6 +137,7 @@ function handleModelValue(value: boolean) {
     @update:model-value="handleModelValue"
   >
     <div class="dialog-content">
+      <slot name="before-fields" />
       <aside v-if="externalUrl && !externalAlreadyAdded" class="external-callout">
         <p>当前外部地址：<code>{{ externalUrl }}</code></p>
         <ElButton

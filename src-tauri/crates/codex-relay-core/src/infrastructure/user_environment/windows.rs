@@ -359,6 +359,27 @@ mod tests {
     }
 
     #[test]
+    fn native_registry_transaction_stages_multiple_variables_in_one_commit() {
+        let key = DisposableKey::create();
+        let original = UserValue::text("test-key-multiple-not-real");
+        let mut transaction = open_transaction(HKEY_CURRENT_USER, &key.0).unwrap();
+        for name in ["ONE_API_KEY", "TWO_API_KEY"] {
+            transaction.stage(name, &original).unwrap();
+            assert!(transaction.read(name).unwrap() == original);
+            key.assert_exists(name, false);
+        }
+        transaction.commit().unwrap();
+        for name in ["ONE_API_KEY", "TWO_API_KEY"] {
+            key.assert_exists(name, true);
+        }
+        let mut cleanup = open_transaction(HKEY_CURRENT_USER, &key.0).unwrap();
+        for name in ["ONE_API_KEY", "TWO_API_KEY"] {
+            cleanup.stage(name, &UserValue::Missing).unwrap();
+        }
+        cleanup.commit().unwrap();
+    }
+
+    #[test]
     fn native_registry_transaction_commits_or_rolls_back_only_an_isolated_test_key() {
         let key = DisposableKey::create();
         let variable = "VENDOR_TEST_API_KEY";

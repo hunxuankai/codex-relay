@@ -21,18 +21,19 @@
 ## 领域服务
 
 - `config_service`：Provider 读取、校验和 TOML 局部修改；Provider ID 创建后不可改；Fast 投影只管理顶层 `service_tier`，开启时单向确保 `[features].fast_mode=true`。
-- `provider_secret_service`：版本化 `providers.json` v1/v2，拥有命名密钥、稳定 ID、顺序、
+- `provider_secret_service`：读取密钥 v1/v2/v3，写出 v3，拥有命名密钥、稳定 ID、顺序、
   唯一性和 `selectedApiKeyId` 校验；损坏时保留副本并返回安全错误。
 - `auth_service`：读取当前密钥并渲染只含 `OPENAI_API_KEY` 的规范 JSON。
 - `backup_service`：事务快照、列表、加载和最多 20 份清理。
 - `transaction_service`：锁、指纹、备份、临时写、验证和回滚。
 - `provider_service`：组合配置、密钥、认证与事务，作为主界面和托盘的唯一业务入口。
-- `provider_preference_service`：版本化 `provider-preferences.json` v1/v2/v3/v4，保存 Provider 显示
+- `provider_preference_service`：读取偏好 v1—v5，写出 v5，保存 Provider 显示
   顺序、命名 Base URL 和 Relay 私有模型/Fast 偏好；不得保存第二份
   URL 选择游标、URL/Key 值副本，或把该元数据写入 Codex Provider 块。
 - `settings_service` / `autostart_service`：保存偏好并核对 Windows 实际自启状态。
 - `self_check_service`：关键自检和扩展自检。
 - `file_watch_service`：防抖、写入抑制和脱敏变化事件。
+- `connection_service` / `model_discovery_service` / `group_launch_service`：共享引用、显式模型获取及分组 Profile；遵循[共享档案契约](../project/connection-model-groups.md)，复用现有事务和秘密边界。
 
 ## Command 契约
 

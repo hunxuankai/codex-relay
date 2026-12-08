@@ -99,6 +99,7 @@ const restrictionText: Record<KeyRestriction, string> = {
             >{{ profile.keyStatus.user === 'set' ? '更换 Key' : '设置 Key' }}</ElButton>
           </template>
         </div>
+        <slot name="connection" :profile="profile" />
       </ElCard>
     </li>
   </ul>

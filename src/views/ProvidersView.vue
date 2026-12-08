@@ -11,6 +11,7 @@ import ProviderBaseUrlManagerDialog from '../components/ProviderBaseUrlManagerDi
 import ProviderCredentialControls from '../components/ProviderCredentialControls.vue'
 import ProviderEndpointControls from '../components/ProviderEndpointControls.vue'
 import ProviderList from '../components/ProviderList.vue'
+import ConnectionBindingPanel from '../components/connections/ConnectionBindingPanel.vue'
 import ProviderPreferenceControls from '../components/ProviderPreferenceControls.vue'
 import ProviderStatus from '../components/ProviderStatus.vue'
 import { useProviderApiKeyManager } from '../composables/useProviderApiKeyManager'
@@ -318,6 +319,7 @@ watch(apiKeyManagerProvider, (provider) => {
             </dd>
           </div>
         </dl>
+        <ConnectionBindingPanel :key="providerState.selectedProvider.value.id" :target="providerState.selectedProvider.value.id" kind="global" :disabled="interactionBusy" @saved="providerState.refresh" />
         <div class="provider-switch-controls">
           <ProviderEndpointControls
             :provider="providerState.selectedProvider.value"

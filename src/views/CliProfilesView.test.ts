@@ -29,7 +29,7 @@ const inventory = {
     {
       name: 'qiandao', command: 'codex -p qiandao', providerId: 'shared-route',
       host: 'shared.example.test', variable: 'SHARED_TOKEN', inheritsDefault: true,
-      problem: null, keyStatus: { user: 'set', relayProcess: 'unavailable', matchedUserKeyName: '共享备用', restriction: 'sharedVariable', sharedWith: ['默认供应商'] },
+      problem: null, keyStatus: { user: 'set', relayProcess: 'unavailable', matchedUserKeyName: '共享备用', restriction: 'sharedVariable', sharedWith: ['全局配置'] },
     },
   ],
 } as const satisfies CliProfileList
@@ -61,7 +61,7 @@ describe('CLI Profiles', () => {
     expect(wrapper.text()).toContain(inventory.codexHome)
     expect(wrapper.text()).toContain('仅当前 Relay 进程可见')
     expect(wrapper.text()).toContain('继承默认配置')
-    expect(wrapper.text()).toContain('共享变量：默认供应商')
+    expect(wrapper.text()).toContain('共享变量：全局配置')
     expect(wrapper.text()).toContain('无法检测')
     expect(wrapper.find('[aria-label="更换 qiandao 的 Key"]').exists()).toBe(false)
     await wrapper.get('[aria-label="复制 agentrouter 的启动命令"]').trigger('click')

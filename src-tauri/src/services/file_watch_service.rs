@@ -19,6 +19,7 @@ pub enum WatchedFileKind {
     Auth,
     Providers,
     Preferences,
+    Profiles,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -136,7 +137,8 @@ impl WatchWorker {
                     let mut state = worker_application_write
                         .lock()
                         .expect("file-watch application-write lock poisoned");
-                    let suppressed = state.expected_fingerprint.as_ref() == Some(&fingerprints);
+                    let suppressed = !pending.contains(&WatchedFileKind::Profiles)
+                        && state.expected_fingerprint.as_ref() == Some(&fingerprints);
                     if state.expected_fingerprint.is_some() {
                         state.expected_fingerprint = None;
                     }
@@ -261,6 +263,15 @@ fn classify_path(paths: &AppPaths, changed: &Path) -> Option<WatchedFileKind> {
         Some(WatchedFileKind::Providers)
     } else if paths_equal(changed, &paths.provider_preferences_file) {
         Some(WatchedFileKind::Preferences)
+    } else if changed
+        .parent()
+        .is_some_and(|parent| paths_equal(parent, &paths.codex_home))
+        && changed
+            .file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| name.ends_with(".config.toml"))
+    {
+        Some(WatchedFileKind::Profiles)
     } else {
         None
     }

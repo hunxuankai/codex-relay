@@ -1,5 +1,8 @@
 # CLI Profile 环境变量凭据
 
+显式关联连接档案后，专用变量由共享引用同步管理，旧的独立 Key 编辑入口只读，防止写入脱离档案的值。
+分组应用、共享值同步和动态备份遵循[连接档案与 CLI 模型分组](../project/connection-model-groups.md)；下文独立一次写入规则适用于未绑定的外部 Profile。
+
 ## 1. 范围/触发条件
 
 「Providers → CLI Profiles」只发现 `AppPaths.codex_home` 根目录的独立 `<name>.config.toml`；不扫描项目或子目录，不跟随链接及重解析点。按 `config.toml` 与 Profile 的用户配置叠加解析选中的 `model_provider` / `model_providers.<id>.env_key`。这是静态视图，不替代 CLI 的完整配置、策略或认证解析；继承路由应标明。没有默认 Provider 也能打开页面。

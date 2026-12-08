@@ -8,9 +8,9 @@ Codex Relay 是一款面向 Windows 10/11 的轻量桌面工具，用于管理�
 
 - 读取并管理 `config.toml` 中已有的 `[model_providers.<id>]`。
 - 新增、编辑、删除 Provider，保留无关 TOML 注释、未知字段和功能开关。
-- 为每个 Provider 保存多个命名 Base URL 和多个命名 API Key，在详情页按名称独立切换。
-- Base URL 与 API Key 分别管理；当前 Provider 的选择立即写入 Codex 配置，非当前 Provider 只保存预选。
-- 发现独立的 CLI Profiles，复制原有启动命令，并一键将同供应商已保存的 Key 应用到专用 Windows 用户环境变量。
+- 通过“连接档案”集中保存多个命名 Base URL 和多个命名 API Key；“全局配置”和 CLI Profiles 可分别选择档案、地址和 Key。
+- 保存档案中的地址或 Key 新值时，自动同步全部明确引用；引用入口各自保留选择。
+- CLI Profiles 可手选一个地址，一键获取档案所有 Key 的模型列表，按相同模型集合分组；每个模型组预览后应用为一个 Profile，并复制启动命令。
 - 为每个 Provider 保存独立 Fast 偏好；支持模型开启后投影到 Codex 的 Fast/priority 服务层。
 - API Key 管理器打开后直接查看全部明文密钥，可统一隐藏/显示并逐项复制；关闭后清空前端密钥状态。
 - 在 Provider 详情显式运行 API 可用性测试或 Codex 兼容性测试，分别验证最小 Responses 请求和一次正常 Codex 回合。
@@ -85,7 +85,13 @@ Release 构建完成后，运行 `src-tauri/target/release/bundle/nsis/` 下实�
 
 Provider 可用性测试不会在启动、自检、列表刷新或文件监控时自动运行；只有用户在 Provider 详情点击测试按钮后，应用才会访问目标模型网络。测试不修改当前 `config.toml`、`auth.json`、Provider 选择或模型偏好。
 
-### CLI Profiles 与环境变量 Key
+### 连接档案、全局配置与 CLI Profiles
+
+在 **连接档案** 新建一个来源，分别管理多个地址与 Key；全局配置和每个已有 CLI Profile 都能独立关联档案并选择条目。保存共享地址或 Key 的新值时会同步所有明确引用；被引用条目需先改选才能删除。
+
+在 **CLI Profiles → 模型分组与启动命令** 选择档案和一个 URL，点击“获取所有 Key 的模型”。相同模型集合归为一组，失败、取消和成功空列表独立展示；可重试失败项。为各组手选 Key、模型和 Profile 名称，再点击“应用分组”。保存后可复制 `codex -p xxx -m xxx`；复制不执行命令或保存草稿。重新获取只产生预览，已有入口不会自动删除。已应用组保留上次获取时间；来源变化后需重新获取。全局配置继续使用内置模型目录。
+
+以下独立变量编辑入口适用于未关联档案的旧 Profile：
 
 1. 在 **Providers → CLI Profiles** 查看当前 Codex 配置目录下已有的 `<名称>.config.toml`。此文件形式需要 Codex CLI 0.134.0 或更高版本，不需要导入。终端需使用同一个 `CODEX_HOME`；可继续运行 `codex -p agentrouter` 或 `codex -p qiandao`，也可以从列表复制启动命令。
 2. 列表按用户配置层解析 `model_provider` 与目标供应商的 `env_key`，区分 Windows 用户变量是否设置、当前 Relay 进程是否可见，并标注继承。若 Windows 用户变量与同一供应商已保存的 Key 完全一致，只显示该 Key 的名称；否则不会猜测。外部修改后可点击「刷新」重新匹配。这里不读取其他终端的环境，也不测试 Key 是否有效。
@@ -292,11 +298,11 @@ Codex Provider 配置的主要数据源。每个 Provider 的实际 `base_url` �
 
 ### `providers.json`
 
-位于 `%LOCALAPPDATA%\CodexRelay\providers.json`。版本 2 按 Provider ID 保存有序的多个命名 API Key、稳定条目 ID 和 `selectedApiKeyId`；非当前 Provider 的密钥预选只保存在这里，不会写入当前 `auth.json`。文件损坏时不会静默覆盖；应用先保存损坏副本，再返回安全错误。版本 1 的单密钥格式只读兼容，在下一次成功用户事务后升级。
+位于 `%LOCALAPPDATA%\CodexRelay\providers.json`。版本 2 按 Provider ID 保存有序的多个命名 API Key、稳定条目 ID 和 `selectedApiKeyId`；非当前 Provider 的密钥预选只保存在这里，不会写入当前 `auth.json`。文件损坏时不会静默覆盖；应用先保存损坏副本，再返回安全错误。版本 1/2 只读迁移，在下一次成功用户事务后写出 v3。
 
 ### `provider-preferences.json`
 
-位于 `%LOCALAPPDATA%\CodexRelay\provider-preferences.json`。版本 4 保存 Provider 列表显示顺序，以及每个 Provider 有序的多个命名 Base URL、稳定条目 ID、可用模型、当前偏好模型、逐模型 `model_reasoning_effort` 和布尔 `fastEnabled`。列表顺序和 Fast 都是 Relay 私有偏好，不会写入 `[model_providers.<id>]`；未记录或外部新增的 Provider 按 `config.toml` 顺序追加。该文件不保存第二份 URL 选择游标，当前选择由 `config.toml.base_url` 与命名列表匹配得到。模型目录随软件版本发布，不支持在线更新。版本 1/2/3 只读兼容，并仅在下一次成功用户事务后写出 v4；不支持 v4 的旧版 Relay 可能无法读取此文件，降级前请保留备份。
+位于 `%LOCALAPPDATA%\CodexRelay\provider-preferences.json`。版本 5 保存连接档案地址、全局/CLI 绑定、已应用模型组，以及 Provider 列表显示顺序，以及每个 Provider 有序的多个命名 Base URL、稳定条目 ID、可用模型、当前偏好模型、逐模型 `model_reasoning_effort` 和布尔 `fastEnabled`。列表顺序和 Fast 都是 Relay 私有偏好，不会写入 `[model_providers.<id>]`；未记录或外部新增的 Provider 按 `config.toml` 顺序追加。该文件不保存第二份 URL 选择游标，当前选择由 `config.toml.base_url` 与命名列表匹配得到。模型目录随软件版本发布，不支持在线更新。版本 1/2/3/4 只读迁移，并仅在下一次成功用户事务后写出 v5；不支持 v4 的旧版 Relay 可能无法读取此文件，降级前请保留备份。
 
 ### Provider Fast 偏好
 

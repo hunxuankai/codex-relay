@@ -19,10 +19,14 @@ Windows 当前用户文件与系统集成
 | 文件 | 权威内容 | 禁止行为 |
 |---|---|---|
 | `config.toml` | Provider 名称、实际 URL、Wire API、Codex 顶层当前 Provider/模型/推理强度/Fast 投影、未知字段 | 不能整文件反序列化后重建；不得写入 Relay 私有数组 |
-| `providers.json` v2 | Provider ID → 命名 API Key 列表与 `selectedApiKeyId` | 不能当作 Provider 定义唯一来源；损坏时不能覆盖；普通 DTO 不返回值 |
-| `provider-preferences.json` v4 | Provider 显示顺序、命名 Base URL 列表、可用模型、当前偏好、逐模型推理强度和 `fastEnabled` | 不保存第二份 URL 游标或 URL/Key 值副本；不能把私有元数据写入 Codex Provider 块 |
+| `providers.json` v3 | 档案 `connectionKeys` 与未绑定 Provider 的兼容命名 Key | 已绑定 Provider 只在内存投影；普通 DTO 不返回值，损坏时不覆盖 |
+| `provider-preferences.json` v5 | 档案地址、全局/CLI 引用、已应用模型组，Provider 顺序和模型/Fast 偏好 | 不保存 API Key 或绑定入口的 URL/Key 值副本，不把私有元数据写入 Codex Provider 块 |
 | `auth.json` | 当前生效 API Key | 不能通过普通列表、日志或事件返回 |
 | `settings.json` | 窗口、托盘、引导、自启和应用内网络代理偏好 | 自启显示必须同时查询 Windows 实际状态；代理只允许无认证 HTTP(S) URL |
+
+`ConnectionService` 管理共享引用与自动同步，`ModelDiscoveryService` 管理显式模型获取及来源失效，
+`GroupLaunchService` 管理计划、应用和命令；动态 Profile 与用户变量复用 TransactionService 协调器。
+完整 DTO、迁移与失败边界见[连接档案与 CLI 模型分组](connection-model-groups.md)。
 
 ## 启动顺序
 

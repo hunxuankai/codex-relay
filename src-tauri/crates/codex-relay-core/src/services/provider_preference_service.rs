@@ -7,7 +7,7 @@ use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use uuid::Uuid;
 
-const PROVIDER_PREFERENCE_VERSION: u32 = 4;
+const PROVIDER_PREFERENCE_VERSION: u32 = 5;
 const MAX_BASE_URL_ENTRY_NAME_LEN: usize = 100;
 const LEGACY_DEFAULT_ENTRY_ID: &str = "legacy-default";
 
@@ -195,6 +195,12 @@ pub struct ProviderPreferenceStore {
         skip_serializing_if = "Vec::is_empty"
     )]
     pub provider_order: Vec<String>,
+    #[serde(
+        default,
+        rename = "connections",
+        skip_serializing_if = "crate::models::connection::ConnectionCatalog::is_empty"
+    )]
+    pub connections: crate::models::connection::ConnectionCatalog,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -263,6 +269,7 @@ impl Default for ProviderPreferenceStore {
             version: PROVIDER_PREFERENCE_VERSION,
             providers: BTreeMap::new(),
             provider_order: Vec::new(),
+            connections: Default::default(),
         }
     }
 }
@@ -443,7 +450,13 @@ fn unknown_model(model: &str) -> AppError {
 }
 
 pub fn serialize_store(store: &ProviderPreferenceStore) -> Result<Vec<u8>, AppError> {
-    let normalized = normalize_store(store.clone())?;
+    let mut persisted = store.clone();
+    for id in store.connections.global_bindings.keys() {
+        if let Some(private) = persisted.providers.get_mut(id) {
+            private.base_urls.clear();
+        }
+    }
+    let normalized = normalize_store(persisted)?;
     let mut json = serde_json::to_string_pretty(&normalized).map_err(AppError::from)?;
     json.push('\n');
     Ok(json.into_bytes())
@@ -462,6 +475,7 @@ pub fn parse_store(bytes: &[u8]) -> Result<LoadedProviderPreferenceStore, AppErr
         1 => parse_legacy_store(bytes),
         2 => parse_v2_store(bytes),
         3 => parse_v3_store(bytes),
+        4 => parse_v4_store(bytes),
         PROVIDER_PREFERENCE_VERSION => {
             let mut store =
                 serde_json::from_slice::<ProviderPreferenceStore>(bytes).map_err(|error| {
@@ -471,17 +485,7 @@ pub fn parse_store(bytes: &[u8]) -> Result<LoadedProviderPreferenceStore, AppErr
                         error.to_string(),
                     )
                 })?;
-            // v0.5.1 曾保存 Astra 的 ultra；仅在读取旧文件时兼容，写入仍严格校验。
-            let mut needs_upgrade = false;
-            for preference in store.providers.values_mut() {
-                if let Some(model_preference) = &mut preference.model_preference
-                    && let Some(effort) = model_preference.reasoning_efforts.get_mut("gpt-6-astra")
-                    && effort.as_str() == "ultra"
-                {
-                    *effort = "max".into();
-                    needs_upgrade = true;
-                }
-            }
+            let needs_upgrade = normalize_historical_astra_efforts(&mut store);
             Ok(LoadedProviderPreferenceStore {
                 store: normalize_store(store)?,
                 needs_upgrade,
@@ -493,6 +497,38 @@ pub fn parse_store(bytes: &[u8]) -> Result<LoadedProviderPreferenceStore, AppErr
             format!("unsupported provider preference version: {unsupported}"),
         )),
     }
+}
+
+fn parse_v4_store(bytes: &[u8]) -> Result<LoadedProviderPreferenceStore, AppError> {
+    let mut store = serde_json::from_slice::<ProviderPreferenceStore>(bytes).map_err(|error| {
+        AppError::new(
+            "INVALID_PROVIDER_PREFERENCES",
+            "无法解析 provider-preferences.json。",
+            error.to_string(),
+        )
+    })?;
+    store.version = PROVIDER_PREFERENCE_VERSION;
+    store.connections = Default::default();
+    normalize_historical_astra_efforts(&mut store);
+    Ok(LoadedProviderPreferenceStore {
+        store: normalize_store(store)?,
+        needs_upgrade: true,
+    })
+}
+
+// v0.5.1 曾保存 Astra 的 ultra；只读兼容精确历史组合，写入仍严格校验。
+fn normalize_historical_astra_efforts(store: &mut ProviderPreferenceStore) -> bool {
+    let mut changed = false;
+    for preference in store.providers.values_mut() {
+        if let Some(model_preference) = &mut preference.model_preference
+            && let Some(effort) = model_preference.reasoning_efforts.get_mut("gpt-6-astra")
+            && effort.as_str() == "ultra"
+        {
+            *effort = "max".into();
+            changed = true;
+        }
+    }
+    changed
 }
 
 fn parse_legacy_store(bytes: &[u8]) -> Result<LoadedProviderPreferenceStore, AppError> {
@@ -530,6 +566,7 @@ fn parse_legacy_store(bytes: &[u8]) -> Result<LoadedProviderPreferenceStore, App
             version: PROVIDER_PREFERENCE_VERSION,
             providers,
             provider_order: Vec::new(),
+            connections: Default::default(),
         },
         needs_upgrade: true,
     })
@@ -569,6 +606,7 @@ fn parse_v2_store(bytes: &[u8]) -> Result<LoadedProviderPreferenceStore, AppErro
             })
             .collect(),
         provider_order: legacy.provider_order,
+        connections: Default::default(),
     };
 
     Ok(LoadedProviderPreferenceStore {
@@ -598,6 +636,7 @@ fn parse_v3_store(bytes: &[u8]) -> Result<LoadedProviderPreferenceStore, AppErro
             version: PROVIDER_PREFERENCE_VERSION,
             providers: legacy.providers,
             provider_order: legacy.provider_order,
+            connections: Default::default(),
         })?,
         needs_upgrade: true,
     })
@@ -606,6 +645,7 @@ fn parse_v3_store(bytes: &[u8]) -> Result<LoadedProviderPreferenceStore, AppErro
 fn normalize_store(
     mut store: ProviderPreferenceStore,
 ) -> Result<ProviderPreferenceStore, AppError> {
+    crate::services::connection_store::validate_metadata(&store.connections)?;
     if store.version != PROVIDER_PREFERENCE_VERSION {
         return Err(AppError::new(
             "INVALID_PROVIDER_PREFERENCES",
@@ -796,8 +836,10 @@ mod tests {
         let error = serialize_store(&store).unwrap_err();
         assert_eq!(error.code(), "INVALID_MODEL_REASONING_EFFORT");
 
+        store.version = 4;
         let loaded = parse_store(&serde_json::to_vec(&store).unwrap()).unwrap();
         assert!(loaded.needs_upgrade);
+        store.version = PROVIDER_PREFERENCE_VERSION;
         store
             .providers
             .get_mut("provider-a")
@@ -894,7 +936,7 @@ mod tests {
         assert_eq!(parsed.store, store);
         assert!(!parsed.needs_upgrade);
         let text = String::from_utf8(bytes).unwrap();
-        assert!(text.contains("\"version\": 4"));
+        assert!(text.contains("\"version\": 5"));
         assert!(text.contains("\"fastEnabled\": false"));
         assert!(text.ends_with('\n'));
     }
@@ -919,7 +961,7 @@ mod tests {
     }
 
     #[test]
-    fn legacy_v1_and_v2_upgrade_to_v4_with_fast_disabled() {
+    fn legacy_v1_and_v2_upgrade_to_v5_with_fast_disabled() {
         let sources: [&[u8]; 2] = [
             br#"{
   "version": 1,
@@ -952,7 +994,7 @@ mod tests {
 
             let migrated: serde_json::Value =
                 serde_json::from_slice(&serialize_store(&loaded.store).unwrap()).unwrap();
-            assert_eq!(migrated["version"], 4);
+            assert_eq!(migrated["version"], 5);
             assert_eq!(
                 migrated["providers"]["provider-a"]["modelPreference"]["fastEnabled"],
                 false
@@ -961,7 +1003,7 @@ mod tests {
     }
 
     #[test]
-    fn v3_loads_as_pending_v4_upgrade_without_writing() {
+    fn v3_loads_as_pending_v5_upgrade_without_writing() {
         let v3 = br#"{
   "version": 3,
   "providers": {
@@ -979,12 +1021,12 @@ mod tests {
 
         let loaded = parse_store(v3).unwrap();
 
-        assert_eq!(loaded.store.version, 4);
+        assert_eq!(loaded.store.version, 5);
         assert!(loaded.needs_upgrade);
     }
 
     #[test]
-    fn v4_ignores_obsolete_field_even_when_its_references_are_invalid() {
+    fn v4_is_read_only_and_upgrades_before_shared_fields_are_saved() {
         let source = br#"{
   "version": 4,
   "providers": {},
@@ -996,10 +1038,10 @@ mod tests {
 }"#;
 
         let loaded = parse_store(source).unwrap();
-        assert!(!loaded.needs_upgrade);
+        assert!(loaded.needs_upgrade);
         let serialized: serde_json::Value =
             serde_json::from_slice(&serialize_store(&loaded.store).unwrap()).unwrap();
-        assert_eq!(serialized["version"], 4);
+        assert_eq!(serialized["version"], 5);
         assert_eq!(
             serialized["providerOrder"],
             serde_json::json!(["provider-a"])
@@ -1194,7 +1236,7 @@ mod tests {
         let loaded = parse_store(legacy).unwrap();
 
         assert!(loaded.needs_upgrade);
-        assert_eq!(loaded.store.version, 4);
+        assert_eq!(loaded.store.version, 5);
         let migrated = &loaded.store.providers["provider-a"];
         assert!(migrated.base_urls.is_empty());
         assert_eq!(
@@ -1227,7 +1269,7 @@ mod tests {
         assert!(!reparsed.needs_upgrade);
         assert_eq!(reparsed.store, store);
         let text = String::from_utf8(bytes).unwrap();
-        assert!(text.contains("\"version\": 4"));
+        assert!(text.contains("\"version\": 5"));
         assert!(text.contains("\"baseUrls\""));
         assert!(text.contains("\"modelPreference\""));
         assert!(text.contains("\"fastEnabled\": false"));
@@ -1257,13 +1299,13 @@ mod tests {
         assert!(loaded.needs_upgrade);
         assert_eq!(fs::read(&path).unwrap(), legacy);
 
-        let unknown = br#"{"version":5,"providers":{}}"#;
+        let unknown = br#"{"version":6,"providers":{}}"#;
         fs::write(&path, unknown).unwrap();
         let unknown_error = service.load_versioned().unwrap_err();
         assert_eq!(unknown_error.code(), "INVALID_PROVIDER_PREFERENCES");
         assert_eq!(fs::read(&path).unwrap(), unknown);
 
-        let malformed = br#"{"version":2,"providers":"broken"}"#;
+        let malformed = br#"{"version":5,"providers":"broken"}"#;
         fs::write(&path, malformed).unwrap();
         let malformed_error = service.load_versioned().unwrap_err();
         assert_eq!(malformed_error.code(), "INVALID_PROVIDER_PREFERENCES");

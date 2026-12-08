@@ -1,0 +1,40 @@
+{
+  "id": "connection-model-groups",
+  "name": "connection-model-groups",
+  "title": "独立连接配置与模型分组命令设计",
+  "description": "头脑风暴与总体规划：共享连接档案、全部引用值自动同步、CLI 单地址批量模型获取、模型集合分组及每组原生启动 Profile。",
+  "status": "planning",
+  "dev_type": null,
+  "scope": null,
+  "package": null,
+  "priority": "P2",
+  "creator": "kai",
+  "assignee": "kai",
+  "createdAt": "2026-12-08",
+  "completedAt": null,
+  "branch": null,
+  "base_branch": "main",
+  "worktree_path": null,
+  "commit": null,
+  "pr_url": null,
+  "subtasks": [],
+  "children": [
+    "12-08-shared-connection-profiles",
+    "12-08-cli-model-discovery",
+    "12-08-cli-group-launch-profiles",
+    "12-08-connection-model-groups-release"
+  ],
+  "parent": null,
+  "relatedFiles": [
+    "src-tauri/crates/codex-relay-core/src/services/provider_service.rs",
+    "src-tauri/crates/codex-relay-core/src/services/cli_profile_service.rs",
+    "src-tauri/crates/codex-relay-core/src/services/transaction_service.rs",
+    "src/App.vue",
+    "src/views/ProvidersView.vue",
+    "src/views/CliProfilesView.vue",
+    ".trellis/spec/project/provider-multi-credentials.md",
+    ".trellis/spec/security/profile-environment-credentials.md"
+  ],
+  "notes": "用户已明确授权开始开发并在完成后发布更新。当前共享连接档案子任务 in_progress，父任务负责跨子任务集成与发布收尾。",
+  "meta": {}
+}

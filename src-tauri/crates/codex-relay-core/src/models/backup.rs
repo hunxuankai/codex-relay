@@ -14,6 +14,8 @@ pub enum BackupFileName {
     Preferences,
     #[serde(rename = "metadata.json")]
     Metadata,
+    #[serde(rename = "profiles.json")]
+    Profiles,
 }
 
 impl BackupFileName {
@@ -24,6 +26,7 @@ impl BackupFileName {
             Self::Providers => "providers.json",
             Self::Preferences => "provider-preferences.json",
             Self::Metadata => "metadata.json",
+            Self::Profiles => "profiles.json",
         }
     }
 
@@ -34,6 +37,7 @@ impl BackupFileName {
             Self::Providers => metadata.providers_existed,
             Self::Preferences => metadata.preferences_existed,
             Self::Metadata => true,
+            Self::Profiles => metadata.profiles_existed,
         }
     }
 }
@@ -50,6 +54,8 @@ pub struct BackupMetadata {
     pub auth_existed: bool,
     pub providers_existed: bool,
     pub preferences_existed: bool,
+    #[serde(default)]
+    pub profiles_existed: bool,
     pub app_version: String,
 }
 
@@ -74,6 +80,9 @@ impl BackupMetadata {
         }
         if self.preferences_existed {
             files.push(BackupFileName::Preferences);
+        }
+        if self.profiles_existed {
+            files.push(BackupFileName::Profiles);
         }
         files.push(BackupFileName::Metadata);
         files
@@ -121,6 +130,7 @@ mod tests {
             auth_existed: true,
             providers_existed: true,
             preferences_existed: true,
+            profiles_existed: false,
             app_version: "0.1.0".into(),
         };
 

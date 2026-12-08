@@ -4,12 +4,15 @@ import { ElAlert, ElButton, ElEmpty } from 'element-plus'
 import AppNotification from '../components/AppNotification.vue'
 import CliProfileList from '../components/CliProfileList.vue'
 import ProfileKeyDialog from '../components/ProfileKeyDialog.vue'
+import ConnectionBindingPanel from '../components/connections/ConnectionBindingPanel.vue'
+import ModelDiscoveryPanel from '../components/connections/ModelDiscoveryPanel.vue'
 import { useCliProfiles } from '../composables/useCliProfiles'
 
 const {
   inventory, edit, loading, busy, saving, readError, actionError, success,
   refresh, prepare, cancel, save, applyProviderKey, copy, openWindowsSettings,
 } = useCliProfiles()
+withDefaults(defineProps<{ networkProxyEnabled?: boolean }>(), { networkProxyEnabled: false })
 
 onMounted(refresh)
 </script>
@@ -19,7 +22,7 @@ onMounted(refresh)
     <header class="profiles-page-header">
       <div>
         <h1>CLI Profiles</h1>
-        <p>管理已有 Profile 的环境变量 Key，继续用原来的命令启动 Codex。</p>
+        <p>关联连接档案、获取模型分组，并用原生 Profile 命令启动 Codex。</p>
       </div>
       <div class="profiles-page-actions">
         <ElButton native-type="button" aria-label="打开 Windows 环境变量" @click="openWindowsSettings">
@@ -45,6 +48,7 @@ onMounted(refresh)
       show-icon
     />
 
+    <ModelDiscoveryPanel :network-proxy-enabled="networkProxyEnabled" @applied="refresh" />
     <section aria-label="Profile 扫描结果" :aria-busy="loading">
       <CliProfileList
         v-if="inventory?.profiles.length"
@@ -52,7 +56,7 @@ onMounted(refresh)
         :edit-blocked="busy || Boolean(readError)"
         @copy="copy"
         @edit="prepare"
-      />
+      ><template #connection="{ profile }"><ConnectionBindingPanel :target="profile.name" kind="cli" :disabled="busy" @saved="refresh" /></template></CliProfileList>
       <p v-else-if="loading" role="status">正在扫描配置目录…</p>
       <ElEmpty v-else-if="inventory && !readError" description="未找到独立的 *.config.toml Profile 文件。" :image-size="72" />
     </section>

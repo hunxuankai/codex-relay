@@ -18,6 +18,9 @@ use tokio::sync::Mutex as AsyncMutex;
 use toml_edit::DocumentMut;
 use uuid::Uuid;
 
+pub(crate) mod coordinated;
+#[cfg(test)]
+mod coordinated_tests;
 mod profile_environment;
 pub(super) use profile_environment::profile_key_conflict;
 
@@ -282,6 +285,13 @@ impl TransactionService {
     {
         let _guard = self.write_lock.lock().await;
         let initial_fingerprints = self.current_fingerprints()?;
+        if self.transaction_marker_path().exists() {
+            return Err(AppError::new(
+                "ROLLBACK_INCOMPLETE",
+                "存在待核对的配置事务，请先检查备份与配置。",
+                "pending transaction blocks new write",
+            ));
+        }
         if request
             .expected_files
             .as_ref()
@@ -297,7 +307,12 @@ impl TransactionService {
             provider_id: request.provider_id.clone(),
             started_at: Utc::now().to_rfc3339(),
         };
-        let backup = self.backup_service.create_backup(&transaction, &snapshot)?;
+        let profiles = self.capture_profile_backup(&snapshot, std::iter::empty())?;
+        let backup = self.backup_service.create_backup_with_profiles(
+            &transaction,
+            &snapshot,
+            profiles.as_deref(),
+        )?;
 
         if self.current_fingerprints()? != initial_fingerprints {
             return Err(external_modification_conflict());
@@ -1146,18 +1161,18 @@ wire_api = "responses"
         validate_managed_file(ManagedFileKind::Preferences, preferences_v2).unwrap();
         validate_managed_file(
             ManagedFileKind::Preferences,
-            br#"{"version":3,"providers":{}}"#,
+            br#"{"version":4,"providers":{}}"#,
         )
         .unwrap();
         validate_managed_file(
             ManagedFileKind::Preferences,
-            br#"{"version":4,"providers":{}}"#,
+            br#"{"version":5,"providers":{}}"#,
         )
         .unwrap();
         assert_eq!(
             validate_managed_file(
                 ManagedFileKind::Providers,
-                br#"{"version":3,"providers":{}}"#,
+                br#"{"version":4,"providers":{}}"#,
             )
             .unwrap_err()
             .code(),
@@ -1166,7 +1181,7 @@ wire_api = "responses"
         assert_eq!(
             validate_managed_file(
                 ManagedFileKind::Preferences,
-                br#"{"version":5,"providers":{}}"#,
+                br#"{"version":6,"providers":{}}"#,
             )
             .unwrap_err()
             .code(),

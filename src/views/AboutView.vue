@@ -19,7 +19,7 @@ defineEmits<{
         <p class="summary">
           Codex Relay 是一个本机 Provider 配置管理工具，通过受保护的文件事务让 Codex CLI
           在不同 Provider 之间切换，为每个 Provider 独立切换多个命名 Base URL 与 API Key，
-          并按个人习惯持久化 Provider 列表顺序。
+          并按个人习惯持久化 Provider 列表顺序。连接档案集中管理多个地址和 Key，供全局配置与 CLI Profiles 关联。
         </p>
       </div>
     </header>
@@ -45,8 +45,9 @@ defineEmits<{
       <h2 id="workflow-title">工作原理</h2>
       <ol class="workflow-list">
         <li><code>config.toml</code> 保存每个 Provider 当前实际 Base URL，以及 Codex 顶层当前模型、推理强度等官方配置。</li>
-        <li><code>provider-preferences.json</code> 版本 4 保存 Provider 列表顺序、多个命名 Base URL、模型集合、逐模型推理强度和每个 Provider 的 Fast 偏好。</li>
-        <li><code>providers.json</code> 保存每个 Provider 的多个命名 API Key 与密钥预选。</li>
+        <li><code>provider-preferences.json</code> 保存连接档案的多个命名 Base URL、配置关联、已应用模型组，以及 Provider 列表顺序、模型集合、逐模型推理强度和每个 Provider 的 Fast 偏好。</li>
+        <li><code>providers.json</code> 集中保存档案的多个命名 API Key；全局配置和 CLI Profiles 通过条目引用复用。</li>
+        <li>保存档案中地址或 Key 的新值，会同步所有明确引用该条目的配置；各入口的选择相互独立。</li>
         <li>Base URL 与 API Key 可以独立切换；当前 Provider 立即同步，非当前 Provider 只保存预选。</li>
         <li>切换 Provider 时，将其预选地址、密钥、模型、推理强度和 Fast 偏好同步到 <code>config.toml</code> 与 <code>auth.json</code>。</li>
         <li>每次受管配置文件写入前创建备份；写入失败时尝试恢复所有已触及文件。</li>
@@ -56,9 +57,12 @@ defineEmits<{
     <ElCard class="info-card" shadow="never" aria-labelledby="cli-profiles-title">
       <h2 id="cli-profiles-title">CLI Profiles</h2>
       <ul class="availability-list">
-        <li>发现已有的 <code>*.config.toml</code> 和其 <code>env_key</code> 引用，保留原生 <code>codex -p</code> 启动方式，不切换默认供应商。</li>
-        <li>可按供应商 ID 复用已保存的命名 Key，也可手动输入；点选只保存一次，不会跟随 Providers 后续切换。</li>
-        <li>显式保存只更换目标 Windows 用户环境变量，不修改 TOML、<code>auth.json</code> 或 Relay 密钥库；共享、系统和通用变量不直接编辑。</li>
+        <li>发现已有的 <code>*.config.toml</code> 和其 <code>env_key</code> 引用，保留原生 <code>codex -p</code> 启动方式，不切换全局配置。</li>
+        <li>关联连接档案时显式更新 Profile 路由和专用凭据引用；未关联的旧 Profile 仍可按供应商 ID 设置一次用户变量。</li>
+        <li>手选一个 Base URL，获取档案所有 Key 的模型列表，按精确模型集合分组。每组手选一把 Key、一个模型和名称，预览后点击“应用分组”。</li>
+        <li>每组保存一个启动 Profile，并可从获取的模型列表选择 <code>-m</code> 参数，复制 <code>codex -p xxx -m xxx</code>；复制不执行命令。全局配置继续使用内置模型目录。</li>
+        <li>已应用组保存上次模型列表和时间；共享地址或 Key 值变化后结果过期，需要重新获取。重新分组不会自动删除旧文件。</li>
+        <li>共享、系统和通用变量不直接编辑；已有绑定不通过旧 Key 设置入口绕过档案。</li>
         <li>不回显旧值，也不复制 Key。用户环境变量不是加密密钥库，已运行的终端和 Codex 不会更新，启动脚本仍可覆盖。</li>
       </ul>
     </ElCard>
@@ -79,7 +83,7 @@ defineEmits<{
     <ElCard class="info-card" shadow="never" aria-labelledby="availability-title">
       <h2 id="availability-title">Provider 可用性测试</h2>
       <p class="section-intro">
-        应用启动、自检、Provider 列表刷新和文件监控不会访问 Provider 模型网络；只有用户显式点击测试时才访问 Provider 模型网络。
+        应用启动、自检、Provider 列表刷新和文件监控不会访问 Provider 模型网络；只有用户显式点击测试或获取模型时才访问 Provider 模型网络。
       </p>
       <ul class="availability-list">
         <li>
@@ -126,12 +130,13 @@ defineEmits<{
         <article class="content-section">
           <h3>Codex Relay 应用数据</h3>
           <ul>
-            <li><code>providers.json</code>：各 Provider 的多个命名 API Key 和密钥预选。</li>
-            <li><code>provider-preferences.json</code> 版本 4：Provider 列表顺序、各 Provider 的多个命名 Base URL、模型与 Fast 偏好，不包含 API Key。</li>
+            <li><code>providers.json</code>：连接档案的多个命名 API Key，以及旧格式兼容数据。</li>
+            <li><code>provider-preferences.json</code>：连接档案地址、全局/CLI 关联、已应用模型组、Provider 列表顺序及模型/Fast 偏好，不包含 API Key。</li>
+            <li><code>&lt;名称&gt;.config.toml</code>：用户显式关联或应用模型组时生成/更新；保留其他配置，配套使用专用 Windows 用户变量。</li>
             <li><code>settings.json</code>：窗口、托盘、首次引导、自启动和应用网络代理设置。</li>
             <li>
               <code>backups/</code>：配置事务快照、元数据和设置备份；备份页可展开事务文件列表，
-              并使用 Windows 记事本打开所选文件。
+              并使用 Windows 记事本打开所选文件。存在受管 Profile 时，备份另有 <code>profiles.json</code> 文件快照；环境变量旧值不写入备份。
             </li>
             <li><code>logs/</code>：经过密钥脱敏的软件日志。</li>
             <li><code>transaction.json</code>：配置事务进行期间使用的临时标记。</li>

@@ -1,5 +1,7 @@
 pub mod backup_commands;
 pub mod cli_profile_commands;
+pub mod connection_commands;
+pub mod model_group_commands;
 pub mod provider_availability_commands;
 pub mod provider_commands;
 pub mod self_check_commands;
