@@ -2,7 +2,7 @@
 
 ## 当前检查点
 
-整体方案已获明确开发及发布授权，三个功能子任务完成实施和最终集成检查。当前活动目标是发布子任务；`npm run check` 和普通构建均退出 0，详见 [发布验证记录](../12-08-connection-model-groups-release/validation.md)。父任务保留到远端发布、在线核验和全部提交推送完成后再归档。
+三个功能子任务完成实施和最终集成检查；`npm run check` 和普通构建均退出 0，详见 [发布验证记录](../12-08-connection-model-groups-release/validation.md)。v0.6.0 已于 `2026-12-08T07:43:40Z` 正式发布；Draft/公开审计、独立公钥验签、匿名下载、Latest 和历史清理均通过，详见 [发布证据](../12-08-connection-model-groups-release/release-evidence.md)。当前仅余同一任务范围的归档、会话日志和最终普通推送核验。
 
 早期规划材料检查：当时 4 个任务均为 planning；13 份 Markdown、9 个本地链接、22 个源文件行号引用、12 项需求和 14 项验收映射通过结构核验。该记录仅描述规划阶段，不代表当前实施状态。
 
@@ -36,7 +36,7 @@
 
 ## 最低充分验证
 
-实施前重新加载 testing/verification 和相关安全/领域规范。计划范围是 core 服务、受影响 Tauri 适配及主前端，不因提交/归档自动扩大到发布控制台、安装器或 updater。以下是实施阶段检查入口，当前未执行：
+实施前重新加载 testing/verification 和相关安全/领域规范。计划范围是 core 服务、受影响 Tauri 适配及主前端，不因提交/归档自动扩大到发布控制台、安装器或 updater。以下保留实施阶段检查入口；实际已执行范围与最终结果见上述发布验证记录：
 
 - 档案/事务/原生环境/发现及组应用涉及共享核心逻辑：运行受影响 core lib 套件，`npm run test:rust:lib`；路径与配置写入增加 `npm run test:rust:path-safety`、`npm run test:rust:provider-workflow`。这些入口自带开发环境守卫，失败立即停止。
 - Tauri AppState/命令和动态文件监控改动增加对应 package 单测；Rust 静态检查针对 `codex-relay-core`、`codex-relay`，先通过现有环境守卫，再用 `cargo fmt --manifest-path src-tauri/Cargo.toml -p codex-relay-core -p codex-relay -- --check` 及 `cargo clippy --manifest-path src-tauri/Cargo.toml -p codex-relay-core -p codex-relay --all-targets --all-features -- -D warnings`。

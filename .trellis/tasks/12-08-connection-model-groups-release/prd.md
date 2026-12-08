@@ -11,9 +11,9 @@
 
 ## 验收标准
 
-- [ ] 实际检查/构建、候选 SHA、Run、Draft/公开审计均有记录。
-- [ ] 产物路径、大小、时间、SHA-256、签名关联与未执行的安装/升级场景准确报告。
-- [ ] 固定 Latest 清单指向新版本，历史清理结果已核验。
+- [x] 实际检查/构建、候选 SHA、Run、Draft/公开审计均有记录，见 [validation.md](validation.md) 与 [release-evidence.md](release-evidence.md)。
+- [x] 产物路径、大小、时间、SHA-256、签名关联与未执行的安装/升级场景准确报告。
+- [x] 固定 Latest 清单指向新版本，历史清理结果已核验。
 
 ## 说明
 

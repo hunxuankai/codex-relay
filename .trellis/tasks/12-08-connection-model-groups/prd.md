@@ -4,7 +4,7 @@
 
 将 Base URL 和 Key 抽为可复用连接档案，供全局配置与 CLI Profiles 手动关联；在 CLI Profiles 按实际返回的模型集合整理启动入口，减少重复配置和手工拼接命令。
 
-状态：用户已审阅方案并明确授权开始开发、完成后发布更新。R1—R12 作为本轮实施契约；发布子任务依赖全部功能和验证完成。
+状态：R1—R12 已按用户授权完成，功能集成验收和 v0.6.0 正式发布、在线核验均通过。功能证据见 [acceptance.md](acceptance.md)，发布证据见 [release-evidence.md](../12-08-connection-model-groups-release/release-evidence.md)；本轮收尾将归档相关父子任务并普通推送全部记录。
 
 ## 术语
 
@@ -74,4 +74,4 @@
 | `../12-08-cli-model-discovery/` | R2、R3、R4、R10 及发现结果契约 | 连接档案子任务 |
 | `../12-08-cli-group-launch-profiles/` | R5、R7、R11 及原生 Profile 应用/复制 | 前两个子任务 |
 
-R12 贯穿全部子任务；父任务负责完整需求映射与跨子任务集成审查。技术设计见 `design.md`，实施顺序、公开行为切片和验证计划见 `implement.md`；证据见 `research/findings.md`。整体方案、开发与发布均已获得用户明确授权；三个功能子任务已通过集成检查，验收证据见 acceptance.md，远端发布由发布子任务继续完成。
+R12 贯穿全部子任务；父任务负责完整需求映射与跨子任务集成审查。技术设计见 `design.md`，实施顺序、公开行为切片和验证计划见 `implement.md`；证据见 `research/findings.md`。三个功能子任务已通过集成检查，验收证据见 [acceptance.md](acceptance.md)；v0.6.0 的远端构建、独立验签、正式发布、Latest 和历史清理均已核验，见 [发布证据](../12-08-connection-model-groups-release/release-evidence.md)。

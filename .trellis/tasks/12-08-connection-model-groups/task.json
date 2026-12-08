@@ -35,6 +35,6 @@
     ".trellis/spec/project/provider-multi-credentials.md",
     ".trellis/spec/security/profile-environment-credentials.md"
   ],
-  "notes": "用户已明确授权开始开发并在完成后发布更新。当前共享连接档案子任务 in_progress，父任务负责跨子任务集成与发布收尾。",
+  "notes": "连接档案、模型发现分组与启动 Profile 已完成并通过集成检查；v0.6.0 已正式发布，Draft/公开审计、独立验签、Latest 与历史清理均通过。本轮归档父子任务、记录会话并普通推送 main。",
   "meta": {}
 }

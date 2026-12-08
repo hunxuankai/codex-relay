@@ -15,3 +15,5 @@
 | AC14 | coordinated_tests 及两组部分失败：文件/变量完整恢复或明确失败；必要快照缺失写前拒绝；外部引用与系统变量提交前/后复核 |
 
 规范已沉淀到 `project/connection-model-groups.md`，并更新事务、动态备份、环境凭据、架构和产品说明。远端发布结果由发布子任务单独验收。
+
+发布子任务已完成：正式 Latest `v0.6.0`，候选 `40c7e6912d33d1e19158a4655995ba630b403181`；本地/远端完整门禁、普通构建、三项资产审计、独立 updater 公钥验签、公开及匿名下载核验均通过，历史 Release/tag 已清理。详细时间、哈希和未执行的安装/升级场景见 [发布证据](../12-08-connection-model-groups-release/release-evidence.md)。

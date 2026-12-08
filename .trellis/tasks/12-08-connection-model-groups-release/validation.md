@@ -40,4 +40,4 @@
 ## 已知验证边界
 
 未执行真实安装、UAC、应用内升级、自动重启、卸载或 Windows Authenticode。未使用真实用户配置或真实 Provider 推理。
-远端 Run、Draft、公钥验签、公开端点和历史清理记录在发布完成后追加。
+远端 Run、Draft、公钥验签、公开端点和历史清理的完整记录见 [release-evidence.md](release-evidence.md)。
