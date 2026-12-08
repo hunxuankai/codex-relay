@@ -7,7 +7,7 @@ use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use uuid::Uuid;
 
-const PROVIDER_PREFERENCE_VERSION: u32 = 5;
+const PROVIDER_PREFERENCE_VERSION: u32 = 6;
 const MAX_BASE_URL_ENTRY_NAME_LEN: usize = 100;
 const LEGACY_DEFAULT_ENTRY_ID: &str = "legacy-default";
 
@@ -476,6 +476,7 @@ pub fn parse_store(bytes: &[u8]) -> Result<LoadedProviderPreferenceStore, AppErr
         2 => parse_v2_store(bytes),
         3 => parse_v3_store(bytes),
         4 => parse_v4_store(bytes),
+        5 => parse_v5_store(bytes),
         PROVIDER_PREFERENCE_VERSION => {
             let mut store =
                 serde_json::from_slice::<ProviderPreferenceStore>(bytes).map_err(|error| {
@@ -509,6 +510,28 @@ fn parse_v4_store(bytes: &[u8]) -> Result<LoadedProviderPreferenceStore, AppErro
     })?;
     store.version = PROVIDER_PREFERENCE_VERSION;
     store.connections = Default::default();
+    normalize_historical_astra_efforts(&mut store);
+    Ok(LoadedProviderPreferenceStore {
+        store: normalize_store(store)?,
+        needs_upgrade: true,
+    })
+}
+
+fn parse_v5_store(bytes: &[u8]) -> Result<LoadedProviderPreferenceStore, AppError> {
+    let mut store: ProviderPreferenceStore = serde_json::from_slice(bytes).map_err(|_| {
+        AppError::new(
+            "INVALID_PROVIDER_PREFERENCES",
+            "无法解析 provider-preferences.json。",
+            "invalid v5 preferences",
+        )
+    })?;
+    for binding in store.connections.cli_bindings.values_mut() {
+        if binding.auth_mode.is_some() {
+            return Err(crate::services::connection_store::invalid_connection());
+        }
+        binding.auth_mode = Some(crate::models::cli_profile::ProfileAuthMode::EnvKey);
+    }
+    store.version = PROVIDER_PREFERENCE_VERSION;
     normalize_historical_astra_efforts(&mut store);
     Ok(LoadedProviderPreferenceStore {
         store: normalize_store(store)?,
@@ -918,6 +941,38 @@ mod tests {
     }
 
     #[test]
+    fn legacy_v5_cli_authentication_is_read_only_and_explicitly_upgraded() {
+        let original = br#"{"version":5,"providers":{},"connections":{"profiles":{"legacy":{"name":"Legacy","baseUrls":[{"id":"legacy-default","name":"Primary","url":"https://vendor.test"}]}},"globalBindings":{},"cliBindings":{"one":{"connectionId":"legacy","baseUrlId":"legacy-default","apiKeyId":"key","variable":"LEGACY_API_KEY"}},"modelGroups":{}}}"#;
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("preferences.json");
+        fs::write(&path, original).unwrap();
+        let loaded = ProviderPreferenceService::new(path.clone())
+            .load_versioned()
+            .unwrap();
+        assert_eq!(loaded.store.version, 6);
+        assert!(loaded.needs_upgrade);
+        let upgraded: serde_json::Value =
+            serde_json::from_slice(&serialize_store(&loaded.store).unwrap()).unwrap();
+        assert_eq!(
+            upgraded["connections"]["cliBindings"]["one"]["authMode"],
+            "envKey"
+        );
+        assert_eq!(fs::read(path).unwrap(), original);
+        for mode in [
+            serde_json::Value::Null,
+            serde_json::json!("unknown"),
+            serde_json::json!("bearerToken"),
+        ] {
+            let mut invalid = upgraded.clone();
+            invalid["connections"]["cliBindings"]["one"]["authMode"] = mode;
+            assert!(parse_store(&serde_json::to_vec(&invalid).unwrap()).is_err());
+        }
+        let mut invalid_env = upgraded;
+        invalid_env["connections"]["cliBindings"]["one"]["variable"] = serde_json::Value::Null;
+        assert!(parse_store(&serde_json::to_vec(&invalid_env).unwrap()).is_err());
+    }
+
+    #[test]
     fn store_round_trip_is_versioned_and_stable() {
         let mut store = ProviderPreferenceStore::default();
         store.providers.insert(
@@ -936,7 +991,7 @@ mod tests {
         assert_eq!(parsed.store, store);
         assert!(!parsed.needs_upgrade);
         let text = String::from_utf8(bytes).unwrap();
-        assert!(text.contains("\"version\": 5"));
+        assert!(text.contains("\"version\": 6"));
         assert!(text.contains("\"fastEnabled\": false"));
         assert!(text.ends_with('\n'));
     }
@@ -994,7 +1049,7 @@ mod tests {
 
             let migrated: serde_json::Value =
                 serde_json::from_slice(&serialize_store(&loaded.store).unwrap()).unwrap();
-            assert_eq!(migrated["version"], 5);
+            assert_eq!(migrated["version"], 6);
             assert_eq!(
                 migrated["providers"]["provider-a"]["modelPreference"]["fastEnabled"],
                 false
@@ -1021,7 +1076,7 @@ mod tests {
 
         let loaded = parse_store(v3).unwrap();
 
-        assert_eq!(loaded.store.version, 5);
+        assert_eq!(loaded.store.version, 6);
         assert!(loaded.needs_upgrade);
     }
 
@@ -1041,7 +1096,7 @@ mod tests {
         assert!(loaded.needs_upgrade);
         let serialized: serde_json::Value =
             serde_json::from_slice(&serialize_store(&loaded.store).unwrap()).unwrap();
-        assert_eq!(serialized["version"], 5);
+        assert_eq!(serialized["version"], 6);
         assert_eq!(
             serialized["providerOrder"],
             serde_json::json!(["provider-a"])
@@ -1236,7 +1291,7 @@ mod tests {
         let loaded = parse_store(legacy).unwrap();
 
         assert!(loaded.needs_upgrade);
-        assert_eq!(loaded.store.version, 5);
+        assert_eq!(loaded.store.version, 6);
         let migrated = &loaded.store.providers["provider-a"];
         assert!(migrated.base_urls.is_empty());
         assert_eq!(
@@ -1269,7 +1324,7 @@ mod tests {
         assert!(!reparsed.needs_upgrade);
         assert_eq!(reparsed.store, store);
         let text = String::from_utf8(bytes).unwrap();
-        assert!(text.contains("\"version\": 5"));
+        assert!(text.contains("\"version\": 6"));
         assert!(text.contains("\"baseUrls\""));
         assert!(text.contains("\"modelPreference\""));
         assert!(text.contains("\"fastEnabled\": false"));
@@ -1299,7 +1354,7 @@ mod tests {
         assert!(loaded.needs_upgrade);
         assert_eq!(fs::read(&path).unwrap(), legacy);
 
-        let unknown = br#"{"version":6,"providers":{}}"#;
+        let unknown = br#"{"version":7,"providers":{}}"#;
         fs::write(&path, unknown).unwrap();
         let unknown_error = service.load_versioned().unwrap_err();
         assert_eq!(unknown_error.code(), "INVALID_PROVIDER_PREFERENCES");

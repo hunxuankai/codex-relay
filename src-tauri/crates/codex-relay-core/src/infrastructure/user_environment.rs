@@ -17,6 +17,22 @@ pub(crate) enum UserValue {
 }
 
 impl UserValue {
+    pub fn secret_text(&self) -> Option<Zeroizing<String>> {
+        let Self::Text(bytes) = self else {
+            return None;
+        };
+        if bytes.len() < 2 || bytes.len() % 2 != 0 || bytes[bytes.len() - 2..] != [0, 0] {
+            return None;
+        }
+        let units = Zeroizing::new(
+            bytes[..bytes.len() - 2]
+                .chunks_exact(2)
+                .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
+                .collect::<Vec<_>>(),
+        );
+        String::from_utf16(&units).ok().map(Zeroizing::new)
+    }
+
     pub fn text(value: &str) -> Self {
         let mut bytes = Zeroizing::new(Vec::with_capacity((value.len() + 1) * 2));
         bytes.extend(value.encode_utf16().chain([0]).flat_map(u16::to_le_bytes));

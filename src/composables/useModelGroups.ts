@@ -85,7 +85,10 @@ export function useModelGroups(client: ModelGroupsClient = relay, writeClipboard
       if (!isCurrent()) return false
       const result = await client.applyCliModelGroups(plan.id)
       if (!isCurrent()) return false
-      saved.value = result; batch.value = null; message.value = '分组已应用，请从重新打开的终端运行复制的命令。'
+      saved.value = result; batch.value = null
+      message.value = result.some(group => group.authMode === 'envKey')
+        ? '分组已应用。使用环境变量的入口需刷新终端环境；配置内 Token 可在原终端重新启动 Codex。'
+        : '分组已应用，可在原终端运行复制的命令启动 Codex。'
       return true
     } catch (caught) { if (isCurrent()) report(caught); return false }
     finally {

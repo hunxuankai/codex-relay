@@ -1,6 +1,8 @@
 import type { FileSetFingerprint, ProviderApiKeyDraft, ProviderApiKeySummary, ProviderBaseUrlDraft, ProviderBaseUrlSummary } from './provider'
+import type { ProfileAuthMode } from './cliProfile'
 
 export interface ConnectionBinding {
+  authMode?: ProfileAuthMode
   connectionId: string
   baseUrlId: string
   apiKeyId: string
@@ -33,6 +35,7 @@ export interface CreateConnectionInput {
 }
 
 export interface BindConnectionInput {
+  authMode?: ProfileAuthMode
   target: string
   connectionId: string
   baseUrlId: string

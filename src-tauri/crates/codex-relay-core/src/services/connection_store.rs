@@ -63,6 +63,7 @@ pub(super) fn hydrate(
                     connection_id: provider.id.clone(),
                     base_url_id: url.id.clone(),
                     api_key_id: secret.selected_api_key_id.clone(),
+                    auth_mode: None,
                     variable: None,
                     profile_sha256: None,
                 },
@@ -108,6 +109,24 @@ pub(super) fn invalid_connection() -> AppError {
 pub(super) fn validate_metadata(
     catalog: &crate::models::connection::ConnectionCatalog,
 ) -> Result<(), AppError> {
+    for (name, binding) in &catalog.cli_bindings {
+        if !super::cli_profile_catalog::valid_profile_name(name) || binding.auth_mode.is_none() {
+            return Err(invalid_connection());
+        }
+        if binding.auth_mode == Some(crate::models::cli_profile::ProfileAuthMode::BearerToken)
+            && binding.variable.is_some()
+        {
+            return Err(invalid_connection());
+        }
+        if binding.auth_mode == Some(crate::models::cli_profile::ProfileAuthMode::EnvKey)
+            && binding
+                .variable
+                .as_ref()
+                .is_none_or(|variable| !super::cli_profile_catalog::valid_variable_name(variable))
+        {
+            return Err(invalid_connection());
+        }
+    }
     for (id, profile) in &catalog.profiles {
         crate::services::config_service::validate_provider_id(id)?;
         if profile.name.trim().is_empty() || profile.name.len() > 100 {

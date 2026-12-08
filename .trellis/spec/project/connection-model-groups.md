@@ -27,15 +27,15 @@ apply_cli_model_groups(planId) -> SavedModelGroupState[]
 get_cli_model_group_command(profileName, model) -> string
 ```
 
-`BindConnectionInput` 为 `{ target, connectionId, baseUrlId, apiKeyId, expectedFiles }`。
-`ModelGroupChoice` 为 `{ groupId, profileName, keyId, model, reuseExisting }`。
+`BindConnectionInput` 为 `{ target, connectionId, baseUrlId, apiKeyId, expectedFiles, authMode? }`；authMode 只用于 CLI，取 envKey/bearerToken。
+`ModelGroupChoice` 为 `{ groupId, profileName, keyId, model, reuseExisting, authMode? }`；新组默认 Token，复用既有组保留方式。
 Rust 和 TypeScript 字段统一 camelCase，command 仅委托共享服务并在成功后发送安全刷新事件。
 
 ## 3. 请求、存储与环境契约
 
-- `provider-preferences.json` v5 的 `connections` 保存档案名称/命名地址/版本、全局与 CLI 引用、已应用模型快照。
+- `provider-preferences.json` v6 的 `connections` 保存档案名称/命名地址/版本、全局与 CLI 引用、已应用模型快照。
   `providers.json` v3 的 `connectionKeys` 保存档案的命名 Key；已绑定 Provider 的条目只在内存投影，不另存 Key 或 URL 值副本。
-- v1/v2 密钥与 v1—v4 偏好只读规范化；旧 Provider 各自映射一个档案，不按相同值合并。
+- v1/v2 密钥与 v1—v5 偏好只读规范化（v5 CLI 绑定补 envKey）；旧 Provider 各自映射一个档案，不按相同值合并。
   首次显式保存才通过备份事务升级。v4 的 `gpt-6-astra/ultra` 精确兼容为 `max`，不可因 schema 升级漏掉。
 - 创建、重命名、排序和选择保留现有 ID。绑定入口各自选择地址和 Key；保存共享实际值同步全部明确引用，其他入口不改选。
   被引用条目不能删除，有效档案至少一条地址和一把 Key。已有 Profile 只有显式关联才改写。
@@ -47,11 +47,11 @@ Rust 和 TypeScript 字段统一 camelCase，command 仅委托共享服务并在
 - 批次最多保留 8 份且同时只运行一份。取消已完成批次幂等成功。来源指纹变化清除有效分组并取消请求；晚响应不恢复旧结果。
 - 获取和草稿编辑只产生预览；5 分钟有效、单次消费的 plan 绑定受管文件基线。
   名称唯一、组内 Key、组内模型、来源版本和现有文件所有权须在写入前核对；同名外部文件不覆盖。
-- 每组一个 `<name>.config.toml`，用 `toml_edit` 局部固定 Provider 路由、地址、专用变量和初始模型，保留未知配置与继承语义。
-  专用变量为 `RELAY_PROFILE_<名称 SHA-256 前 20 位大写>_API_KEY`；不接受前端提供任意注册表路径或变量名。
+- 每组一个 `<name>.config.toml`，用 `toml_edit` 局部固定 Provider 路由、地址、所选认证和初始模型，保留未知配置与继承语义。
+  env 专用变量优先 `RELAY_PROFILE_<名称 SHA-256 前 20 位大写>_API_KEY`，被占用时可加八位大写十六进制后缀；Token 写 Profile 字段，不启动环境事务。不接受前端提供任意注册表路径或变量名。
 - 应用由 TransactionService 共享锁协调四文件、所有目标 Profile 与 KTM 用户变量事务：全量预检、备份、暂存、解析、原子替换、回读与可验证补偿。
   提交前和回读时再次检查系统同名变量及外部共享引用。恢复失败保留非秘密 marker，禁止后续静默覆盖。
-- 已应用组保存模型列表、Key ID 成员、来源版本、获取时间、初始模型和名称。重启展示“上次获取”；来源/路由/用户变量漂移时禁用命令。
+- 已应用组保存模型列表、Key ID 成员、来源版本、获取时间、初始模型和名称。重启展示“上次获取”；来源/路由/当前认证目标漂移时禁用命令。
   相同集合可显式复用受管入口，拆分合并保留旧文件，不按序号覆盖或删除。
 - 复制仅生成并复制 `codex -p <name> -m <model>`，不写配置或执行。Profile 以 `-` 开头时使用 `--profile=<name>`。
   ID 只允许安全 ASCII 字母数字和 `- _ . / :`，禁止前导 `-`，上限 240 字节；不能拼接未经验证的外部模型 ID。
@@ -61,7 +61,7 @@ Rust 和 TypeScript 字段统一 camelCase，command 仅委托共享服务并在
 
 所有事务（包括普通 Provider 保存/切换）在存在 CLI 绑定时都备份其 Profile；当前操作的新目标另记录原先不存在状态。
 禁止把目录中所有 `*.config.toml` 当成受管文件。`profiles.json` 是固定备份文件枚举，`metadata.json.profilesExisted` 记录是否必需；旧元数据缺字段默认为 false。
-必要快照缺失必须在写入前拒绝；文件、环境恢复都通过同一协调器。首次关联前的恢复只在当前专用变量仍匹配受管 Key 时移除该变量。
+必要快照缺失必须在写入前拒绝；文件、环境恢复都通过同一协调器。首次关联前的恢复只在当前仍为 env 绑定且专用变量匹配受管 Key 时移除该变量；Token 绑定不接管遗留变量。
 当前全局 TOML 损坏不阻止恢复有效快照；恢复仍要求必要的当前私有引用/Key 可验证，不猜测未知凭据。
 环境旧值只在补偿所需内存中，不进入磁盘快照。解除、过期或卸载不自动清理用户 Profile、变量、Key 或备份。
 

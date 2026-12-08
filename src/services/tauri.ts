@@ -6,6 +6,7 @@ import type { BackupFileName, BackupInventory } from '../types/backup'
 import type {
   ApplyProfileProviderKeyInput,
   CliProfileList,
+  ProfileAuthMode,
   ProfileKeyEdit,
   ProfileKeySaved,
   SaveProfileKeyInput,
@@ -96,12 +97,16 @@ export function listCliProfiles(): Promise<CliProfileList> {
   return call('list_cli_profiles')
 }
 
-export function prepareProfileKeyEdit(profileName: string): Promise<ProfileKeyEdit> {
-  return call('prepare_profile_key_edit', { profileName })
+export function prepareProfileKeyEdit(profileName: string, authMode?: ProfileAuthMode): Promise<ProfileKeyEdit> {
+  return call('prepare_profile_key_edit', { profileName, ...(authMode ? { authMode } : {}) })
 }
 
-export function saveProfileEnvKey(input: SaveProfileKeyInput): Promise<ProfileKeySaved> {
-  return call('save_profile_env_key', { input })
+export function saveProfileKey(input: SaveProfileKeyInput): Promise<ProfileKeySaved> {
+  return call('save_profile_key', { input })
+}
+
+export function keepProfileKey(profileName: string, token: string): Promise<ProfileKeySaved> {
+  return call('keep_profile_key', { profileName, token })
 }
 
 export function applyProfileProviderKey(input: ApplyProfileProviderKeyInput): Promise<ProfileKeySaved> {

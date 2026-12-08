@@ -45,9 +45,14 @@ pub fn redaction_safe_split_index(input: &str, preferred: usize) -> usize {
 pub fn format_error_for_log(error: &AppError) -> String {
     let internal_detail = error.internal_detail();
     let safe_detail = if internal_detail.contains('{')
-        && ["OPENAI_API_KEY", "apiKey", "Authorization"]
-            .iter()
-            .any(|marker| internal_detail.contains(marker))
+        && [
+            "OPENAI_API_KEY",
+            "apiKey",
+            "Authorization",
+            "experimental_bearer_token",
+        ]
+        .iter()
+        .any(|marker| internal_detail.contains(marker))
     {
         "[REDACTED DOCUMENT]".to_string()
     } else {
@@ -66,7 +71,7 @@ fn json_secret_regex() -> &'static Regex {
     static REGEX: OnceLock<Regex> = OnceLock::new();
     REGEX.get_or_init(|| {
         Regex::new(
-            r#"(?i)("(?:OPENAI_API_KEY|apiKey|Authorization|GH_TOKEN|GITHUB_TOKEN|TAURI_SIGNING_PRIVATE_KEY|TAURI_SIGNING_PRIVATE_KEY_PASSWORD|token|api[_-]?key|key)"\s*:\s*")([^"]*)("|$)"#,
+            r#"(?i)("(?:OPENAI_API_KEY|apiKey|experimental_bearer_token|Authorization|GH_TOKEN|GITHUB_TOKEN|TAURI_SIGNING_PRIVATE_KEY|TAURI_SIGNING_PRIVATE_KEY_PASSWORD|token|api[_-]?key|key)"\s*:\s*")((?:\\.|[^"\\])*)("|$)"#,
         )
         .expect("valid JSON secret regex")
     })
@@ -76,7 +81,7 @@ fn assignment_secret_regex() -> &'static Regex {
     static REGEX: OnceLock<Regex> = OnceLock::new();
     REGEX.get_or_init(|| {
         Regex::new(
-            r#"(?i)\b(OPENAI_API_KEY|apiKey|Authorization|GH_TOKEN|GITHUB_TOKEN|TAURI_SIGNING_PRIVATE_KEY|TAURI_SIGNING_PRIVATE_KEY_PASSWORD)\b\s*[:=]\s*(?:Bearer\s+)?(?:"[^"]*"|[^\s,;&]+)"#,
+            r#"(?i)\b(OPENAI_API_KEY|apiKey|experimental_bearer_token|Authorization|GH_TOKEN|GITHUB_TOKEN|TAURI_SIGNING_PRIVATE_KEY|TAURI_SIGNING_PRIVATE_KEY_PASSWORD)\b\s*[:=]\s*(?:Bearer\s+)?(?:"(?:\\.|[^"\\])*"|'[^']*'|[^\s,;&]+)"#,
         )
         .expect("valid assignment secret regex")
     })
@@ -108,6 +113,23 @@ fn query_secret_regex() -> &'static Regex {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn profile_bearer_tokens_are_redacted_in_toml_json_and_stream_boundaries() {
+        for source in [
+            "experimental_bearer_token = 'test-key-literal-not-real'",
+            "experimental_bearer_token = \"test-key-basic-not-real\"",
+            r#"{"experimental_bearer_token":"test-key-json-not-real"}"#,
+            r#"{"experimental_bearer_token":"test-key-escaped\"tail-not-real"}"#,
+        ] {
+            let result = redact(source);
+            assert!(!result.contains("test-key-"));
+            assert!(!result.contains("tail-not-real"));
+            assert!(result.contains("[REDACTED]"));
+        }
+        let source = format!("experimental_bearer_token = '{}'", "x".repeat(512));
+        assert_eq!(redaction_safe_split_index(&source, 64), 0);
+    }
 
     #[test]
     fn release_credentials_are_redacted_by_assignment_name_and_token_shape() {

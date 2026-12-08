@@ -10,7 +10,8 @@ import CliProfilesView from './CliProfilesView.vue'
 const commands = vi.hoisted(() => ({
   listCliProfiles: vi.fn(),
   prepareProfileKeyEdit: vi.fn(),
-  saveProfileEnvKey: vi.fn(),
+  keepProfileKey: vi.fn(),
+  saveProfileKey: vi.fn(),
   applyProfileProviderKey: vi.fn(),
   openProfileEnvironmentSettings: vi.fn(),
   listConnectionProfiles: vi.fn(),
@@ -31,17 +32,18 @@ const inventory = {
     {
       name: 'agentrouter', command: 'codex -p agentrouter', providerId: 'regional-route',
       host: 'regional.example.test', variable: 'REGIONAL_API_KEY', inheritsDefault: false,
-      problem: null, keyStatus: { user: 'notDetected', relayProcess: 'set', matchedUserKeyName: null, restriction: null, sharedWith: [] },
+      problem: null, keyStatus: { authMode: 'envKey', presence: 'notDetected', matchedKeyName: null, inherited: false, shadowedToken: false, user: 'notDetected', relayProcess: 'set', matchedUserKeyName: null, restriction: null, sharedWith: [] },
     },
     {
       name: 'qiandao', command: 'codex -p qiandao', providerId: 'shared-route',
       host: 'shared.example.test', variable: 'SHARED_TOKEN', inheritsDefault: true,
-      problem: null, keyStatus: { user: 'set', relayProcess: 'unavailable', matchedUserKeyName: '共享备用', restriction: 'sharedVariable', sharedWith: ['全局配置'] },
+      problem: null, keyStatus: { authMode: 'envKey', presence: 'set', matchedKeyName: '共享备用', inherited: true, shadowedToken: false, user: 'set', relayProcess: 'unavailable', matchedUserKeyName: '共享备用', restriction: 'sharedVariable', sharedWith: ['全局配置'] },
     },
   ],
 } as const satisfies CliProfileList
 
 const edit = {
+  authMode: 'envKey', currentAuthMode: 'envKey', canKeepCurrentKey: false, createsLocalProvider: false, isolatesVariable: false,
   profileName: 'agentrouter', providerId: 'regional-route', host: 'regional.example.test',
   variable: 'REGIONAL_API_KEY', token: 'edit-token', replacesValue: false, relayProcessHasValue: true,
   providerKeys: [],
@@ -65,6 +67,62 @@ describe('CLI Profiles', () => {
 
   afterEach(() => vi.unstubAllGlobals())
 
+  it('配置内 Token 使用对应编辑目标和生效提示，不展示环境变量状态', async () => {
+    commands.listCliProfiles.mockResolvedValue({
+      ...inventory,
+      profiles: [{ ...inventory.profiles[0], variable: null, keyStatus: {
+        authMode: 'bearerToken', presence: 'set', matchedKeyName: '直接主用', inherited: false,
+        shadowedToken: false, restriction: null, sharedWith: [],
+      } }],
+    })
+    commands.prepareProfileKeyEdit.mockResolvedValue({
+      ...edit, authMode: 'bearerToken', currentAuthMode: 'bearerToken', variable: '',
+      canKeepCurrentKey: true, createsLocalProvider: false, isolatesVariable: false,
+    })
+    commands.saveProfileKey.mockResolvedValue({ authMode: 'bearerToken', windowsNotified: false })
+    const wrapper = mount(CliProfilesView)
+    await flushPromises()
+    const card = wrapper.get('[aria-label="CLI Profile 列表"] > li')
+    expect(card.text()).toContain('配置内 Token')
+    expect(card.text()).toContain('直接主用')
+    expect(card.text()).not.toContain('Windows 用户变量')
+    await card.get('[aria-label="更换 agentrouter 的 Key"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[aria-label="设置 Profile Key"]').text()).toContain('agentrouter.config.toml')
+    await wrapper.get('[name="profile-new-key"]').setValue(draft)
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(commands.saveProfileKey).toHaveBeenCalledWith({ profileName: edit.profileName, token: edit.token, newKey: draft })
+    expect(wrapper.text()).toContain('在原终端重新启动 Codex')
+    expect(wrapper.text()).not.toContain('未确认系统刷新通知')
+    expect(wrapper.html()).not.toContain(draft)
+    wrapper.unmount()
+  })
+
+  it('切换认证先清空草稿并重新准备，明确保存才沿用当前 Key', async () => {
+    commands.prepareProfileKeyEdit.mockResolvedValueOnce(edit).mockResolvedValue({
+      ...edit, token: 'token-mode-edit', authMode: 'bearerToken', canKeepCurrentKey: true, createsLocalProvider: true,
+    })
+    commands.keepProfileKey.mockResolvedValue({ authMode: 'bearerToken', windowsNotified: false })
+    const wrapper = mount(CliProfilesView)
+    await flushPromises()
+    await wrapper.get('[aria-label="设置 agentrouter 的 Key"]').trigger('click')
+    await flushPromises()
+    await wrapper.get('[name="profile-new-key"]').setValue(draft)
+    const select = wrapper.findAllComponents(ElSelect).find(item => item.props('ariaLabel') === '选择认证方式')!
+    select.vm.$emit('update:modelValue', 'bearerToken')
+    await flushPromises()
+    expect(commands.prepareProfileKeyEdit).toHaveBeenLastCalledWith('agentrouter', 'bearerToken')
+    expect(wrapper.get<HTMLInputElement>('[name="profile-new-key"]').element.value).toBe('')
+    expect(commands.keepProfileKey).not.toHaveBeenCalled()
+    expect(commands.saveProfileKey).not.toHaveBeenCalled()
+    await wrapper.findAll('button').find(button => button.text() === '沿用当前 Key 并保存方式')!.trigger('click')
+    await flushPromises()
+    expect(commands.keepProfileKey).toHaveBeenCalledWith('agentrouter', 'token-mode-edit')
+    expect(wrapper.html()).not.toContain(draft)
+    wrapper.unmount()
+  })
+
   it.each(['set', 'notDetected'] as const)('已关联 Profile 在用户变量为 %s 时引导改选档案 Key', async (user) => {
     commands.listCliProfiles.mockResolvedValue({
       ...inventory,
@@ -83,7 +141,7 @@ describe('CLI Profiles', () => {
     await card.get('[aria-label="复制 agentrouter 的启动命令"]').trigger('click')
     expect(writeText).toHaveBeenCalledWith('codex -p agentrouter')
     expect(commands.prepareProfileKeyEdit).not.toHaveBeenCalled()
-    expect(commands.saveProfileEnvKey).not.toHaveBeenCalled()
+    expect(commands.saveProfileKey).not.toHaveBeenCalled()
     wrapper.unmount()
   })
 
@@ -96,7 +154,7 @@ describe('CLI Profiles', () => {
         apiKeys: [{ id: 'primary', name: '主用' }, { id: 'backup', name: '备用' }],
       }],
       globalBindings: {},
-      cliBindings: { agentrouter: { connectionId: 'connection', baseUrlId: 'url', apiKeyId: 'primary' } },
+      cliBindings: { agentrouter: { connectionId: 'connection', baseUrlId: 'url', apiKeyId: 'primary', authMode: 'envKey' } },
       fingerprints: { config: missing, auth: missing, providers: missing, preferences: missing },
     }
     commands.listConnectionProfiles.mockResolvedValue(connection)
@@ -118,17 +176,19 @@ describe('CLI Profiles', () => {
     expect(key.props('modelValue')).toBe('primary')
     key.vm.$emit('update:modelValue', 'backup')
     key.vm.$emit('change', 'backup')
+    const mode = panel.findAllComponents(ElSelect).find(item => item.props('ariaLabel') === '选择关联认证方式')!
+    mode.vm.$emit('update:modelValue', 'bearerToken')
     await flushPromises()
     await panel.findAll('button').find(item => item.text() === '保存关联')!.trigger('click')
     await flushPromises()
     expect(commands.bindCliConnection).toHaveBeenCalledWith({
-      target: 'agentrouter', connectionId: 'connection', baseUrlId: 'url', apiKeyId: 'backup',
+      target: 'agentrouter', connectionId: 'connection', baseUrlId: 'url', apiKeyId: 'backup', authMode: 'bearerToken',
       expectedFiles: connection.fingerprints,
     })
     expect(key.props('modelValue')).toBe('backup')
     expect(commands.listCliProfiles).toHaveBeenCalledTimes(2)
     expect(commands.prepareProfileKeyEdit).not.toHaveBeenCalled()
-    expect(commands.saveProfileEnvKey).not.toHaveBeenCalled()
+    expect(commands.saveProfileKey).not.toHaveBeenCalled()
     expect(commands.applyProfileProviderKey).not.toHaveBeenCalled()
     wrapper.unmount()
   })
@@ -141,7 +201,7 @@ describe('CLI Profiles', () => {
     expect(wrapper.text()).toContain('继承默认配置')
     expect(wrapper.text()).toContain('共享变量：全局配置')
     expect(wrapper.text()).toContain('无法检测')
-    expect(wrapper.find('[aria-label="更换 qiandao 的 Key"]').exists()).toBe(false)
+    expect(wrapper.find('[aria-label="更换 qiandao 的 Key"]').exists()).toBe(true)
     await wrapper.get('[aria-label="复制 agentrouter 的启动命令"]').trigger('click')
     await wrapper.get('[aria-label="复制 qiandao 的启动命令"]').trigger('click')
     await wrapper.get('[aria-label="复制 qiandao 的变量名"]').trigger('click')
@@ -151,7 +211,7 @@ describe('CLI Profiles', () => {
     await wrapper.get('[aria-label="打开 Windows 环境变量"]').trigger('click')
     expect(commands.openProfileEnvironmentSettings).toHaveBeenCalledOnce()
     expect(commands.prepareProfileKeyEdit).not.toHaveBeenCalled()
-    expect(commands.saveProfileEnvKey).not.toHaveBeenCalled()
+    expect(commands.saveProfileKey).not.toHaveBeenCalled()
     wrapper.unmount()
   })
 
@@ -197,7 +257,7 @@ describe('CLI Profiles', () => {
     await wrapper.get('[aria-label="取消编辑 Key"]').trigger('click')
     await flushPromises()
     expect(input.element.value).toBe('')
-    expect(commands.saveProfileEnvKey).not.toHaveBeenCalled()
+    expect(commands.saveProfileKey).not.toHaveBeenCalled()
 
     await opener.trigger('click')
     await flushPromises()
@@ -210,7 +270,7 @@ describe('CLI Profiles', () => {
 
   it('confirms one scoped save, clears the draft immediately and refreshes persisted status', async () => {
     let completeSave!: (outcome: { windowsNotified: boolean }) => void
-    commands.saveProfileEnvKey.mockReturnValue(new Promise((resolve) => { completeSave = resolve }))
+    commands.saveProfileKey.mockReturnValue(new Promise((resolve) => { completeSave = resolve }))
     const wrapper = mount(CliProfilesView)
     await flushPromises()
     await wrapper.get('[aria-label="设置 agentrouter 的 Key"]').trigger('click')
@@ -219,7 +279,7 @@ describe('CLI Profiles', () => {
     await input.setValue(draft)
     await wrapper.get('form[aria-label="设置 Profile Key"]').trigger('submit')
     expect(input.element.value).toBe('')
-    expect(commands.saveProfileEnvKey).toHaveBeenCalledWith({
+    expect(commands.saveProfileKey).toHaveBeenCalledWith({
       profileName: 'agentrouter', token: 'edit-token', newKey: draft,
     })
     expect(commands.listCliProfiles).toHaveBeenCalledOnce()
@@ -240,7 +300,7 @@ describe('CLI Profiles', () => {
   })
 
   it('shows an unfinished transaction without retaining the key', async () => {
-    commands.saveProfileEnvKey.mockRejectedValue(new RelayCommandError(
+    commands.saveProfileKey.mockRejectedValue(new RelayCommandError(
       'ROLLBACK_INCOMPLETE', '无法确认原用户变量已恢复。',
     ))
     const wrapper = mount(CliProfilesView)
@@ -282,7 +342,7 @@ describe('CLI Profiles', () => {
     expect(commands.applyProfileProviderKey).toHaveBeenCalledExactlyOnceWith({
       profileName: 'agentrouter', token: 'edit-token', apiKeyId: 'backup-id',
     })
-    expect(commands.saveProfileEnvKey).not.toHaveBeenCalled()
+    expect(commands.saveProfileKey).not.toHaveBeenCalled()
     expect(writeText).not.toHaveBeenCalled()
 
     commands.listCliProfiles.mockResolvedValueOnce({

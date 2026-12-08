@@ -1181,7 +1181,7 @@ wire_api = "responses"
         assert_eq!(
             validate_managed_file(
                 ManagedFileKind::Preferences,
-                br#"{"version":6,"providers":{}}"#,
+                br#"{"version":7,"providers":{}}"#,
             )
             .unwrap_err()
             .code(),

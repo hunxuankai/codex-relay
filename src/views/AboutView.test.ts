@@ -11,7 +11,10 @@ describe('AboutView', () => {
     expect(wrapper.text()).toContain('每组保存一个启动 Profile')
     expect(wrapper.text()).toContain('保存档案中地址或 Key 的新值，会同步所有明确引用')
     expect(wrapper.text()).toContain('全局配置继续使用内置模型目录')
-    expect(wrapper.text()).toContain('已运行的终端和 Codex 不会更新')
+    expect(wrapper.text()).toContain('已运行的 Codex 不会热更新')
+    expect(wrapper.text()).toContain('experimental_bearer_token')
+    expect(wrapper.text()).toContain('新建默认配置内 Token')
+    expect(wrapper.text()).toContain('在原终端重新启动 Codex')
     expect(wrapper.text()).toContain('也不会删除 CLI Profiles 使用的用户环境变量')
   })
 

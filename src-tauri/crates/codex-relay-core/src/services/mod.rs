@@ -13,6 +13,7 @@ pub mod group_launch_service;
 #[cfg(test)]
 mod group_launch_tests;
 pub mod model_discovery_service;
+mod profile_auth;
 pub mod provider_availability_service;
 pub mod provider_preference_service;
 pub mod provider_secret_service;

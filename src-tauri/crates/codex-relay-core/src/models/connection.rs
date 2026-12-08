@@ -19,6 +19,8 @@ pub struct ConnectionBinding {
     pub base_url_id: String,
     pub api_key_id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auth_mode: Option<crate::models::cli_profile::ProfileAuthMode>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub variable: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub profile_sha256: Option<String>,
@@ -89,6 +91,8 @@ pub struct CreateConnectionInput {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct BindConnectionInput {
+    #[serde(default)]
+    pub auth_mode: Option<crate::models::cli_profile::ProfileAuthMode>,
     pub target: String,
     pub connection_id: String,
     pub base_url_id: String,

@@ -10,7 +10,7 @@ import { useCliProfiles } from '../composables/useCliProfiles'
 
 const {
   inventory, edit, loading, busy, saving, readError, actionError, success,
-  refresh, prepare, cancel, save, applyProviderKey, copy, openWindowsSettings,
+  refresh, prepare, cancel, save, applyProviderKey, keepCurrentKey, changeAuthMode, copy, openWindowsSettings,
 } = useCliProfiles()
 withDefaults(defineProps<{ networkProxyEnabled?: boolean }>(), { networkProxyEnabled: false })
 
@@ -35,7 +35,7 @@ onMounted(refresh)
       <span>扫描目录</span><code>{{ inventory.codexHome }}</code>
       <span>终端应使用同一 <code>CODEX_HOME</code>，独立文件适用于 Codex CLI 0.134.0 及以上。</span>
     </div>
-    <p class="profile-help">仅解析用户配置。现有终端和 Codex 不会更新，脚本或会话变量仍可覆盖；读到旧值时，请完全退出终端后重新打开。</p>
+    <p class="profile-help">仅解析用户配置。配置内 Token 修改后可在原终端重新启动 Codex；环境变量修改后需刷新终端环境。已运行的 Codex 不会热更新，项目配置、脚本和启动参数仍可覆盖。</p>
 
     <AppNotification :message="success?.message ?? null" :message-id="success?.id" level="success" />
     <AppNotification :message="actionError" level="error" />
@@ -56,7 +56,7 @@ onMounted(refresh)
         :edit-blocked="busy || Boolean(readError)"
         @copy="copy"
         @edit="prepare"
-      ><template #connection="{ profile }"><ConnectionBindingPanel :target="profile.name" kind="cli" :disabled="busy" @saved="refresh" /></template></CliProfileList>
+      ><template #connection="{ profile }"><ConnectionBindingPanel :target="profile.name" :auth-mode="profile.keyStatus?.authMode" kind="cli" :disabled="busy" @saved="refresh" /></template></CliProfileList>
       <p v-else-if="loading" role="status">正在扫描配置目录…</p>
       <ElEmpty v-else-if="inventory && !readError" description="未找到独立的 *.config.toml Profile 文件。" :image-size="72" />
     </section>
@@ -66,6 +66,8 @@ onMounted(refresh)
       :saving="saving"
       :save="save"
       :apply-provider-key="applyProviderKey"
+      :keep-current-key="keepCurrentKey"
+      @change-mode="changeAuthMode"
       @cancel="cancel"
     />
   </main>

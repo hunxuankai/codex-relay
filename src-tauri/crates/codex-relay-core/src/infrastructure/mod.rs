@@ -1,4 +1,6 @@
 pub mod atomic_file;
+#[cfg(all(test, windows))]
+mod cli_profile_contract;
 pub mod codex_gateway;
 pub mod codex_jsonl;
 pub mod codex_preflight;

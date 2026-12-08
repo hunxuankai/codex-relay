@@ -1,5 +1,5 @@
 use super::connection_service::ConnectionService;
-use super::connection_state::{ConnectionState, profile_variable};
+use super::connection_state::ConnectionState;
 use super::connection_store::invalid_connection;
 use super::transaction_service::coordinated::{
     CoordinatedRequest, EnvironmentChange, ProfileBackup, ProfileFileChange, read_profile,
@@ -8,6 +8,7 @@ use super::transaction_service::{FileChange, FileChanges, TransactionRequest};
 use crate::error::AppError;
 use crate::infrastructure::user_environment::UserValue;
 use crate::models::backup::BackupFileName;
+use crate::models::cli_profile::ProfileAuthMode;
 use crate::models::transaction::TransactionOperation;
 use std::fs;
 
@@ -87,37 +88,54 @@ impl ConnectionService {
             });
             let previous = before.preferences.connections.cli_bindings.get(&name);
             let binding = target.preferences.connections.cli_bindings.get(&name);
-            if previous.is_some() || binding.is_some() {
-                let variable = profile_variable(&name);
-                if previous
-                    .into_iter()
-                    .chain(binding)
-                    .any(|item| item.variable.as_deref() != Some(&variable))
-                    || self.environment.system_has_value(&variable)?
+            let previous_env =
+                previous.filter(|binding| binding.auth_mode == Some(ProfileAuthMode::EnvKey));
+            let target_env =
+                binding.filter(|binding| binding.auth_mode == Some(ProfileAuthMode::EnvKey));
+            // Token 入口不拥有遗留变量；只有当前 env 入口或目标 env 快照参与恢复。
+            if previous_env.is_some() || target_env.is_some() {
+                let variable = target_env
+                    .or(previous_env)
+                    .and_then(|binding| binding.variable.clone())
+                    .ok_or_else(invalid_connection)?;
+                if previous_env.into_iter().chain(target_env).any(|item| {
+                    item.variable.as_ref().is_none_or(|variable| {
+                        !super::profile_auth::is_dedicated_variable(&name, variable)
+                    })
+                }) || self.environment.system_has_value(&variable)?
                 {
                     return Err(invalid_connection());
                 }
-                let original = previous
-                    .map(|binding| before.resolve(binding).map(|(_, key)| UserValue::text(key)))
-                    .transpose()?
-                    .unwrap_or(UserValue::Missing);
-                let replacement = binding
-                    .map(|binding| target.resolve(binding).map(|(_, key)| UserValue::text(key)))
-                    .transpose()?
-                    .unwrap_or(UserValue::Missing);
                 let value = self.environment.user_value(&variable)?;
-                if value != original {
+                let original = previous_env
+                    .filter(|binding| binding.variable.as_ref() == Some(&variable))
+                    .map(|binding| before.resolve(binding).map(|(_, key)| UserValue::text(key)))
+                    .transpose()?;
+                let replacement = target_env
+                    .map(|binding| target.resolve(binding).map(|(_, key)| UserValue::text(key)))
+                    .transpose()?;
+                if let Some(original) = &original {
+                    if value != *original {
+                        return Err(invalid_connection());
+                    }
+                } else if value != UserValue::Missing && replacement.as_ref() != Some(&value) {
                     return Err(invalid_connection());
                 }
-                environment.push(EnvironmentChange {
-                    name: variable,
-                    expected: value.fingerprint(),
-                    replacement,
-                });
+                // 目标仍是 Token 时保留当前变量；恢复到关联前无绑定状态按现有契约移除受管变量。
+                if let Some(replacement) =
+                    replacement.or_else(|| binding.is_none().then_some(UserValue::Missing))
+                {
+                    environment.push(EnvironmentChange {
+                        name: variable,
+                        expected: value.fingerprint(),
+                        replacement,
+                    });
+                }
             }
         }
         let change =
             |bytes: Option<Vec<u8>>| bytes.map(FileChange::Write).unwrap_or(FileChange::Delete);
+        let environment_changed = !environment.is_empty();
         self.providers
             .transaction_service
             .execute_coordinated(
@@ -140,7 +158,9 @@ impl ConnectionService {
                 |_| Ok(()),
             )
             .await?;
-        self.environment.notify_changed();
+        if environment_changed {
+            self.environment.notify_changed();
+        }
         Ok(true)
     }
 }

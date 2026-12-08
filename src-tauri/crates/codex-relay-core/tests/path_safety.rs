@@ -214,6 +214,23 @@ async fn audited_provider_and_backup_workflow_ignores_default_path_sentinels() {
         .unwrap();
     assert_eq!(service.list_backups().unwrap().backups.len(), 1);
 
+    fs::write(paths.codex_home.join("token-boundary.config.toml"), "model_provider = 'isolated'\n[model_providers.isolated]\nname = 'Isolated'\nbase_url = 'https://isolated.test'\nexperimental_bearer_token = 'test-key-path-before-not-real'\n").unwrap();
+    let cli_profiles = service.cli_profile_service();
+    let edit = cli_profiles.prepare_key_edit("token-boundary").unwrap();
+    cli_profiles
+        .save_key(codex_relay_core::models::cli_profile::SaveProfileKeyInput {
+            profile_name: "token-boundary".into(),
+            token: edit.token,
+            new_key: "test-key-path-after-not-real".into(),
+        })
+        .await
+        .unwrap();
+    assert!(
+        !serde_json::to_string(&cli_profiles.list().unwrap())
+            .unwrap()
+            .contains("test-key-")
+    );
+
     let observed = audit.observed();
     assert!(!observed.is_empty());
     assert!(

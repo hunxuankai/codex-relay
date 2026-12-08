@@ -671,6 +671,7 @@ impl ProviderService {
         {
             self.connection_service()
                 .bind_global(crate::models::connection::BindConnectionInput {
+                    auth_mode: Some(crate::models::cli_profile::ProfileAuthMode::EnvKey),
                     target: input.provider_id,
                     connection_id: binding.connection_id,
                     base_url_id: input.base_url_id,
@@ -968,6 +969,7 @@ impl ProviderService {
         {
             self.connection_service()
                 .bind_global(crate::models::connection::BindConnectionInput {
+                    auth_mode: Some(crate::models::cli_profile::ProfileAuthMode::EnvKey),
                     target: input.provider_id,
                     connection_id: binding.connection_id,
                     base_url_id: binding.base_url_id,
@@ -3974,7 +3976,7 @@ wire_api = "chat_completions"
 
         let preferences: serde_json::Value =
             serde_json::from_slice(&fs::read(&paths.provider_preferences_file).unwrap()).unwrap();
-        assert_eq!(preferences["version"], 5);
+        assert_eq!(preferences["version"], 6);
         assert_eq!(
             preferences["providers"]["provider-b"]["modelPreference"]["fastEnabled"],
             false
@@ -4005,7 +4007,7 @@ wire_api = "chat_completions"
 
         let preferences: serde_json::Value =
             serde_json::from_slice(&fs::read(&paths.provider_preferences_file).unwrap()).unwrap();
-        assert_eq!(preferences["version"], 5);
+        assert_eq!(preferences["version"], 6);
         assert_eq!(
             preferences["providers"]["provider-b"]["modelPreference"]["fastEnabled"],
             false

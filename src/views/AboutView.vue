@@ -57,13 +57,13 @@ defineEmits<{
     <ElCard class="info-card" shadow="never" aria-labelledby="cli-profiles-title">
       <h2 id="cli-profiles-title">CLI Profiles</h2>
       <ul class="availability-list">
-        <li>发现已有的 <code>*.config.toml</code> 和其 <code>env_key</code> 引用，保留原生 <code>codex -p</code> 启动方式，不切换全局配置。</li>
-        <li>关联连接档案时显式更新 Profile 路由和专用凭据引用；未关联的旧 Profile 仍可按供应商 ID 设置一次用户变量。</li>
+        <li>发现已有的 <code>*.config.toml</code>，识别 <code>env_key</code> 与 <code>experimental_bearer_token</code>，保留原生 <code>codex -p</code> 启动方式，不切换全局配置。</li>
+        <li>新建默认配置内 Token，也可选 Windows 用户环境变量；已有 Profile 保留原方式，显式保存才切换。关联连接档案后继续由档案管理 Key，未关联入口可独立编辑。</li>
         <li>手选一个 Base URL，获取档案所有 Key 的模型列表，按精确模型集合分组。每组手选一把 Key、一个模型和名称，预览后点击“应用分组”。</li>
         <li>每组保存一个启动 Profile，并可从获取的模型列表选择 <code>-m</code> 参数，复制 <code>codex -p xxx -m xxx</code>；复制不执行命令。全局配置继续使用内置模型目录。</li>
         <li>已应用组保存上次模型列表和时间；共享地址或 Key 值变化后结果过期，需要重新获取。重新分组不会自动删除旧文件。</li>
-        <li>共享、系统和通用变量不直接编辑；已有绑定不通过旧 Key 设置入口绕过档案。</li>
-        <li>不回显旧值，也不复制 Key。用户环境变量不是加密密钥库，已运行的终端和 Codex 不会更新，启动脚本仍可覆盖。</li>
+        <li>继承或共享认证的编辑只影响当前 Profile，必要时生成局部供应商配置或专用变量。系统和通用变量不直接编辑，切换方式保留旧变量；已有绑定不绕过档案。</li>
+        <li>不回显旧值，也不复制 Key。配置内 Token 以明文保存于 Profile 及其事务备份，可在原终端重新启动 Codex；用户环境变量不是加密密钥库，修改后需刷新终端环境。已运行的 Codex 不会热更新，启动脚本仍可覆盖。</li>
       </ul>
     </ElCard>
 
@@ -132,7 +132,7 @@ defineEmits<{
           <ul>
             <li><code>providers.json</code>：连接档案的多个命名 API Key，以及旧格式兼容数据。</li>
             <li><code>provider-preferences.json</code>：连接档案地址、全局/CLI 关联、已应用模型组、Provider 列表顺序及模型/Fast 偏好，不包含 API Key。</li>
-            <li><code>&lt;名称&gt;.config.toml</code>：用户显式关联或应用模型组时生成/更新；保留其他配置，配套使用专用 Windows 用户变量。</li>
+            <li><code>&lt;名称&gt;.config.toml</code>：用户显式关联、编辑认证或应用模型组时生成/更新；保留其他配置，按所选方式使用配置内 Token 或专用 Windows 用户变量。</li>
             <li><code>settings.json</code>：窗口、托盘、首次引导、自启动和应用网络代理设置。</li>
             <li>
               <code>backups/</code>：配置事务快照、元数据和设置备份；备份页可展开事务文件列表，
@@ -158,7 +158,7 @@ defineEmits<{
     <ElCard class="info-card warning-card" shadow="never" aria-labelledby="security-title">
       <h2 id="security-title">数据与安全</h2>
       <ul>
-        <li><code>providers.json</code>、<code>auth.json</code> 和配置备份可能包含明文 API Key。</li>
+        <li><code>providers.json</code>、<code>auth.json</code>、使用配置内 Token 的 Profile TOML 和配置备份可能包含明文 API Key。</li>
         <li>API Key 只在用户打开“管理与查看”对话框时返回前端，打开管理器后默认明文显示；关闭后清空该对话框的密钥状态。</li>
         <li>除用户显式启动 Provider 可用性或 Codex 兼容性测试外，本程序不会调用模型接口验证 Base URL 或 API Key；自动更新检查失败时静默处理，也不会自动下载或安装。</li>
         <li>删除或替换本机命名密钥不会在 Provider 平台吊销远端凭据；怀疑泄漏时必须在 Provider 平台轮换。</li>

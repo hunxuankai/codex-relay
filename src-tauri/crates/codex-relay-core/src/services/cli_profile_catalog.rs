@@ -1,13 +1,14 @@
 use crate::error::AppError;
 use crate::infrastructure::path_service::AppPaths;
 use crate::infrastructure::safe_log::redact;
-use crate::models::cli_profile::ProfileProblem;
+use crate::models::cli_profile::{ProfileAuthMode, ProfileProblem};
 use sha2::{Digest, Sha256};
 use std::fs::{self, Metadata, OpenOptions};
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use toml_edit::{DocumentMut, Item, TableLike};
 use url::Url;
+use zeroize::Zeroizing;
 
 const PROFILE_SUFFIX: &str = ".config.toml";
 const MAX_CONFIG_BYTES: u64 = 2 * 1024 * 1024;
@@ -19,11 +20,19 @@ pub(super) struct ProfileConfig {
     pub provider_defined_in_base: bool,
     pub host: Option<String>,
     pub variable: Option<String>,
+    pub auth_mode: Option<ProfileAuthMode>,
+    pub auth_inherited: bool,
+    pub shadowed_token: bool,
+    pub bearer_token: Option<Zeroizing<String>>,
+    pub effective_provider: Option<Item>,
+    pub base_has_env: bool,
+    pub base_has_token: bool,
     pub inherits_default: bool,
     pub problem: Option<ProfileProblem>,
 }
 
 pub(super) struct CliProfileCatalog {
+    pub base_provider_ids: Vec<String>,
     pub profiles: Vec<ProfileConfig>,
     pub default_variable: Option<String>,
     pub fingerprint: [u8; 32],
@@ -43,6 +52,12 @@ impl CliProfileCatalog {
         let default_variable = base
             .as_ref()
             .and_then(|document| resolve_profile(String::new(), None, document, None).variable);
+        let base_provider_ids = base
+            .as_ref()
+            .and_then(|doc| doc.get("model_providers"))
+            .and_then(Item::as_table_like)
+            .map(|table| table.iter().map(|(id, _)| id.to_owned()).collect())
+            .unwrap_or_default();
         let mut profiles = Vec::with_capacity(files.len());
         for (position, (name, file)) in files.iter().enumerate() {
             let document = read_config(file, false, &mut fingerprint);
@@ -71,6 +86,7 @@ impl CliProfileCatalog {
             profiles.push(profile);
         }
         Ok(Self {
+            base_provider_ids,
             profiles,
             default_variable,
             fingerprint: fingerprint.finalize().into(),
@@ -87,6 +103,13 @@ impl ProfileConfig {
             provider_defined_in_base: false,
             host: None,
             variable: None,
+            auth_mode: None,
+            auth_inherited: false,
+            shadowed_token: false,
+            bearer_token: None,
+            effective_provider: None,
+            base_has_env: false,
+            base_has_token: false,
             inherits_default: false,
             problem: Some(problem),
         }
@@ -239,7 +262,7 @@ impl<'document> Layers<'document> {
     }
 }
 
-fn resolve_profile(
+pub(super) fn resolve_profile(
     name: String,
     command: Option<String>,
     base: &DocumentMut,
@@ -280,11 +303,33 @@ fn resolve_profile(
     else {
         return output;
     };
+    output.effective_provider = Some(merge_provider(provider.base, provider.profile));
+    output.base_has_env = provider
+        .base
+        .is_some_and(|table| table.get("env_key").is_some());
+    output.base_has_token = provider
+        .base
+        .is_some_and(|table| table.get("experimental_bearer_token").is_some());
+    let invalid_auth_type = ["env_key", "experimental_bearer_token"].iter().any(|key| {
+        provider
+            .get(key)
+            .is_some_and(|(item, _)| item.as_str().is_none())
+    });
     if let Some((variable, inherited)) = provider.value("env_key")
         && valid_variable_name(variable)
     {
         output.inherits_default |= inherited;
         output.variable = Some(variable.to_owned());
+        output.auth_mode = Some(ProfileAuthMode::EnvKey);
+        output.auth_inherited = inherited;
+        output.shadowed_token = provider.get("experimental_bearer_token").is_some();
+    } else if provider.get("env_key").is_none()
+        && let Some((token, inherited)) = provider.value("experimental_bearer_token")
+    {
+        output.inherits_default |= inherited;
+        output.auth_mode = Some(ProfileAuthMode::BearerToken);
+        output.auth_inherited = inherited;
+        output.bearer_token = Some(Zeroizing::new(token.to_owned()));
     }
     if let Some((base_url, inherited)) = provider.value("base_url")
         && let Ok(url) = Url::parse(base_url)
@@ -297,11 +342,13 @@ fn resolve_profile(
         output.inherits_default |= inherited;
         output.host = Some(host.to_owned());
     }
-    output.problem = if has_alternative_auth(&provider) {
+    output.problem = if invalid_auth_type {
+        Some(ProfileProblem::InvalidConfiguration)
+    } else if has_alternative_auth(&provider) {
         Some(ProfileProblem::UnsupportedAuthentication)
     } else if output.host.is_none() {
         Some(ProfileProblem::InvalidConfiguration)
-    } else if output.variable.is_none() {
+    } else if output.auth_mode.is_none() {
         Some(ProfileProblem::MissingEnvironmentVariable)
     } else {
         None
@@ -309,16 +356,27 @@ fn resolve_profile(
     output
 }
 
+fn merge_provider(base: Option<&dyn TableLike>, overlay: Option<&dyn TableLike>) -> Item {
+    let mut merged = toml_edit::Table::new();
+    for table in [base, overlay].into_iter().flatten() {
+        for (key, item) in table.iter() {
+            let next = match (
+                merged.get(key).and_then(Item::as_table_like),
+                item.as_table_like(),
+            ) {
+                (Some(left), Some(right)) => merge_provider(Some(left), Some(right)),
+                _ => item.clone(),
+            };
+            merged.insert(key, next);
+        }
+    }
+    Item::Table(merged)
+}
+
 fn has_alternative_auth(provider: &Layers<'_>) -> bool {
-    [
-        "auth",
-        "gateway_oauth",
-        "experimental_bearer_token",
-        "aws",
-        "gcp",
-    ]
-    .iter()
-    .any(|key| provider.get(key).is_some())
+    ["auth", "gateway_oauth", "aws", "gcp"]
+        .iter()
+        .any(|key| provider.get(key).is_some())
         || provider
             .get("requires_openai_auth")
             .is_some_and(|(item, _)| item.as_bool() != Some(false))

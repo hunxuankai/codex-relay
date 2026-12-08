@@ -2,15 +2,18 @@
 import { ElButton, ElDialog } from 'element-plus'
 import { onBeforeUnmount, shallowRef, useId, useTemplateRef, watch } from 'vue'
 import type { ProfileKeyEdit } from '../types/cliProfile'
+import type { ProfileAuthMode } from '../types/cliProfile'
+import ProfileAuthModeSelect from './ProfileAuthModeSelect.vue'
 
 const props = defineProps<{
   edit: Readonly<ProfileKeyEdit> | null
   saving: boolean
   save: (newKey: string) => Promise<void>
   applyProviderKey: (apiKeyId: string) => Promise<void>
+  keepCurrentKey: () => Promise<void>
 }>()
 
-const emit = defineEmits<{ cancel: [] }>()
+const emit = defineEmits<{ cancel: []; 'change-mode': [mode: ProfileAuthMode] }>()
 const keyInput = useTemplateRef<HTMLInputElement>('keyInput')
 const providerKeyOptions = useTemplateRef<HTMLFieldSetElement>('providerKeyOptions')
 const inputId = useId()
@@ -48,6 +51,17 @@ function cancel() {
 function focusEditor() {
   (providerKeyOptions.value ?? keyInput.value)?.focus()
 }
+
+function changeMode(mode: ProfileAuthMode) {
+  clearDraft()
+  emit('change-mode', mode)
+}
+
+function keepKey() {
+  if (!props.edit?.canKeepCurrentKey || props.saving) return
+  clearDraft()
+  void props.keepCurrentKey()
+}
 </script>
 
 <template>
@@ -65,15 +79,20 @@ function focusEditor() {
     @close="cancel"
   >
     <form v-if="edit" class="key-form" aria-label="设置 Profile Key" :aria-busy="saving" @submit.prevent="submit">
+      <label class="key-label">认证方式<ProfileAuthModeSelect :model-value="edit.authMode" :disabled="saving" @update:model-value="changeMode" /></label>
       <dl class="key-target">
         <dt>Profile / 供应商</dt>
         <dd>{{ edit.profileName }} / {{ edit.providerId }}<template v-if="edit.host"> · {{ edit.host }}</template></dd>
-        <dt>目标变量</dt>
-        <dd><code>{{ edit.variable }}</code></dd>
+        <dt>{{ edit.authMode === 'envKey' ? '目标变量' : '目标配置' }}</dt>
+        <dd><code>{{ edit.authMode === 'envKey' ? edit.variable : `${edit.profileName}.config.toml` }}</code></dd>
       </dl>
-      <p :id="noteId" class="key-note">
-        仅写入 Windows 当前用户变量，不改 Codex 配置。用户环境变量不是加密密钥库。
+      <p v-if="edit.authMode === 'envKey'" :id="noteId" class="key-note">
+        {{ edit.isolatesVariable || edit.authMode !== edit.currentAuthMode ? '将设置专用用户变量，并更新当前 Profile 的认证引用。' : '仅写入 Windows 当前用户变量，不改 Codex 配置。' }}用户环境变量不是加密密钥库。
       </p>
+      <p v-else :id="noteId" class="key-note">Token 将以明文写入当前 Profile TOML，事务备份也可能包含 Token。在原终端重新启动 Codex 后生效。</p>
+      <p v-if="edit.createsLocalProvider" class="key-note">为避免默认认证覆盖本次选择，将为当前 Profile 建立独立的供应商配置快照；其他 Profile 不变。</p>
+      <p v-if="edit.isolatesVariable" class="key-note">将为当前 Profile 设置专用变量并更新其引用，原变量保持不变。</p>
+      <ElButton v-if="edit.canKeepCurrentKey && edit.authMode !== edit.currentAuthMode" native-type="button" :disabled="saving" @click="keepKey">沿用当前 Key 并保存方式</ElButton>
       <p v-if="!edit.replacesValue && edit.relayProcessHasValue" class="key-note">
         将创建用户变量，不会导入当前 Relay 进程中的值。
       </p>
@@ -85,7 +104,7 @@ function focusEditor() {
         :aria-describedby="providerKeysHelpId"
       >
         <legend>使用供应商已保存的 Key</legend>
-        <p :id="providerKeysHelpId" class="key-note">点击名称，立即保存到当前 Profile 的目标变量。</p>
+        <p :id="providerKeysHelpId" class="key-note">点击名称，立即保存到当前 Profile 所选的认证目标。</p>
         <div class="provider-key-list">
           <ElButton
             v-for="entry in edit.providerKeys"
@@ -115,7 +134,7 @@ function focusEditor() {
       <div class="key-form-actions">
         <ElButton native-type="button" aria-label="取消编辑 Key" :disabled="saving" @click="cancel">取消</ElButton>
         <ElButton type="primary" native-type="submit" :loading="saving" :disabled="!hasDraft">
-          保存到 Windows 用户变量
+          {{ edit.authMode === 'envKey' ? '保存到 Windows 用户变量' : '保存到 Profile 配置' }}
         </ElButton>
       </div>
     </form>

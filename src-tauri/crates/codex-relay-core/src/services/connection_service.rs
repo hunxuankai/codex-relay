@@ -361,7 +361,31 @@ impl ConnectionService {
             return Err(invalid_connection());
         }
         let mut next = before.clone();
-        let binding = binding_from_input(&input);
+        let mut binding = binding_from_input(&input);
+        let previous = before
+            .preferences
+            .connections
+            .cli_bindings
+            .get(&input.target);
+        let actual_mode =
+            super::cli_profile_catalog::CliProfileCatalog::read(self.providers.paths())?
+                .profiles
+                .iter()
+                .find(|profile| profile.name == input.target)
+                .and_then(|profile| profile.auth_mode);
+        binding.auth_mode = input
+            .auth_mode
+            .or(previous.and_then(|binding| binding.auth_mode))
+            .or(actual_mode)
+            .or(Some(
+                crate::models::cli_profile::ProfileAuthMode::BearerToken,
+            ));
+        if let Some(previous) = previous {
+            binding.profile_sha256.clone_from(&previous.profile_sha256);
+            if binding.auth_mode == previous.auth_mode {
+                binding.variable.clone_from(&previous.variable);
+            }
+        }
         next.resolve(&binding)?;
         next.preferences
             .connections
@@ -436,6 +460,7 @@ fn binding_from_input(input: &BindConnectionInput) -> ConnectionBinding {
         connection_id: input.connection_id.clone(),
         base_url_id: input.base_url_id.clone(),
         api_key_id: input.api_key_id.clone(),
+        auth_mode: None,
         variable: None,
         profile_sha256: None,
     }

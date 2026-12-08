@@ -1,72 +1,93 @@
-# CLI Profile 环境变量凭据
-
-显式关联连接档案后，专用变量由共享引用同步管理，旧的独立 Key 编辑入口只读，防止写入脱离档案的值。
-分组应用、共享值同步和动态备份遵循[连接档案与 CLI 模型分组](../project/connection-model-groups.md)；下文独立一次写入规则适用于未绑定的外部 Profile。
+# CLI Profile 凭据与认证方式
 
 ## 1. 范围/触发条件
 
-「Providers → CLI Profiles」只发现 `AppPaths.codex_home` 根目录的独立 `<name>.config.toml`；不扫描项目或子目录，不跟随链接及重解析点。按 `config.toml` 与 Profile 的用户配置叠加解析选中的 `model_provider` / `model_providers.<id>.env_key`。这是静态视图，不替代 CLI 的完整配置、策略或认证解析；继承路由应标明。没有默认 Provider 也能打开页面。
+CLI Profile 发现、Key 状态/编辑/转换、连接档案关联与同步、模型组、动态备份和恢复适用。
+只扫描 `AppPaths.codex_home` 根目录安全的 `<name>.config.toml`，不跟随链接或 reparse point。
+解析用户默认配置与 Profile 字段级叠加，不代表项目、CLI 参数或受管策略的最终解析。
+共享绑定的其他契约见[连接档案与 CLI 模型分组](../project/connection-model-groups.md)。
 
-## 2. 命令签名
+## 2. 签名
 
-| 命令 | 请求参数 | 成功响应数据 |
-|---|---|---|
-| `list_cli_profiles` | 无 | `CliProfileList`：目录、Profile 列表、`pendingWrite`；有凭据状态的条目含 `keyStatus.matchedUserKeyName: string \| null`，已关联条目的 `keyStatus.restriction = "connectionManaged"` |
-| `prepare_profile_key_edit` | `profileName: string` | `ProfileKeyEdit`：目标、五分钟有效的单次编辑令牌与 `providerKeys: { id, name }[]`，无凭据值 |
-| `save_profile_env_key` | `input: { profileName, token, newKey }` | `ProfileKeySaved { windowsNotified }` |
-| `apply_profile_provider_key` | `input: { profileName, token, apiKeyId }` | `ProfileKeySaved { windowsNotified }` |
-| `open_profile_environment_settings` | 无 | `()`：仅请求打开 Windows 编辑器 |
+| 命令 | 请求 | 响应 |
+| --- | --- | --- |
+| `list_cli_profiles` | 无 | `CliProfileList`，安全目录/列表/`pendingWrite` |
+| `prepare_profile_key_edit` | `profileName, authMode?: envKey \| bearerToken` | `ProfileKeyEdit`，目标、单次 token、`canKeepCurrentKey`、`createsLocalProvider`、`isolatesVariable`、Key ID/名称选项 |
+| `save_profile_key` | `input: { profileName, token, newKey }` | `{ authMode, windowsNotified }` |
+| `keep_profile_key` | `profileName, token` | 同上，后端读取当前 Key |
+| `apply_profile_provider_key` | `input: { profileName, token, apiKeyId }` | 同上，后端读取所选命名 Key |
+| `open_profile_environment_settings` | 无 | 仅打开 Windows 编辑器 |
 
-## 3. 配置、凭据与事务契约
+`keyStatus` 公共字段：`authMode, presence, matchedKeyName, inherited, shadowedToken, restriction, sharedWith`。
+只有 env 模式返回 `user, relayProcess`，并保留 `matchedUserKeyName` 用户范围名称字段。Token 不回传值或值指纹。
 
-- List 只返回可展示的名称、主机、变量名与状态。用户名、密码、完整 URL、TOML 源行、认证值与指纹不进入 DTO。仅安全 Profile 名可生成启动命令；复制不执行命令，不访问供应商。
-- List 每次只读加载一次 `ProviderPreferenceService` 的权威 CLI 绑定；绑定存在时，`connectionManaged` 优先于独立变量限制，用户变量已设置或未检测到均不能显示旧“设置／更换 Key”按钮。卡片显示“Key 由连接档案管理，请在下方选择 Key 并保存关联。”，保留复制能力和现有关联表单。偏好缺失按未绑定处理且不创建文件；不可读或损坏时保留原件并返回原安全错误，不降级为可编辑。
-- 对用户范围与当前 Relay 进程分别返回 `set` / `notDetected` / `unavailable`。它们不代表任意终端的环境或 Key 有效性。Debug、`AppPaths::for_test` 与设置任一 Relay 路径覆盖时不得接触真实注册表环境或进程凭据。
-- `matchedUserKeyName` 只来自非空、普通字符串型的 Windows 用户变量。后端将其与默认配置中同 ID 供应商的 Relay 已保存 Key 精确比对，只返回名称，不返回值、条目 ID 或指纹。不按 Providers 的当前选择、进程或系统变量值推断。密钥库按列表请求至多只读加载一次，不创建、修复或向前端抛出读取错误。匹配与写入限制互不影响，UI 标明 Windows 用户范围。
-- 只写 `HKCU\Environment` 中不存在或普通字符串型的专用 `*_API_KEY` / `*_TOKEN`；排除保留前缀、配置目录内已知共享引用及系统同名变量。Windows 比较不区分 ASCII 大小写。现有 Key 不回显；新值为非空且无首尾空白或控制字符的 UTF-8 字符串，最多 4096 字节，表单在提交、取消和卸载时清空。
-- 可复用来源必须是默认配置中与 Profile 解析结果精确同 ID 的供应商，且是该 ID 在 Relay 密钥库中已命名保存、符合目标变量长度及格式约束的 Key。不能按名称、其他供应商或当前激活项回退，不读取 `auth.json` 寻找外部 Key。密钥库缺失、无匹配或不可读时返回空选项，不创建或修复密钥库，手填照常。
-- 复用动作在同一编辑令牌下只接受打开时展示的条目 ID；供应商与变量均绑定于后端基线。保存前、提交前及回读时核对所选条目的名称和值指纹；指纹不会出现在 IPC 或日志中。弹窗展示目标主机、变量和命名按钮；仅显式点击时写入，不持续同步。
-- `AppState` 使用与默认 Provider 相同的 `TransactionService` 锁。检查配置和原值指纹，在隔离的 KTM 注册表事务中暂存、读取校验，再核对路由及当前持久值；原子提交后回读确认。未通过 KTM 不用 `setx` 或非事务写入降级。该事务不修改 TOML、`auth.json`、默认供应商或 Relay 密钥库。
-- 提交前失败取消事务，按已提交状态验证；提交后补偿仅在仍能确认当前值等于本次写入时用原生事务恢复并验证。发现外部改动不覆盖。`profile-env-pending/` 只含非秘密事务标记，不储存旧值或尝试自动恢复未知结果。
-- 回读确认后尽力广播 `WM_SETTINGCHANGE("Environment")`。`windowsNotified` 只是通知结果，不意味着终端已刷新；已运行的进程不会热更新。应用更新或卸载不移除用户变量。
+## 3. 契约
+
+- `env_key` 存变量名，`experimental_bearer_token` 存直接 Token。双字段有效方式是 env；缺失环境值不回退 Token。
+  错误类型不能回退。空 Token 显示未设置；不合法内容不能被作为有效新 Key 沿用。
+- 两种方式均只管理已支持的自定义 Responses Provider。其他主认证、认证 Header、受管或不确定组合继续安全只读。
+- 新建模型组默认 Token，用户可选 env；已有入口或组复用保留原方式。关联表单显式保存认证方式，档案是共享 Key 权威来源。
+  已关联入口始终 `connectionManaged`，独立 prepare/save 不得绕过档案。偏好损坏不得降级成未关联可编辑。
+- 普通列表只显示安全名称、主机、状态与变量名。未关联入口只在默认层同 ID 供应商中按实际值精确匹配命名 Key；
+  关联入口按档案引用并核对实际凭据。来源不可读或不匹配返回无名称，不猜当前选择/其他终端/`auth.json`。
+- 五分钟单次编辑 token 绑定 Profile、模式、Provider、目录配置指纹、目标文件/凭据基线和展示过的 Key ID。
+  命名来源在保存前、提交前及写后核对；切换重新准备租约并清空输入，只有显式保存才写。
+- 新 Key 非空，无首尾空白和控制字符，最多 4096 UTF-8 字节。手输仅在专用输入与提交短暂存在，取消、切换、提交和卸载清空。
+  保留当前值只能读取后端确定的 Token 或普通用户变量；不读取其他终端、进程变量或系统秘密。后端租约不缓存旧明文。
+- 独立 env 修改只更新指定专用用户变量，沿用 KTM 事务。共享或继承 env 编辑为当前 Profile 建立专用变量，原共享值不变。
+  通用/系统同名/特殊类型变量不直接覆盖，但用户可显式改用 Token 并输入或选择新 Key。
+- Token 修改只更新当前 Profile 字段。切换需要消除相反字段：默认层旧字段无法通过删除本地字段屏蔽时，生成无冲突的局部 Provider，
+  复制当前有效选项、移除两种认证字段、写入目标方式并修改当前 Profile 路由；显示独立快照影响，不修改默认配置和其他入口。
+- `profile_auth` 统一 Key 校验、局部渲染和专用变量选择。变量优先 `RELAY_PROFILE_<名称哈希前20位>_API_KEY`；被占用则可用同前缀加八位大写十六进制后缀，
+  不能覆盖退役或外部值。新目标提交时再次检查共享/系统同名/原值基线。
+- 改用 Token 保留旧变量且停止同步它；Token 的完整性与同步不再依赖旧环境。切回 env 重新选定可写目标，不自动删除旧变量或 Provider。
+- 文件及模式转换使用 `TransactionService::execute_coordinated_with_preflight`：共享锁内预检，写入前再预检，快照、临时解析、原子替换、写后业务验证和可验证补偿。
+  纯 env 旧路径也在共享锁内再次拒绝新增绑定。Token-only 不启动环境事务或广播环境刷新。env 仍用 KTM，不用 `setx` 降级。
+- Token 目标及其 `profiles.json`/TOML 快照属于秘密文件；元数据、列表、IPC、日志、Debug 和启动命令不含秘密。
+  `safe_log` 覆盖 Token 字段的 TOML 赋值、JSON 与流式切分；解析错误不得把源行原样公开。
+- 配置内 Token 保存提示原终端重新启动 Codex；env 保存提示刷新终端环境。`windowsNotified` 只代表广播结果，不代表终端已更新。
+  两者均不声称运行中会话热更新、联网有效或远端吊销。
 
 ## 4. 验证与错误矩阵
 
-| 条件 | 预期结果 |
-|---|---|
-| 用户变量精确匹配同 ID 供应商的一条已保存 Key | `matchedUserKeyName` 返回该条名称，即使 Providers 选中其他 Key 或该变量只读 |
-| 用户变量没有可识别的值，同 ID 来源没有匹配或密钥库不可读 | `matchedUserKeyName: null`；若用户变量是 `set`，UI 提示未能匹配，否则保留检测状态、不显示推测名称 |
-| 已关联连接档案，用户变量已设置或未检测到 | 列表返回 `connectionManaged`，卡片隐藏旧编辑按钮并引导下方改选 Key；直接打开旧入口仍返回 `PROFILE_CONNECTION_MANAGED` |
-| 绑定偏好文件损坏或不可读 | 列表返回原安全错误，既不修复原件，也不猜测为未绑定 |
-| 未解析、安全规则不满足、系统同名、已知共享或不可检测 | 列表解释原因；打开编辑返回 `PROFILE_KEY_READ_ONLY` |
-| TTL 过期、Profile 不匹配或重复提交 | `PROFILE_KEY_EDIT_EXPIRED`，不写入 |
-| 所选条目未知、被删除、改名或替换，或来源不可读 | `PROFILE_PROVIDER_KEY_UNAVAILABLE`，提示重新打开；事务未写入或已验证恢复 |
-| 配置或目标变量与编辑基线不符 | `PROFILE_KEY_CONFLICT`，重新打开后再核对 |
-| 写入/提交失败且验证了原值与存在状态 | `PROFILE_KEY_WRITE_FAILED` |
-| 无法验证原态恢复，或事务标记不能安全清理 | `ROLLBACK_INCOMPLETE`，保留待确认提示 |
-| 写入和回读成功、系统通知失败 | 正常返回，`windowsNotified: false`，提示重新打开终端 |
+| 条件 | 结果 |
+| --- | --- |
+| 已关联，或 prepare 后新建关联 | `PROFILE_CONNECTION_MANAGED`，不允许独立写入 |
+| 偏好损坏/未知模式/错误字段类型 | 安全错误，保留原件 |
+| env 双字段且变量缺失 | 显示 env 未检测到及遮蔽提示，不显示 Token 已生效 |
+| 原方式/目录/目标变量基线漂移 | `PROFILE_KEY_CONFLICT` / `EXTERNAL_MODIFICATION_CONFLICT`，不覆盖 |
+| Key 来源删除/改名/替换 | `PROFILE_PROVIDER_KEY_UNAVAILABLE` |
+| 当前 Key 无法确定 | `PROFILE_CURRENT_KEY_UNAVAILABLE`，选择/输入来源 |
+| token 过期/重复或 Profile 不匹配 | `PROFILE_KEY_EDIT_EXPIRED` |
+| 文件事务失败且原态验证恢复 | `TRANSACTION_FAILED_ROLLED_BACK` |
+| 纯环境写失败但原态可验证 | `PROFILE_KEY_WRITE_FAILED` 或具体冲突错误 |
+| 无法验证全部恢复/marker 清理 | `ROLLBACK_INCOMPLETE`，保留待核对标记与备份 |
+| Token 保存且 windowsNotified=false | 正常成功，不显示系统刷新失败 |
 
 ## 5. 良好/基线/错误用例
 
-- 良好：两个 Profile 引用不同专用变量，设置或更换一个后另一个不变，仍用各自的原生启动命令。
-- 良好：当前启用其他供应商时仍可点选同 ID 供应商的任一命名 Key，不把 Providers 当前 Key 或 `auth.json` 一并切换。
-- 良好：用户变量指向「备用」而 Providers 选中「主用」时，列表显示「备用」；用户变量在外部更改后可刷新重新匹配。
-- 良好：已关联条目在下方改选 Key 并“保存关联”，调用 `bind_cli_connection`；仅未绑定的可编辑条目进入旧 Key 弹窗。
-- 基线：只有 Relay 进程可见时可新建当前用户变量，但不能导入该进程中的值；`REG_EXPAND_SZ` 等类型外部管理。
-- 错误：保存时重新选用依据前端输入指定的变量名、记录原 Key、或用「已生效」取代「已保存」。
+- 良好：同一档案分别关联 Token 和 env Profile，改 Key 后各更新自己的来源，认证方式保持。
+- 良好：默认 Provider 继承 env，当前入口切 Token 后创建局部路由，其他入口继续读取原变量。
+- 基线：缺少密钥库不创建或修复，列表只展示未匹配名称；输入新 Key 仍可保存。
+- 错误：双字段把 Token 显示为生效、修改默认共享 Token、Token 快照恢复时覆盖退役变量、前端读取旧值再拼命令。
 
-## 6. 必需测试
+## 6. 必需测试与断言点
 
-用临时配置和可控环境存储校验叠加、作用域、保留名、共享、编辑令牌、冲突及错误恢复；验证同 ID 选项仅含摘要、其他条目和过时来源不能写入，断言默认配置、认证和密钥库不变。Windows 原生测试只使用随机 `HKCU\Software` 子键，验证事务内外读、提交、取消和竞争写不被覆盖；不得改真实的用户变量。Vue 测试通过 IPC mock 覆盖入口、遮挡、取消/卸载清空、按单一条目 ID 提交和保存后刷新。运行 `path_safety`、相关 Profile/事务/原生环境存储及 Vue/IPC 回归；按 `../testing/verification.md` 选择静态检查和扩大范围的条件，不自动运行无关模块。
-
-列表匹配专项须断言能识别未选中的同供应商 Key、共享变量仍只读、不同供应商或不同值不误报、仅进程可见不推断、缺失或损坏密钥库不产生新文件，且列表响应不包含值或条目 ID。页面专项须验证手动刷新和保存后以新读取得到的名称为准。
-
-绑定专项须覆盖 `connectionManaged` 的 camelCase 序列化、用户变量已设置/缺失两种情况、相邻未绑定条目仍可编辑、损坏偏好不修复。Vue 必须断言旧编辑按钮隐藏且指引可见，通过现有关联表单改选 Key 只调用绑定接口并刷新，不调用独立 Key 编辑或写入接口。
+- `cli_profile_service_tests`：列表模式/双字段/作用域/名称不泄密、普通编辑、继承双向隔离、单次租约、来源变化、Token 部分写回滚。
+- `connection_service_tests`：混合同步、关联保护、旧变量外部改动后切回 env 使用新目标、Token/env 快照恢复及未知外部值拒绝覆盖。
+- `provider_preference_service`：v5 无 authMode 只读解释为 env，显式 v6 模式持久化，历史版本/未知版本门禁。
+- `group_launch_tests`：新组默认 Token、env 可选、复用保留、Token 命令完整性、部分应用失败恢复全部资源。
+- Vue/typed IPC：模式展示、目标说明、切换清空草稿、显式保存沿用当前 Key、取消/卸载/晚响应不写，关联和分组请求携带模式。
+- `safe_log`、事务故障注入、`path_safety` 与直接消费者回归；Windows 原生测试仅用随机隔离子键。
+- `cli_profile_contract` 为显式 ignored 集成：必须指定 `CODEX_RELAY_PROFILE_CONTRACT_EXE`，临时 Home/隔离环境与本地 Mock，
+  验证相同进程环境两次启动读取不同 Token，清理实际路径。不得借用真实配置或凭据。
 
 ## 7. 错误与正确做法
 
-错误：通过 `setx` 或前端构造命令把值写到用户环境，会泄漏参数且绕开事务和回读；也不要让前端读取 Key 管理器的明文来复用。正确：手填通过 `save_profile_env_key` 提交；复用通过 `apply_profile_provider_key` 提交条目 ID，后端解析密钥，由同一事务验证并写入基线目标。
+错误：Token 切换只新增字段而保留默认层 `env_key`，或用户看到 Token 保存后仍要求重开终端。
 
-错误：用 Providers 当前选中的 Key 名称填充 Profile 列表。正确：对该 Profile 的 `env_key` 读取持久用户变量，仅将后端精确匹配出的名称交给列表。
+正确：按有效配置与来源决定局部 Provider，移除相反认证后写后验证目标模式；成功提示按实际 authMode 区分。
 
-错误：仅在 `prepare_profile_key_edit` 拒绝绑定 Profile，列表仍返回无编辑限制，用户点击后才报错。正确：列表同步返回 `connectionManaged`，UI 展示关联改选指引，后端继续保留直接调用保护。
+错误：通过 Key 管理器向普通列表回传旧 Token，或按 Providers 当前选中项推测 Profile Key。
+
+正确：前端仅提交新输入或 ID，后端精确解析真实目标值；已关联条目由档案引用同步。

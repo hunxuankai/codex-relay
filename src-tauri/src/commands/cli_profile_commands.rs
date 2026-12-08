@@ -2,7 +2,7 @@ use crate::app_state::AppState;
 use crate::commands::command_result;
 use crate::error::CommandResult;
 use crate::models::cli_profile::{
-    ApplyProfileProviderKeyInput, CliProfileList, ProfileKeyEdit, ProfileKeySaved,
+    ApplyProfileProviderKeyInput, CliProfileList, ProfileAuthMode, ProfileKeyEdit, ProfileKeySaved,
     SaveProfileKeyInput,
 };
 use tauri::ipc::InvokeError;
@@ -27,17 +27,40 @@ pub(crate) fn prepare_profile_key_edit_inner(
 pub fn prepare_profile_key_edit(
     state: tauri::State<'_, AppState>,
     profile_name: String,
+    auth_mode: Option<ProfileAuthMode>,
 ) -> CommandResult<ProfileKeyEdit> {
-    prepare_profile_key_edit_inner(&state, &profile_name)
+    if auth_mode.is_none() {
+        prepare_profile_key_edit_inner(&state, &profile_name)
+    } else {
+        command_result(
+            state
+                .cli_profile_service
+                .prepare_key_edit_for_mode(&profile_name, auth_mode),
+        )
+    }
 }
 
 #[tauri::command]
-pub async fn save_profile_env_key(
+pub async fn save_profile_key(
     state: tauri::State<'_, AppState>,
     input: SaveProfileKeyInput,
 ) -> Result<CommandResult<ProfileKeySaved>, InvokeError> {
     Ok(command_result(
         state.cli_profile_service.save_key(input).await,
+    ))
+}
+
+#[tauri::command]
+pub async fn keep_profile_key(
+    state: tauri::State<'_, AppState>,
+    profile_name: String,
+    token: String,
+) -> Result<CommandResult<ProfileKeySaved>, InvokeError> {
+    Ok(command_result(
+        state
+            .cli_profile_service
+            .keep_current_key(&profile_name, &token)
+            .await,
     ))
 }
 

@@ -27,7 +27,7 @@
 - `backup_service`：事务快照、列表、加载和最多 20 份清理。
 - `transaction_service`：锁、指纹、备份、临时写、验证和回滚。
 - `provider_service`：组合配置、密钥、认证与事务，作为主界面和托盘的唯一业务入口。
-- `provider_preference_service`：读取偏好 v1—v5，写出 v5，保存 Provider 显示
+- `provider_preference_service`：读取偏好 v1—v6，写出 v6，保存 Provider 显示
   顺序、命名 Base URL 和 Relay 私有模型/Fast 偏好；不得保存第二份
   URL 选择游标、URL/Key 值副本，或把该元数据写入 Codex Provider 块。
 - `settings_service` / `autostart_service`：保存偏好并核对 Windows 实际自启状态。

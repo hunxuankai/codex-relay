@@ -35,6 +35,9 @@ import {
   importCurrentAuthKey,
   listBackups,
   listProviders,
+  prepareProfileKeyEdit,
+  saveProfileKey,
+  keepProfileKey,
   onProvidersChanged,
   openBackupFile,
   openCodexDirectory,
@@ -171,6 +174,17 @@ function redactApiKeys(value: unknown): unknown {
 }
 
 describe('Tauri service boundary', () => {
+  it('uses mode-aware profile commands without returning the current secret', async () => {
+    invokeMock.mockResolvedValue(success({ authMode: 'bearerToken', token: 'lease' }))
+    await prepareProfileKeyEdit('one', 'bearerToken')
+    expect(invokeMock).toHaveBeenLastCalledWith('prepare_profile_key_edit', { profileName: 'one', authMode: 'bearerToken' })
+    invokeMock.mockResolvedValue(success({ authMode: 'bearerToken', windowsNotified: false }))
+    await saveProfileKey({ profileName: 'one', token: 'lease', newKey: 'test-key-ipc-not-real' })
+    expect(invokeMock).toHaveBeenLastCalledWith('save_profile_key', { input: { profileName: 'one', token: 'lease', newKey: 'test-key-ipc-not-real' } })
+    await keepProfileKey('one', 'fresh-lease')
+    expect(invokeMock).toHaveBeenLastCalledWith('keep_profile_key', { profileName: 'one', token: 'fresh-lease' })
+  })
+
   beforeEach(() => {
     invokeMock.mockReset()
     listenMock.mockReset()

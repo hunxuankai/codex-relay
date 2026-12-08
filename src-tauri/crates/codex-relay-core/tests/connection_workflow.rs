@@ -31,6 +31,7 @@ async fn global_provider_can_bind_an_independent_connection_without_secret_copy(
         .unwrap();
     service
         .bind_global(BindConnectionInput {
+            auth_mode: Some(codex_relay_core::models::cli_profile::ProfileAuthMode::EnvKey),
             target: "example".into(),
             connection_id: shared.id.clone(),
             base_url_id: shared.base_urls[0].id.clone(),

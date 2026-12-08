@@ -123,7 +123,23 @@ impl TransactionService {
     where
         F: Fn(&AppPaths) -> Result<(), AppError> + Send + Sync,
     {
+        self.execute_coordinated_with_preflight(request, environment, || Ok(()), validator)
+            .await
+    }
+
+    pub(crate) async fn execute_coordinated_with_preflight<P, F>(
+        &self,
+        request: CoordinatedRequest,
+        environment: Option<&dyn UserEnvironment>,
+        preflight: P,
+        validator: F,
+    ) -> Result<TransactionOutcome, AppError>
+    where
+        P: Fn() -> Result<(), AppError> + Send + Sync,
+        F: Fn(&AppPaths) -> Result<(), AppError> + Send + Sync,
+    {
         let _guard = self.write_lock.lock().await;
+        preflight()?;
         if self.transaction_marker_path().exists() || self.profile_key_recovery_pending() {
             return Err(AppError::new(
                 "ROLLBACK_INCOMPLETE",
@@ -216,6 +232,7 @@ impl TransactionService {
                 }
             }
             check_environment(environment, &request.environment, &originals)?;
+            preflight()?;
             self.apply_changes(&request.files.changes)?;
             for file in &request.profiles {
                 if read_profile(&self.paths, &file.name)? != file.expected {

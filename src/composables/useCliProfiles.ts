@@ -1,6 +1,6 @@
 import { computed, onScopeDispose, readonly, shallowRef } from 'vue'
 import * as relay from '../services/tauri'
-import type { CliProfileList, ProfileKeyEdit, ProfileKeySaved } from '../types/cliProfile'
+import type { CliProfileList, ProfileAuthMode, ProfileKeyEdit, ProfileKeySaved } from '../types/cliProfile'
 
 function messageFor(error: unknown, fallback: string) {
   return error instanceof relay.RelayCommandError ? error.message : fallback
@@ -15,12 +15,14 @@ export function useCliProfiles() {
   const actionError = shallowRef<string | null>(null)
   const success = shallowRef<{ message: string; id: number } | null>(null)
   const busy = computed(() => loading.value || action.value !== null || edit.value !== null)
-  const saving = computed(() => action.value === 'save')
+  const saving = computed(() => action.value !== null)
   let active = true
   let messageId = 0
+  let editSequence = 0
 
   onScopeDispose(() => {
     active = false
+    editSequence++
     edit.value = null
   })
 
@@ -48,24 +50,29 @@ export function useCliProfiles() {
     }
   }
 
-  async function prepare(profileName: string) {
-    if (!active || busy.value || readError.value) return
+  async function prepare(profileName: string, authMode?: ProfileAuthMode) {
+    if (!active || loading.value || action.value || readError.value || (edit.value && !authMode)) return
+    const request = ++editSequence
     action.value = 'prepare'
     actionError.value = null
     success.value = null
     try {
-      const next = await relay.prepareProfileKeyEdit(profileName)
-      if (active) edit.value = next
+      const next = authMode ? await relay.prepareProfileKeyEdit(profileName, authMode) : await relay.prepareProfileKeyEdit(profileName)
+      if (active && request === editSequence) edit.value = next
     } catch (error) {
-      if (active) showError(error, '无法打开 Key 设置。请刷新后重试。')
+      if (active && request === editSequence) showError(error, '无法打开 Key 设置。请刷新后重试。')
     } finally {
-      if (active) action.value = null
+      if (active && request === editSequence) action.value = null
     }
     if (!edit.value) await refresh()
   }
 
   function cancel() {
-    if (!saving.value) edit.value = null
+    if (!saving.value) { editSequence++; edit.value = null }
+  }
+
+  function changeAuthMode(mode: ProfileAuthMode) {
+    if (edit.value && mode !== edit.value.authMode) return prepare(edit.value.profileName, mode)
   }
 
   async function runSave(request: (target: ProfileKeyEdit) => Promise<ProfileKeySaved>) {
@@ -75,12 +82,14 @@ export function useCliProfiles() {
     try {
       const outcome = await request(target)
       if (active) {
-        showSuccess(outcome.windowsNotified
+        showSuccess(outcome.authMode === 'bearerToken'
+          ? '已保存到 Profile 配置。在原终端重新启动 Codex 即可读取新 Token。'
+          : outcome.windowsNotified
           ? '已保存到 Windows 用户环境变量。请从已刷新的终端环境重新启动 Codex。'
           : '已保存到 Windows 用户环境变量，但未确认系统刷新通知。请完全退出终端后重新打开。')
       }
     } catch (error) {
-      if (active) showError(error, '无法确认保存结果。请刷新后核对 Windows 用户变量。')
+      if (active) showError(error, '无法确认保存结果。请刷新后核对 Profile 认证配置或备份。')
     } finally {
       if (active) {
         edit.value = null
@@ -92,7 +101,7 @@ export function useCliProfiles() {
 
   function save(newKey: string) {
     return runSave(({ profileName, token }) => {
-      const pending = relay.saveProfileEnvKey({ profileName, token, newKey })
+      const pending = relay.saveProfileKey({ profileName, token, newKey })
       newKey = ''
       return pending
     })
@@ -100,6 +109,10 @@ export function useCliProfiles() {
 
   function applyProviderKey(apiKeyId: string) {
     return runSave(({ profileName, token }) => relay.applyProfileProviderKey({ profileName, token, apiKeyId }))
+  }
+
+  function keepCurrentKey() {
+    return runSave(({ profileName, token }) => relay.keepProfileKey(profileName, token))
   }
 
   async function copy(value: string, kind: 'command' | 'variable') {
@@ -134,6 +147,8 @@ export function useCliProfiles() {
     cancel,
     save,
     applyProviderKey,
+    keepCurrentKey,
+    changeAuthMode,
     copy,
     openWindowsSettings,
   }

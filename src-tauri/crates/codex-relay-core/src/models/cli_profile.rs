@@ -1,6 +1,14 @@
 use crate::models::provider::ProviderApiKeySummary;
 use serde::{Deserialize, Serialize};
 
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ProfileAuthMode {
+    EnvKey,
+    #[default]
+    BearerToken,
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ProfileProblem {
@@ -32,8 +40,15 @@ pub enum KeyRestriction {
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProfileKeyStatus {
-    pub user: VariablePresence,
-    pub relay_process: VariablePresence,
+    pub auth_mode: ProfileAuthMode,
+    pub presence: VariablePresence,
+    pub matched_key_name: Option<String>,
+    pub inherited: bool,
+    pub shadowed_token: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub user: Option<VariablePresence>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub relay_process: Option<VariablePresence>,
     pub matched_user_key_name: Option<String>,
     pub restriction: Option<KeyRestriction>,
     pub shared_with: Vec<String>,
@@ -60,9 +75,14 @@ pub struct CliProfileList {
     pub pending_write: bool,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProfileKeyEdit {
+    pub auth_mode: ProfileAuthMode,
+    pub current_auth_mode: ProfileAuthMode,
+    pub can_keep_current_key: bool,
+    pub creates_local_provider: bool,
+    pub isolates_variable: bool,
     pub profile_name: String,
     pub provider_id: String,
     pub host: Option<String>,
@@ -92,5 +112,6 @@ pub struct ApplyProfileProviderKeyInput {
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProfileKeySaved {
+    pub auth_mode: ProfileAuthMode,
     pub windows_notified: bool,
 }

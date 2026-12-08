@@ -20,7 +20,7 @@ Windows 当前用户文件与系统集成
 |---|---|---|
 | `config.toml` | Provider 名称、实际 URL、Wire API、Codex 顶层当前 Provider/模型/推理强度/Fast 投影、未知字段 | 不能整文件反序列化后重建；不得写入 Relay 私有数组 |
 | `providers.json` v3 | 档案 `connectionKeys` 与未绑定 Provider 的兼容命名 Key | 已绑定 Provider 只在内存投影；普通 DTO 不返回值，损坏时不覆盖 |
-| `provider-preferences.json` v5 | 档案地址、全局/CLI 引用、已应用模型组，Provider 顺序和模型/Fast 偏好 | 不保存 API Key 或绑定入口的 URL/Key 值副本，不把私有元数据写入 Codex Provider 块 |
+| `provider-preferences.json` v6 | 档案地址、全局/CLI 引用与 CLI 认证方式、已应用模型组，Provider 顺序和模型/Fast 偏好 | 不保存 API Key 或绑定入口的 URL/Key 值副本，不把私有元数据写入 Codex Provider 块 |
 | `auth.json` | 当前生效 API Key | 不能通过普通列表、日志或事件返回 |
 | `settings.json` | 窗口、托盘、引导、自启和应用内网络代理偏好 | 自启显示必须同时查询 Windows 实际状态；代理只允许无认证 HTTP(S) URL |
 

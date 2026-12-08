@@ -1,10 +1,9 @@
-use super::connection_state::{ConnectionState, digest, profile_variable};
+use super::connection_state::{ConnectionState, digest};
 use super::connection_store::invalid_connection;
 use super::model_discovery_service::ModelDiscoveryService;
 use super::transaction_service::coordinated::read_profile;
 use crate::error::AppError;
 use crate::infrastructure::model_http::valid_model_id;
-use crate::infrastructure::user_environment::UserValue;
 use crate::models::connection::{ConnectionBinding, SavedModelGroup};
 use crate::models::model_groups::*;
 use std::collections::{BTreeMap, BTreeSet};
@@ -142,14 +141,26 @@ impl GroupLaunchService {
                 .iter()
                 .find(|group| group.id == choice.group_id)
                 .ok_or_else(invalid_connection)?;
+            let previous = current
+                .preferences
+                .connections
+                .cli_bindings
+                .get(&choice.profile_name);
+            let auth_mode = choice
+                .auth_mode
+                .or(previous.and_then(|binding| binding.auth_mode))
+                .unwrap_or_default();
             next.preferences.connections.cli_bindings.insert(
                 choice.profile_name.clone(),
                 ConnectionBinding {
                     connection_id: batch.connection_id.clone(),
                     base_url_id: batch.base_url_id.clone(),
                     api_key_id: choice.key_id,
-                    variable: None,
-                    profile_sha256: None,
+                    auth_mode: Some(auth_mode),
+                    variable: previous
+                        .filter(|binding| binding.auth_mode == Some(auth_mode))
+                        .and_then(|binding| binding.variable.clone()),
+                    profile_sha256: previous.and_then(|binding| binding.profile_sha256.clone()),
                 },
             );
             next.preferences.connections.model_groups.insert(
@@ -210,6 +221,9 @@ impl GroupLaunchService {
                     })
                     .map(|key| key.name.clone());
                 SavedModelGroupState {
+                    auth_mode: binding
+                        .and_then(|binding| binding.auth_mode)
+                        .unwrap_or_default(),
                     group: group.clone(),
                     stale,
                     key_name,
@@ -250,16 +264,13 @@ impl GroupLaunchService {
                 .get(name)
                 .ok_or_else(invalid_connection)?;
             let (_, key) = state.resolve(binding)?;
-            let file = read_profile(self.discovery.connections.providers.paths(), name)?;
-            let variable = profile_variable(name);
-            Ok(file.as_deref().map(digest) == binding.profile_sha256
-                && binding.variable.as_deref() == Some(&variable)
-                && self
-                    .discovery
-                    .connections
-                    .environment
-                    .user_value(&variable)?
-                    == UserValue::text(key))
+            super::connection_state::binding_intact(
+                self.discovery.connections.providers.paths(),
+                &*self.discovery.connections.environment,
+                name,
+                binding,
+                key,
+            )
         };
         check().unwrap_or(false)
     }

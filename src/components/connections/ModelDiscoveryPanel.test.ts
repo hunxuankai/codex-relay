@@ -48,7 +48,7 @@ describe('模型分组面板', () => {
     await select('选择分组模型', 'vendor/model')
     await apply().trigger('click')
     await flushPromises()
-    expect(client.prepareCliModelGroups).toHaveBeenCalledWith({ batchId: 'batch', choices: [{ groupId: 'group', profileName: 'launch', keyId: 'two', model: 'vendor/model', reuseExisting: false }] })
+    expect(client.prepareCliModelGroups).toHaveBeenCalledWith({ batchId: 'batch', choices: [{ groupId: 'group', profileName: 'launch', keyId: 'two', model: 'vendor/model', reuseExisting: false, authMode: 'bearerToken' }] })
     expect(wrapper.emitted('applied')).toHaveLength(1)
     await wrapper.get('[aria-label="复制分组 launch 的启动命令"]').trigger('click')
     await flushPromises()

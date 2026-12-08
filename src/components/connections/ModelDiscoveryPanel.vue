@@ -28,7 +28,7 @@ watch(() => groups.batch.value, batch => {
   const next: Record<string, ModelGroupChoice> = {}
   for (const group of batch.groups) {
     const matched = groups.saved.value.find(saved => saved.connectionId === batch.connectionId && saved.baseUrlId === batch.baseUrlId && JSON.stringify(saved.models) === JSON.stringify(group.models))
-    next[group.id] = drafts.value[group.id] ?? { groupId: group.id, profileName: matched?.profileName ?? `relay-${batch.connectionId.slice(0, 6)}-${batch.baseUrlId.slice(0, 6)}-${group.id.slice(0, 8)}`, keyId: '', model: '', reuseExisting: false }
+    next[group.id] = drafts.value[group.id] ?? { groupId: group.id, profileName: matched?.profileName ?? `relay-${batch.connectionId.slice(0, 6)}-${batch.baseUrlId.slice(0, 6)}-${group.id.slice(0, 8)}`, keyId: '', model: '', reuseExisting: false, authMode: matched?.authMode ?? 'bearerToken' }
   }
   drafts.value = next
 })

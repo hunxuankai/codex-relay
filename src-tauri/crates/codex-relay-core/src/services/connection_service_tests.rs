@@ -45,10 +45,261 @@ async fn restore_fixture() -> (
 }
 
 #[tokio::test]
+async fn mixed_auth_bindings_sync_keys_and_preserve_each_profile_mode() {
+    use crate::models::cli_profile::ProfileAuthMode;
+    let (_root, service, environment, profile) = restore_fixture().await;
+    fs::write(
+        service.providers.paths().codex_home.join("two.config.toml"),
+        "# second\n",
+    )
+    .unwrap();
+    for (name, mode) in [
+        ("one", ProfileAuthMode::BearerToken),
+        ("two", ProfileAuthMode::EnvKey),
+    ] {
+        service
+            .bind_cli(BindConnectionInput {
+                auth_mode: Some(mode),
+                target: name.into(),
+                connection_id: profile.id.clone(),
+                base_url_id: profile.base_urls[0].id.clone(),
+                api_key_id: profile.api_keys[0].id.clone(),
+                expected_files: service.list().unwrap().fingerprints,
+            })
+            .await
+            .unwrap();
+    }
+    let state = service
+        .save_keys(SaveConnectionKeysInput {
+            connection_id: profile.id.clone(),
+            entries: vec![ProviderApiKeyDraft {
+                id: Some(profile.api_keys[0].id.clone()),
+                name: "renewed".into(),
+                api_key: "test-key-mixed-new-not-real".into(),
+            }],
+            expected_files: service.list().unwrap().fingerprints,
+        })
+        .await
+        .unwrap();
+    assert_eq!(
+        state.cli_bindings["one"].auth_mode,
+        Some(ProfileAuthMode::BearerToken)
+    );
+    assert!(state.cli_bindings["one"].variable.is_none());
+    let content =
+        fs::read_to_string(service.providers.paths().codex_home.join("one.config.toml")).unwrap();
+    let document: toml_edit::DocumentMut = content.parse().unwrap();
+    let route = document["model_provider"].as_str().unwrap();
+    assert!(
+        document["model_providers"][route]["experimental_bearer_token"].as_str()
+            == Some("test-key-mixed-new-not-real")
+    );
+    assert!(document["model_providers"][route].get("env_key").is_none());
+    assert!(
+        environment
+            .user_value(&super::connection_state::profile_variable("one"))
+            .unwrap()
+            == UserValue::Missing
+    );
+    assert!(
+        environment
+            .user_value(state.cli_bindings["two"].variable.as_deref().unwrap())
+            .unwrap()
+            == UserValue::text("test-key-mixed-new-not-real")
+    );
+    let listed = service.providers.cli_profile_service().list().unwrap();
+    let token_status = listed
+        .profiles
+        .iter()
+        .find(|profile| profile.name == "one")
+        .unwrap()
+        .key_status
+        .as_ref()
+        .unwrap();
+    assert_eq!(token_status.matched_key_name.as_deref(), Some("renewed"));
+}
+
+#[tokio::test]
+async fn restores_bearer_and_env_snapshots_without_claiming_retired_variables() {
+    use crate::models::cli_profile::ProfileAuthMode;
+    let (_root, service, environment, profile) = restore_fixture().await;
+    let bind = |mode, fingerprints| BindConnectionInput {
+        auth_mode: Some(mode),
+        target: "one".into(),
+        connection_id: profile.id.clone(),
+        base_url_id: profile.base_urls[0].id.clone(),
+        api_key_id: profile.api_keys[0].id.clone(),
+        expected_files: fingerprints,
+    };
+    service
+        .bind_cli(bind(
+            ProfileAuthMode::EnvKey,
+            service.list().unwrap().fingerprints,
+        ))
+        .await
+        .unwrap();
+    let env_source =
+        fs::read(service.providers.paths().codex_home.join("one.config.toml")).unwrap();
+    service
+        .bind_cli(bind(
+            ProfileAuthMode::BearerToken,
+            service.list().unwrap().fingerprints,
+        ))
+        .await
+        .unwrap();
+    let env_backup = service.providers.list_backups().unwrap().backups[0]
+        .directory_name
+        .clone();
+    let token_source =
+        fs::read(service.providers.paths().codex_home.join("one.config.toml")).unwrap();
+    let outcome = service
+        .providers
+        .transaction_service
+        .execute(
+            super::transaction_service::TransactionRequest {
+                operation: crate::models::transaction::TransactionOperation::UpdateProvider,
+                provider_id: None,
+                expected_files: Some(service.list().unwrap().fingerprints),
+                changes: Default::default(),
+            },
+            |_| Ok(()),
+        )
+        .await
+        .unwrap();
+    let variable = super::connection_state::profile_variable("one");
+    environment.values.lock().unwrap().insert(
+        variable.clone(),
+        UserValue::text("test-key-retired-external-not-real"),
+    );
+    assert!(
+        service
+            .restore(&outcome.backup.directory_name)
+            .await
+            .unwrap()
+    );
+    assert_eq!(
+        fs::read(service.providers.paths().codex_home.join("one.config.toml")).unwrap(),
+        token_source
+    );
+    assert!(
+        environment.user_value(&variable).unwrap()
+            == UserValue::text("test-key-retired-external-not-real")
+    );
+    assert!(service.restore(&env_backup).await.is_err());
+    environment.values.lock().unwrap().remove(&variable);
+    assert!(service.restore(&env_backup).await.unwrap());
+    assert_eq!(
+        fs::read(service.providers.paths().codex_home.join("one.config.toml")).unwrap(),
+        env_source
+    );
+    assert!(
+        environment.user_value(&variable).unwrap() == UserValue::text("test-key-restore-not-real")
+    );
+}
+
+#[tokio::test]
+async fn switching_back_to_env_keeps_retired_values_and_selects_a_fresh_variable() {
+    use crate::models::cli_profile::ProfileAuthMode;
+    let (_root, service, environment, profile) = restore_fixture().await;
+    let bind = |mode, fingerprints| BindConnectionInput {
+        auth_mode: Some(mode),
+        target: "one".into(),
+        connection_id: profile.id.clone(),
+        base_url_id: profile.base_urls[0].id.clone(),
+        api_key_id: profile.api_keys[0].id.clone(),
+        expected_files: fingerprints,
+    };
+    service
+        .bind_cli(bind(
+            ProfileAuthMode::EnvKey,
+            service.list().unwrap().fingerprints,
+        ))
+        .await
+        .unwrap();
+    let old_variable = service.list().unwrap().cli_bindings["one"]
+        .variable
+        .clone()
+        .unwrap();
+    service
+        .bind_cli(bind(
+            ProfileAuthMode::BearerToken,
+            service.list().unwrap().fingerprints,
+        ))
+        .await
+        .unwrap();
+    environment.values.lock().unwrap().insert(
+        old_variable.clone(),
+        UserValue::text("test-key-external-retired-not-real"),
+    );
+    let result = service
+        .bind_cli(bind(
+            ProfileAuthMode::EnvKey,
+            service.list().unwrap().fingerprints,
+        ))
+        .await
+        .unwrap();
+    let variable = result.cli_bindings["one"].variable.as_deref().unwrap();
+    assert_ne!(variable, old_variable);
+    assert!(
+        environment.user_value(&old_variable).unwrap()
+            == UserValue::text("test-key-external-retired-not-real")
+    );
+    assert!(
+        environment.user_value(variable).unwrap() == UserValue::text("test-key-restore-not-real")
+    );
+}
+
+#[tokio::test]
+async fn token_binding_avoids_existing_provider_routes_and_inherited_env_fields() {
+    use crate::models::cli_profile::ProfileAuthMode;
+    let (_root, service, _environment, profile) = restore_fixture().await;
+    let route = format!("relay-{}", &super::connection_state::digest(b"one")[..20]);
+    let base = format!(
+        "[model_providers.{route}]\nname = 'External'\nbase_url = 'https://external.test'\nenv_key = 'EXTERNAL_API_KEY'\n"
+    );
+    fs::write(&service.providers.paths().config_file, &base).unwrap();
+    let original = format!(
+        "# original\nmodel = 'preserved-model'\n[model_providers.{route}]\nname = 'External local'\nbase_url = 'https://external.test'\ncustom = 42\n"
+    );
+    fs::write(
+        service.providers.paths().codex_home.join("one.config.toml"),
+        &original,
+    )
+    .unwrap();
+    service
+        .bind_cli(BindConnectionInput {
+            auth_mode: Some(ProfileAuthMode::BearerToken),
+            target: "one".into(),
+            connection_id: profile.id.clone(),
+            base_url_id: profile.base_urls[0].id.clone(),
+            api_key_id: profile.api_keys[0].id.clone(),
+            expected_files: service.list().unwrap().fingerprints,
+        })
+        .await
+        .unwrap();
+    let actual: toml_edit::DocumentMut =
+        fs::read_to_string(service.providers.paths().codex_home.join("one.config.toml"))
+            .unwrap()
+            .parse()
+            .unwrap();
+    assert_ne!(actual["model_provider"].as_str(), Some(route.as_str()));
+    assert_eq!(
+        actual["model_providers"][&route]["custom"].as_integer(),
+        Some(42)
+    );
+    assert_eq!(actual["model"].as_str(), Some("preserved-model"));
+    assert_eq!(
+        fs::read_to_string(&service.providers.paths().config_file).unwrap(),
+        base
+    );
+}
+
+#[tokio::test]
 async fn profile_backup_restores_a_damaged_current_global_toml() {
     let (_root, service, _environment, profile) = restore_fixture().await;
     service
         .bind_cli(BindConnectionInput {
+            auth_mode: Some(crate::models::cli_profile::ProfileAuthMode::EnvKey),
             target: "one".into(),
             connection_id: profile.id,
             base_url_id: profile.base_urls[0].id.clone(),
@@ -70,6 +321,7 @@ async fn ordinary_transaction_backup_includes_owned_profiles_and_can_be_restored
     let (_root, service, _environment, profile) = restore_fixture().await;
     service
         .bind_cli(BindConnectionInput {
+            auth_mode: Some(crate::models::cli_profile::ProfileAuthMode::EnvKey),
             target: "one".into(),
             connection_id: profile.id,
             base_url_id: profile.base_urls[0].id.clone(),
@@ -104,6 +356,7 @@ async fn ordinary_transaction_backup_includes_owned_profiles_and_can_be_restored
 async fn restore_before_first_binding_removes_only_owned_variable_and_allows_rebinding() {
     let (_root, service, environment, profile) = restore_fixture().await;
     let input = |fingerprints| BindConnectionInput {
+        auth_mode: Some(crate::models::cli_profile::ProfileAuthMode::EnvKey),
         target: "one".into(),
         connection_id: profile.id.clone(),
         base_url_id: profile.base_urls[0].id.clone(),
@@ -138,6 +391,7 @@ async fn missing_required_profile_backup_refuses_restore_before_any_write() {
     let (_root, service, environment, profile) = restore_fixture().await;
     service
         .bind_cli(BindConnectionInput {
+            auth_mode: Some(crate::models::cli_profile::ProfileAuthMode::EnvKey),
             target: "one".into(),
             connection_id: profile.id,
             base_url_id: profile.base_urls[0].id.clone(),
@@ -220,6 +474,7 @@ async fn unrelated_connection_save_rejects_external_global_url_drift() {
         .unwrap();
     service
         .bind_global(BindConnectionInput {
+            auth_mode: Some(crate::models::cli_profile::ProfileAuthMode::EnvKey),
             target: "a".into(),
             connection_id: profile.id.clone(),
             base_url_id: profile.base_urls[0].id.clone(),
@@ -285,6 +540,7 @@ async fn shared_key_save_updates_two_profiles_and_global_auth_without_changing_o
     );
     service
         .bind_global(BindConnectionInput {
+            auth_mode: Some(crate::models::cli_profile::ProfileAuthMode::EnvKey),
             target: "a".into(),
             connection_id: id.clone(),
             base_url_id: url.clone(),
@@ -296,6 +552,7 @@ async fn shared_key_save_updates_two_profiles_and_global_auth_without_changing_o
     for name in ["one", "two"] {
         service
             .bind_cli(BindConnectionInput {
+                auth_mode: Some(crate::models::cli_profile::ProfileAuthMode::EnvKey),
                 target: name.into(),
                 connection_id: id.clone(),
                 base_url_id: url.clone(),

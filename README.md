@@ -91,14 +91,22 @@ Provider 可用性测试不会在启动、自检、列表刷新或文件监控�
 
 在 **CLI Profiles → 模型分组与启动命令** 选择档案和一个 URL，点击“获取所有 Key 的模型”。相同模型集合归为一组，失败、取消和成功空列表独立展示；可重试失败项。为各组手选 Key、模型和 Profile 名称，再点击“应用分组”。保存后可复制 `codex -p xxx -m xxx`；复制不执行命令或保存草稿。重新获取只产生预览，已有入口不会自动删除。已应用组保留上次获取时间；来源变化后需重新获取。全局配置继续使用内置模型目录。
 
-以下独立变量编辑入口适用于未关联档案的旧 Profile：
+CLI Profiles 支持两种认证方式，列表会自动识别，已有配置保留原方式：
 
-1. 在 **Providers → CLI Profiles** 查看当前 Codex 配置目录下已有的 `<名称>.config.toml`。此文件形式需要 Codex CLI 0.134.0 或更高版本，不需要导入。终端需使用同一个 `CODEX_HOME`；可继续运行 `codex -p agentrouter` 或 `codex -p qiandao`，也可以从列表复制启动命令。
-2. 列表按用户配置层解析 `model_provider` 与目标供应商的 `env_key`，区分 Windows 用户变量是否设置、当前 Relay 进程是否可见，并标注继承。若 Windows 用户变量与同一供应商已保存的 Key 完全一致，只显示该 Key 的名称；否则不会猜测。外部修改后可点击「刷新」重新匹配。这里不读取其他终端的环境，也不测试 Key 是否有效。
-3. 已关联连接档案的 Profile 会提示「Key 由连接档案管理」；换用其他已保存 Key 时，在卡片下方改选 Key 并点击「保存关联」。修改 Key 的实际值，请进入「连接档案 → 管理与查看 Key」，保存后同步所有引用该条目的配置。未关联的 Profile 若使用可明确管理的专用 `*_API_KEY` 或 `*_TOKEN`，仍可选择「设置 Key」或「更换 Key」；弹窗按供应商 ID 列出主 Providers 页面为同一供应商保存的可用 Key，也可以手动输入新值并点击「保存到 Windows 用户变量」。
-4. 共享、通用、同名系统变量和特殊类型变量只读，仍可通过 Windows 环境变量入口管理。要分别使用两把 Key，应在各 Profile 中引用两个不同的专用变量。
+| 认证方式 | 保存位置 | 修改后的启动方式 |
+| --- | --- | --- |
+| `env_key` | 对应的 Windows 用户环境变量 | 刷新终端环境后重新启动 Codex |
+| `experimental_bearer_token` | 当前 Profile TOML 内的明文 Token | 可在原终端重新启动 Codex |
 
-未关联 Profile 的独立 Key 写入仅影响当前 Windows 用户的目标变量，不修改任何 TOML、`auth.json`、默认供应商当前选中的 Key 或 Relay 密钥库。此操作只保存一次，不会自动跟随 Providers 后续换 Key。用户环境变量不是加密密钥库。保存确认表示持久值已回读，不代表现有终端已更新；请从已刷新的终端启动 Codex，必要时完全退出终端宿主再重开。启动脚本或当前会话仍可覆盖该值。开发或 Relay 路径覆盖模式不接触真实用户环境变量。
+1. 在 **Providers → CLI Profiles** 查看当前目录下的 `<名称>.config.toml`。终端应使用相同 `CODEX_HOME`，独立文件形式适用于 Codex CLI 0.134.0 及以上。复制 `codex -p <名称>` 不执行命令，也不包含 Key。
+2. 列表展示认证方式、设置状态和可确认的命名 Key。环境变量模式分别展示 Windows 用户范围与 Relay 进程状态，不能代表其他终端；Token 模式只展示配置状态。双字段并存时 `env_key` 优先，变量缺失不会回退到 Token。
+3. 未关联的 Profile 可打开「设置／更换 Key」，沿用当前认证方式输入新值，或选用同供应商已保存 Key。切换认证方式会重新准备编辑目标，点击保存才写入；能确定当前 Key 时可以直接沿用，旧值不返回前端。
+4. 已关联的 Profile 在卡片下方选择认证方式和档案 Key，然后「保存关联」。档案仍是 Key 来源；修改共享值会同步全部明确引用，每个入口保留自己的认证方式。单独改选当前关联不影响其他入口。
+5. 新建模型组默认配置内 Token，可手选环境变量；复用既有 Profile 保留其方式。继承认证或共享变量的独立编辑只影响当前 Profile，必要时建立局部 Provider 快照或专用变量，不修改共享默认来源。局部 Provider 随后不再继承默认 Provider 选项。
+
+Token 将以明文存在于 Profile TOML 和事务备份。切换为 Token 保留旧用户变量并停止同步它；切回环境方式重新检查目标，旧变量被占用时选择新的专用变量，不覆盖外部值。普通变量、系统变量和特殊类型不直接覆盖。Token-only 操作不依赖 Windows 环境访问；开发或 Relay 路径覆盖模式也不接触真实用户变量。
+
+保存成功表示目标已回读验证，不证明 Key 联网有效，也不保证已运行的 Codex 会话热更新。列表只解析用户配置层，项目配置、受管策略、脚本或启动参数仍可能覆盖。未关联入口的一次保存不持续跟随 Providers 换 Key，也不改 `auth.json` 或 Relay 密钥库。
 
 ## 开发
 
@@ -302,7 +310,7 @@ Codex Provider 配置的主要数据源。每个 Provider 的实际 `base_url` �
 
 ### `provider-preferences.json`
 
-位于 `%LOCALAPPDATA%\CodexRelay\provider-preferences.json`。版本 5 保存连接档案地址、全局/CLI 绑定、已应用模型组，以及 Provider 列表显示顺序，以及每个 Provider 有序的多个命名 Base URL、稳定条目 ID、可用模型、当前偏好模型、逐模型 `model_reasoning_effort` 和布尔 `fastEnabled`。列表顺序和 Fast 都是 Relay 私有偏好，不会写入 `[model_providers.<id>]`；未记录或外部新增的 Provider 按 `config.toml` 顺序追加。该文件不保存第二份 URL 选择游标，当前选择由 `config.toml.base_url` 与命名列表匹配得到。模型目录随软件版本发布，不支持在线更新。版本 1/2/3/4 只读迁移，并仅在下一次成功用户事务后写出 v5；不支持 v4 的旧版 Relay 可能无法读取此文件，降级前请保留备份。
+位于 `%LOCALAPPDATA%\CodexRelay\provider-preferences.json`。版本 6 保存 CLI 认证方式、连接档案地址、全局/CLI 绑定、已应用模型组，以及 Provider 列表显示顺序，以及每个 Provider 有序的多个命名 Base URL、稳定条目 ID、可用模型、当前偏好模型、逐模型 `model_reasoning_effort` 和布尔 `fastEnabled`。列表顺序和 Fast 都是 Relay 私有偏好，不会写入 `[model_providers.<id>]`；未记录或外部新增的 Provider 按 `config.toml` 顺序追加。该文件不保存第二份 URL 选择游标，当前选择由 `config.toml.base_url` 与命名列表匹配得到。模型目录随软件版本发布，不支持在线更新。版本 1/2/3/4/5 只读迁移，并仅在下一次成功用户事务后写出 v6；旧 CLI 绑定保持环境变量方式，不支持 v6 的旧版 Relay 可能无法读取此文件，降级前请保留备份。
 
 ### Provider Fast 偏好
 
@@ -324,7 +332,7 @@ Fast 默认关闭。内置目录中 `gpt-6.2-astra`、`gpt-6.2-sol`、`gpt-6-ast
 
 ## API Key 保存方式与风险
 
-这是面向个人本机使用的简化设计。API Key 以明文存在于 `providers.json`、当前 `auth.json`，并可能出现在事务备份的文件快照中。项目明确不使用 Windows Credential Manager、Keyring、DPAPI、Stronghold 或其他加密密钥库。
+这是面向个人本机使用的简化设计。API Key 以明文存在于 `providers.json`、当前 `auth.json`、使用直接 Token 的 Profile TOML，并可能出现在事务备份的文件快照中。项目明确不使用 Windows Credential Manager、Keyring、DPAPI、Stronghold 或其他加密密钥库。
 
 普通 Provider DTO 只包含密钥条目 ID、名称与状态。只有用户明确打开“管理与查看 API Key”对话框时，专用命令才会把目标 Provider 的完整密钥集合加载到短生命周期前端状态；对话框默认明文显示，关闭后清空。复制反馈、日志、通知和错误不会包含密钥值。
 
@@ -400,7 +408,7 @@ Tauri 更新包签名用于证明下载资产与客户端内置信任根匹配�
 
 ## 备份与恢复
 
-每次 Provider 创建、编辑、删除、切换、同步或恢复前都会创建事务备份。备份包含原始 `config.toml`、`auth.json`、`providers.json`、`provider-preferences.json` 文件快照，因此备份中可能包含明文 API Key；`metadata.json` 不含密钥。最多保留最近 20 份，并避免删除当前事务需要的备份。
+每次 Provider 创建、编辑、删除、切换、同步或恢复前都会创建事务备份。备份包含原始 `config.toml`、`auth.json`、`providers.json`、`provider-preferences.json` 及本次目标/已关联 Profile 的 `profiles.json` 文件快照，因此备份中可能包含明文 API Key；`metadata.json` 不含密钥。最多保留最近 20 份，并避免删除当前事务需要的备份。
 
 备份页可在每条记录中展开实际存在的文件列表，并直接使用 Windows 记事本打开所选文件。该入口只允许上述四种事务备份文件，不向前端返回文件内容或绝对路径。
 

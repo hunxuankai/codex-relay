@@ -13,6 +13,7 @@ use crate::error::AppError;
 use crate::infrastructure::file_fingerprint::FileSetFingerprint;
 use crate::infrastructure::path_service::AppPaths;
 use crate::infrastructure::user_environment::{UserEnvironment, UserValue};
+use crate::models::cli_profile::ProfileAuthMode;
 use crate::models::connection::ConnectionBinding;
 use crate::models::transaction::TransactionOperation;
 use sha2::{Digest, Sha256};
@@ -115,18 +116,48 @@ pub(crate) fn profile_variable(name: &str) -> String {
     )
 }
 
-pub(crate) fn render_profile(
+struct ProfileRenderOptions<'a> {
+    auth_mode: ProfileAuthMode,
+    model: Option<&'a str>,
+    base_provider_ids: &'a [String],
+    owned: bool,
+    provider_template: Option<Item>,
+}
+
+fn render_profile(
     source: &[u8],
     name: &str,
     url: &str,
     variable: &str,
-    model: Option<&str>,
+    key: &str,
+    options: ProfileRenderOptions<'_>,
 ) -> Result<Vec<u8>, AppError> {
     let source = std::str::from_utf8(source).map_err(|_| invalid_connection())?;
     let mut doc = super::config_service::parse_document(source)?;
-    let route = format!("relay-{}", &digest(name.as_bytes())[..20]);
+    let mut route = if options.owned {
+        doc.get("model_provider")
+            .and_then(Item::as_str)
+            .ok_or_else(conflict)?
+            .to_owned()
+    } else {
+        format!("relay-{}", &digest(name.as_bytes())[..20])
+    };
+    let existing = doc.get("model_providers").and_then(Item::as_table_like);
+    if options.base_provider_ids.contains(&route)
+        || (!options.owned && existing.is_some_and(|table| table.get(&route).is_some()))
+    {
+        loop {
+            let candidate = format!("relay-{}", uuid::Uuid::new_v4().simple());
+            if !options.base_provider_ids.contains(&candidate)
+                && existing.is_none_or(|table| table.get(&candidate).is_none())
+            {
+                route = candidate;
+                break;
+            }
+        }
+    }
     doc["model_provider"] = value(&route);
-    if let Some(model) = model {
+    if let Some(model) = options.model {
         doc["model"] = value(model);
     }
     if doc.get("model_providers").is_none() {
@@ -137,21 +168,31 @@ pub(crate) fn render_profile(
         .and_then(Item::as_table_like_mut)
         .ok_or_else(invalid_connection)?;
     if providers.get(&route).is_none() {
-        providers.insert(&route, Item::Table(Table::new()));
+        providers.insert(
+            &route,
+            options
+                .provider_template
+                .unwrap_or_else(|| Item::Table(Table::new())),
+        );
     }
     let provider = providers
         .get_mut(&route)
         .and_then(Item::as_table_like_mut)
         .ok_or_else(invalid_connection)?;
-    for (field, text) in [
-        ("name", name),
-        ("base_url", url),
-        ("wire_api", "responses"),
-        ("env_key", variable),
-    ] {
+    for (field, text) in [("name", name), ("base_url", url), ("wire_api", "responses")] {
         provider.insert(field, value(text));
     }
     provider.insert("requires_openai_auth", value(false));
+    match options.auth_mode {
+        ProfileAuthMode::EnvKey => {
+            provider.remove("experimental_bearer_token");
+            provider.insert("env_key", value(variable));
+        }
+        ProfileAuthMode::BearerToken => {
+            provider.remove("env_key");
+            provider.insert("experimental_bearer_token", value(key));
+        }
+    }
     Ok(doc.to_string().into_bytes())
 }
 
@@ -211,15 +252,18 @@ pub(crate) async fn persist(
         let (url, key) = next.resolve(&binding)?;
         let previous = before.preferences.connections.cli_bindings.get(&name);
         let previous_target = previous.and_then(|item| before.resolve(item).ok());
-        if previous_target == Some((url, key)) && !new_cli.contains(&name) {
-            let previous = previous.ok_or_else(conflict)?;
-            let current_profile = read_profile(paths, &name)?;
-            let variable = previous.variable.as_deref().ok_or_else(conflict)?;
-            if current_profile.as_deref().map(digest) != previous.profile_sha256
-                || variable != profile_variable(&name)
-                || environment.system_has_value(variable)?
-                || environment.user_value(variable)? != UserValue::text(key)
-            {
+        let auth_mode = binding.auth_mode.ok_or_else(invalid_connection)?;
+        if previous_target == Some((url, key))
+            && previous.is_some_and(|item| item.auth_mode == binding.auth_mode)
+            && !new_cli.contains(&name)
+        {
+            if !binding_intact(
+                paths,
+                environment,
+                &name,
+                previous.ok_or_else(conflict)?,
+                key,
+            )? {
                 return Err(conflict());
             }
             continue;
@@ -229,70 +273,105 @@ pub(crate) async fn persist(
             if original.as_deref().map(digest) != previous.profile_sha256 {
                 return Err(conflict());
             }
+            if let Some((_, old_key)) = previous_target
+                && previous.auth_mode == Some(ProfileAuthMode::EnvKey)
+                && !binding_intact(paths, environment, &name, previous, old_key)?
+            {
+                return Err(conflict());
+            }
         } else if !new_cli.contains(&name) {
             return Err(invalid_connection());
         }
-        let variable = binding
-            .variable
-            .clone()
-            .unwrap_or_else(|| profile_variable(&name));
-        if variable != profile_variable(&name) || environment.system_has_value(&variable)? {
-            return Err(conflict());
-        }
-        let catalog = super::cli_profile_catalog::CliProfileCatalog::read(paths)?;
-        if catalog
-            .default_variable
-            .as_deref()
-            .is_some_and(|value| value.eq_ignore_ascii_case(&variable))
-            || catalog.profiles.iter().any(|profile| {
-                !profile.name.eq_ignore_ascii_case(&name)
-                    && profile
-                        .variable
-                        .as_deref()
-                        .is_some_and(|value| value.eq_ignore_ascii_case(&variable))
-            })
-        {
-            return Err(conflict());
-        }
-        if key.is_empty()
-            || key.len() > 4096
-            || key.trim() != key
-            || key.chars().any(char::is_control)
-        {
+        if !super::profile_auth::valid_key(key) {
             return Err(invalid_connection());
         }
-        let current = environment.user_value(&variable)?;
-        if let Some((_, old_key)) = previous_target {
-            if current != UserValue::text(old_key) {
+        let (variable, current) = if auth_mode == ProfileAuthMode::EnvKey {
+            let catalog = super::cli_profile_catalog::CliProfileCatalog::read(paths)?;
+            let variable = match binding.variable.clone() {
+                Some(variable) => variable,
+                None => super::profile_auth::available_variable(
+                    &catalog,
+                    environment,
+                    &name,
+                    Some(key),
+                )?,
+            };
+            if !super::profile_auth::is_dedicated_variable(&name, &variable)
+                || environment.system_has_value(&variable)?
+            {
                 return Err(conflict());
             }
-        } else if current != UserValue::Missing {
-            return Err(conflict());
-        }
-        let initial_model = new_cli
-            .contains(&name)
-            .then(|| {
-                next.preferences
-                    .connections
-                    .model_groups
-                    .get(&name)
-                    .map(|group| group.initial_model.as_str())
-            })
-            .flatten();
+            if catalog
+                .default_variable
+                .as_deref()
+                .is_some_and(|value| value.eq_ignore_ascii_case(&variable))
+                || catalog.profiles.iter().any(|profile| {
+                    !profile.name.eq_ignore_ascii_case(&name)
+                        && profile
+                            .variable
+                            .as_deref()
+                            .is_some_and(|value| value.eq_ignore_ascii_case(&variable))
+                })
+            {
+                return Err(conflict());
+            }
+            let current = environment.user_value(&variable)?;
+            if previous.is_some_and(|previous| previous.auth_mode == Some(ProfileAuthMode::EnvKey))
+            {
+                if let Some((_, old_key)) = previous_target
+                    && current != UserValue::text(old_key)
+                {
+                    return Err(conflict());
+                }
+            } else if current != UserValue::Missing && current != UserValue::text(key) {
+                return Err(conflict());
+            }
+            (variable, current)
+        } else {
+            (String::new(), UserValue::Missing)
+        };
+        let initial_model = (new_cli.contains(&name)
+            && (previous.is_none()
+                || before.preferences.connections.model_groups.get(&name)
+                    != next.preferences.connections.model_groups.get(&name)))
+        .then(|| {
+            next.preferences
+                .connections
+                .model_groups
+                .get(&name)
+                .map(|group| group.initial_model.as_str())
+        })
+        .flatten();
+        let catalog = super::cli_profile_catalog::CliProfileCatalog::read(paths)?;
         let rendered = render_profile(
             original.as_deref().unwrap_or_default(),
             &name,
             url,
             &variable,
-            initial_model,
+            key,
+            ProfileRenderOptions {
+                auth_mode,
+                model: initial_model,
+                base_provider_ids: &catalog.base_provider_ids,
+                owned: previous.is_some(),
+                provider_template: previous.and_then(|_| {
+                    catalog
+                        .profiles
+                        .iter()
+                        .find(|profile| profile.name == name)
+                        .and_then(|profile| profile.effective_provider.clone())
+                }),
+            },
         )?;
-        binding.variable = Some(variable.clone());
+        binding.variable = (auth_mode == ProfileAuthMode::EnvKey).then(|| variable.clone());
         binding.profile_sha256 = Some(digest(&rendered));
-        environment_changes.push(EnvironmentChange {
-            name: variable,
-            expected: current.fingerprint(),
-            replacement: UserValue::text(key),
-        });
+        if auth_mode == ProfileAuthMode::EnvKey {
+            environment_changes.push(EnvironmentChange {
+                name: variable,
+                expected: current.fingerprint(),
+                replacement: UserValue::text(key),
+            });
+        }
         profile_changes.push(ProfileFileChange {
             name: name.clone(),
             expected: original,
@@ -319,6 +398,7 @@ pub(crate) async fn persist(
         providers: FileChange::Write(secrets_json(&next.secrets)?),
         preferences: FileChange::Write(preferences_json(&next.preferences)?),
     };
+    let environment_changed = !environment_changes.is_empty();
     transactions
         .execute_coordinated(
             CoordinatedRequest {
@@ -332,10 +412,21 @@ pub(crate) async fn persist(
                 environment: environment_changes,
             },
             Some(environment),
-            |_| Ok(()),
+            |paths| {
+                let catalog = super::cli_profile_catalog::CliProfileCatalog::read(paths)?;
+                for (name, binding) in &next.preferences.connections.cli_bindings {
+                    let (_, key) = next.resolve(binding)?;
+                    if !binding_config_matches(&catalog, name, binding, key) {
+                        return Err(conflict());
+                    }
+                }
+                Ok(())
+            },
         )
         .await?;
-    environment.notify_changed();
+    if environment_changed {
+        environment.notify_changed();
+    }
     Ok(())
 }
 
@@ -345,4 +436,59 @@ fn conflict() -> AppError {
         "关联配置或凭据已变化，请刷新后核对再保存。",
         "connection baseline conflict",
     )
+}
+
+pub(super) fn binding_config_matches(
+    catalog: &super::cli_profile_catalog::CliProfileCatalog,
+    name: &str,
+    binding: &ConnectionBinding,
+    key: &str,
+) -> bool {
+    catalog
+        .profiles
+        .iter()
+        .find(|profile| profile.name == name)
+        .is_some_and(|profile| {
+            profile.problem.is_none()
+                && profile.auth_mode == binding.auth_mode
+                && match binding.auth_mode {
+                    Some(ProfileAuthMode::BearerToken) => {
+                        binding.variable.is_none()
+                            && profile
+                                .bearer_token
+                                .as_ref()
+                                .is_some_and(|token| token.as_str() == key)
+                    }
+                    Some(ProfileAuthMode::EnvKey) => {
+                        profile.variable == binding.variable && binding.variable.is_some()
+                    }
+                    None => false,
+                }
+        })
+}
+
+pub(crate) fn binding_intact(
+    paths: &AppPaths,
+    environment: &dyn UserEnvironment,
+    name: &str,
+    binding: &ConnectionBinding,
+    key: &str,
+) -> Result<bool, AppError> {
+    if read_profile(paths, name)?.as_deref().map(digest) != binding.profile_sha256 {
+        return Ok(false);
+    }
+    let catalog = super::cli_profile_catalog::CliProfileCatalog::read(paths)?;
+    if !binding_config_matches(&catalog, name, binding, key) {
+        return Ok(false);
+    }
+    match binding.auth_mode {
+        Some(ProfileAuthMode::BearerToken) => Ok(true),
+        Some(ProfileAuthMode::EnvKey) => {
+            let variable = binding.variable.as_deref().ok_or_else(invalid_connection)?;
+            Ok(super::profile_auth::is_dedicated_variable(name, variable)
+                && !environment.system_has_value(variable)?
+                && environment.user_value(variable)? == UserValue::text(key))
+        }
+        None => Ok(false),
+    }
 }

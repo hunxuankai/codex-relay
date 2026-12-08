@@ -36,11 +36,11 @@ fixture 只能使用明确标识的 `test-key-*-not-real`。专用密钥管理�
 不得复用该返回类型。完整密钥只能存在于短生命周期 manager，对话框关闭、scope dispose 和
 请求作废时必须清空，晚响应不得恢复已关闭状态。
 
-CLI Profile 环境变量的旧值从不返回前端。手填新值只进入遮挡表单和专用保存请求；复用的命名 Key 只在后端解析，IPC 只传条目 ID、名称和编辑目标。不把凭据值放入事件、剪贴板、普通状态或其他持久化副本。遵守 [CLI Profile 环境变量凭据](profile-environment-credentials.md) 的路径及原生适配隔离。
+CLI Profile 环境变量和配置内 Token 的旧值从不返回前端。手填新值只进入遮挡表单和专用保存请求；复用的命名 Key 只在后端解析，IPC 只传条目 ID、名称和编辑目标。不把凭据值放入事件、剪贴板或普通状态；Token 的运行配置和敏感事务快照按[CLI Profile 凭据与认证方式](profile-environment-credentials.md)管理，继续遵守路径及原生适配隔离。
 
 ## 威胁模型
 
-密钥在 `providers.json`、当前 `auth.json`、事务备份快照和对应的 Windows 用户环境变量中可能明文存在。本项目假设当前 Windows 账户和同账户进程基本可信，不抵御已获得当前用户数据访问权的恶意软件，也不适合共享账户、企业团队或受监管环境。
+密钥在 `providers.json`、当前 `auth.json`、含 Token 的 Profile TOML、事务备份快照和对应的 Windows 用户环境变量中可能明文存在。本项目假设当前 Windows 账户和同账户进程基本可信，不抵御已获得当前用户数据访问权的恶意软件，也不适合共享账户、企业团队或受监管环境。
 
 ## 验证要求
 

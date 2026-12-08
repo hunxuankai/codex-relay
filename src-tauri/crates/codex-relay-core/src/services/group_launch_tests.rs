@@ -96,6 +96,7 @@ async fn group_preview_is_read_only_and_apply_creates_one_profile_with_safe_mode
     assert_eq!(completed.groups.len(), 1);
     assert_eq!(group.key_ids.len(), 2);
     let choice = ModelGroupChoice {
+        auth_mode: None,
         group_id: group.id.clone(),
         profile_name: "group-one".into(),
         key_id: group.key_ids[1].clone(),
@@ -157,15 +158,15 @@ async fn group_preview_is_read_only_and_apply_creates_one_profile_with_safe_mode
         environment
             .user_value(&super::connection_state::profile_variable("group-one"))
             .unwrap()
-            == UserValue::text("test-key-group-second-not-real")
+            == UserValue::Missing
     );
     assert!(paths.codex_home.join("group-one.config.toml").exists());
     let command = service.command("group-one", "vendor/model-a").unwrap();
     assert_eq!(command, "codex -p group-one -m vendor/model-a");
     assert!(
-        !fs::read_to_string(paths.codex_home.join("group-one.config.toml"))
+        fs::read_to_string(paths.codex_home.join("group-one.config.toml"))
             .unwrap()
-            .contains("test-key")
+            .contains("experimental_bearer_token")
     );
     assert!(service.command("group-one", "x; exit").is_err());
     assert!(
@@ -181,10 +182,26 @@ async fn group_preview_is_read_only_and_apply_creates_one_profile_with_safe_mode
     let plan2 = service
         .prepare(PrepareModelGroupsInput {
             batch_id: completed.id,
-            choices: vec![reused],
+            choices: vec![reused.clone()],
         })
         .unwrap();
     service.apply(&plan2.id).await.unwrap();
+    reused.auth_mode = Some(crate::models::cli_profile::ProfileAuthMode::EnvKey);
+    reused.key_id = group.key_ids[0].clone();
+    for index in 0..2 {
+        reused.key_id = group.key_ids[index].clone();
+        let plan = service
+            .prepare(PrepareModelGroupsInput {
+                batch_id: started.id.clone(),
+                choices: vec![reused.clone()],
+            })
+            .unwrap();
+        service.apply(&plan.id).await.unwrap();
+    }
+    assert_eq!(
+        connections.list().unwrap().cli_bindings["group-one"].auth_mode,
+        Some(crate::models::cli_profile::ProfileAuthMode::EnvKey)
+    );
     let restarted = GroupLaunchService::new(ModelDiscoveryService::new(connections.clone()));
     assert_eq!(restarted.saved().unwrap().len(), 1);
     assert_eq!(
@@ -344,6 +361,7 @@ async fn applying_two_groups_rolls_back_all_files_and_variables_when_second_prof
         .iter()
         .zip(["one", "two"])
         .map(|(group, name)| ModelGroupChoice {
+            auth_mode: Some(crate::models::cli_profile::ProfileAuthMode::EnvKey),
             group_id: group.id.clone(),
             profile_name: name.into(),
             key_id: group.key_ids[0].clone(),

@@ -271,7 +271,11 @@ fn apply_fast_preference(document: &mut DocumentMut, fast_enabled: bool) -> Resu
     Ok(())
 }
 
-fn set_value_preserving_decor(table: &mut dyn TableLike, key: &str, mut replacement: Item) {
+pub(crate) fn set_value_preserving_decor(
+    table: &mut dyn TableLike,
+    key: &str,
+    mut replacement: Item,
+) {
     if let Some((_key, existing)) = table.get_key_value_mut(key) {
         if let (Some(decor), Some(replacement)) = (
             existing.as_value().map(|existing| existing.decor().clone()),

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ElButton, ElCard, ElTag } from 'element-plus'
-import type { CliProfile, KeyRestriction, ProfileProblem, VariablePresence } from '../types/cliProfile'
+import type { CliProfile, ProfileAuthMode, KeyRestriction, ProfileProblem, VariablePresence } from '../types/cliProfile'
 
 defineProps<{
   profiles: readonly CliProfile[]
@@ -9,7 +9,7 @@ defineProps<{
 
 const emit = defineEmits<{
   copy: [text: string, kind: 'command' | 'variable']
-  edit: [name: string]
+  edit: [name: string, mode?: ProfileAuthMode]
 }>()
 
 const presence: Record<VariablePresence, string> = {
@@ -51,24 +51,35 @@ const restrictionText: Record<KeyRestriction, string> = {
         </header>
 
         <p v-if="profile.problem" class="profile-note">{{ problemText[profile.problem] }}</p>
+        <template v-else-if="profile.keyStatus?.authMode === 'bearerToken'">
+          <div class="profile-credentials">
+            <ElTag effect="plain" size="small">配置内 Token</ElTag>
+            <span>{{ presence[profile.keyStatus.presence] }}</span>
+            <span v-if="profile.keyStatus.inherited">认证继承默认配置</span>
+          </div>
+          <p v-if="profile.keyStatus.presence === 'set'" class="profile-note">当前 Key（配置内 Token）：{{ profile.keyStatus.matchedKeyName ?? '未能匹配已保存的 Key' }}</p>
+          <p v-if="profile.keyStatus.restriction" class="profile-note">{{ restrictionText[profile.keyStatus.restriction] }}</p>
+        </template>
         <template v-else-if="profile.variable && profile.keyStatus">
           <div class="profile-credentials">
+            <ElTag effect="plain" size="small">环境变量</ElTag>
             <code>{{ profile.variable }}</code>
             <ElTag :type="profile.keyStatus.user === 'set' ? 'success' : 'info'" effect="plain" size="small">
-              Windows 用户变量：{{ presence[profile.keyStatus.user] }}
+              Windows 用户变量：{{ presence[profile.keyStatus.user ?? profile.keyStatus.presence] }}
             </ElTag>
             <span v-if="profile.keyStatus.user === 'notDetected' && profile.keyStatus.relayProcess === 'set' && profile.keyStatus.restriction !== 'systemVariable'">
               仅当前 Relay 进程可见
             </span>
             <span v-else>
-              Relay 进程：{{ profile.keyStatus.relayProcess === 'set' ? '可见' : presence[profile.keyStatus.relayProcess] }}
+              Relay 进程：{{ profile.keyStatus.relayProcess === 'set' ? '可见' : presence[profile.keyStatus.relayProcess ?? 'unavailable'] }}
             </span>
           </div>
           <p v-if="profile.keyStatus.user === 'set'" class="profile-note">
             当前 Key（Windows 用户变量）：{{ profile.keyStatus.matchedUserKeyName ?? '未能匹配已保存的 Key' }}
           </p>
+          <p v-if="profile.keyStatus.shadowedToken" class="profile-note">同时存在直接 Token，但 env_key 优先；变量缺失时不会回退 Token。</p>
           <p v-if="profile.keyStatus.restriction" class="profile-note">
-            {{ restrictionText[profile.keyStatus.restriction] }}<template v-if="profile.keyStatus.restriction === 'sharedVariable'">{{ profile.keyStatus.sharedWith.join('、') }}。请为各 Profile 使用专用变量。</template>
+            {{ restrictionText[profile.keyStatus.restriction] }}<template v-if="profile.keyStatus.restriction === 'sharedVariable'">{{ profile.keyStatus.sharedWith.join('、') }}。编辑时将只为当前 Profile 建立独立认证。</template>
           </p>
         </template>
 
@@ -82,22 +93,24 @@ const restrictionText: Record<KeyRestriction, string> = {
             :aria-label="`复制 ${profile.name} 的启动命令`"
             @click="emit('copy', profile.command, 'command')"
           >复制启动命令</ElButton>
-          <template v-if="profile.variable && profile.keyStatus">
+          <template v-if="profile.keyStatus">
+            <ElButton v-if="profile.keyStatus.authMode === 'bearerToken' && !profile.keyStatus.restriction" native-type="button" size="small" :disabled="editBlocked" :aria-label="`${profile.keyStatus.presence === 'set' ? '更换' : '设置'} ${profile.name} 的 Key`" @click="emit('edit', profile.name)">{{ profile.keyStatus.presence === 'set' ? '更换 Key' : '设置 Key' }}</ElButton>
             <ElButton
-              v-if="profile.keyStatus.restriction"
+              v-if="profile.variable && profile.keyStatus.restriction"
               native-type="button"
               size="small"
               :aria-label="`复制 ${profile.name} 的变量名`"
               @click="emit('copy', profile.variable, 'variable')"
             >复制变量名</ElButton>
             <ElButton
-              v-else
+              v-if="profile.variable && (!profile.keyStatus.restriction || profile.keyStatus.restriction === 'sharedVariable')"
               native-type="button"
               size="small"
               :aria-disabled="editBlocked"
               :aria-label="`${profile.keyStatus.user === 'set' ? '更换' : '设置'} ${profile.name} 的 Key`"
               @click="!editBlocked && emit('edit', profile.name)"
             >{{ profile.keyStatus.user === 'set' ? '更换 Key' : '设置 Key' }}</ElButton>
+            <ElButton v-if="profile.keyStatus.authMode === 'envKey' && profile.keyStatus.restriction && !['connectionManaged', 'sharedVariable'].includes(profile.keyStatus.restriction)" native-type="button" size="small" :disabled="editBlocked" @click="emit('edit', profile.name, 'bearerToken')">改用配置内 Token</ElButton>
           </template>
         </div>
         <slot name="connection" :profile="profile" />

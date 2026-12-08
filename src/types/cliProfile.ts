@@ -1,5 +1,7 @@
 import type { ProviderApiKeySummary } from './provider'
 
+export type ProfileAuthMode = 'envKey' | 'bearerToken'
+
 export type ProfileProblem =
   | 'invalidConfiguration'
   | 'missingProvider'
@@ -17,9 +19,14 @@ export type KeyRestriction =
   | 'environmentUnavailable'
 
 export interface ProfileKeyStatus {
-  user: VariablePresence
-  relayProcess: VariablePresence
-  matchedUserKeyName: string | null
+  authMode: ProfileAuthMode
+  presence: VariablePresence
+  matchedKeyName: string | null
+  inherited: boolean
+  shadowedToken: boolean
+  user?: VariablePresence
+  relayProcess?: VariablePresence
+  matchedUserKeyName?: string | null
   restriction: KeyRestriction | null
   sharedWith: readonly string[]
 }
@@ -42,6 +49,11 @@ export interface CliProfileList {
 }
 
 export interface ProfileKeyEdit {
+  authMode: ProfileAuthMode
+  currentAuthMode: ProfileAuthMode
+  canKeepCurrentKey: boolean
+  createsLocalProvider: boolean
+  isolatesVariable: boolean
   profileName: string
   providerId: string
   host: string | null
@@ -65,5 +77,6 @@ export interface ApplyProfileProviderKeyInput {
 }
 
 export interface ProfileKeySaved {
+  authMode: ProfileAuthMode
   windowsNotified: boolean
 }
