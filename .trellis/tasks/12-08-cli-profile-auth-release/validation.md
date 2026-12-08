@@ -32,3 +32,27 @@ Trellis、两套类型、依赖图、fmt、workspace 严格 Clippy 均退出 0�
 | `D:\Kai\Project\unifyProject\codex-relay\src-tauri\target\release\bundle\nsis\Codex Relay_0.7.0_x64-setup.exe` | 5030715 | `2026-12-08T12:14:56.134355+00:00` | `706f557c0b12d7bd8fc338eca8aa8982b16afab98ec3453f28d107bc7a029593` |
 
 普通构建日志 SHA-256：`c7a2bb278c7dc5d45e033240e7bbf6b53765ba3b2343e6caa04999dd953775bf`。
+
+## 首轮远端失败与同工具链修复
+
+- 首轮候选 e917afc、Run 48058265184：完整检查于 2026-12-08T12:22:20Z 失败，Draft 构建 skipped；线上未变更。
+- CI Rust/Clippy 1.100.0 新增固定长度分块 lint，本机初轮默认 1.97.1 未报。修复 user_environment 的字节分块为 as_chunks::<2>()，补工具链核对规范。
+- 同工具链本地 Clippy 又指出模型组测试索引循环，改等价迭代器；最终 1.100 workspace Clippy 退出 0，workspace 全测试退出 0，未降低门禁或超时。
+- 前端、Trellis、类型和依赖输入未变，前一完整检查证据按失效范围复用；新 Rust 全量与普通构建覆盖修改后的候选。
+
+## 修正候选最终构建（Rust 1.100.0）
+
+workspace fmt/Clippy/tests 与移除 updater 签名变量的普通构建均退出 0。Rust 测试 509 通过/0 失败/3 忽略；最终构建约 286 秒。前端无输入变化，复用上文全量证据。
+
+| 最终产物实际路径 | 字节 | 最后写入 UTC | SHA-256 |
+| --- | ---: | --- | --- |
+| `D:\Kai\Project\unifyProject\codex-relay\src-tauri\target\release\CodexRelay.exe` | 20995584 | `2026-12-08T12:48:45.895627+00:00` | `5cb5ee67475ea98dcf59a2fdb3e6c431240046f27b0118c7b791630b45265d16` |
+| `D:\Kai\Project\unifyProject\codex-relay\src-tauri\target\release\bundle\nsis\Codex Relay_0.7.0_x64-setup.exe` | 5039152 | `2026-12-08T12:48:45.038879+00:00` | `ced04da0d8557ea1026de848eb793937f5dddabd912155e3390b681f15183450` |
+
+| 最终阶段日志 | SHA-256 |
+| --- | --- |
+| `rust100-deps` | `c323d7b68f73a57cceceb113e24f7baaab0fd4a681c77e8c3da377e1fd6a09cf` |
+| `rust100-fmt` | `e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855` |
+| `rust100-clippy` | `9e8d616cc56e03b40690e88aba3cc449f8ed82c8a8062b7b424dda96ebb36f24` |
+| `rust100-tests` | `d92319c63718bde6e1d804aae21154d42dc323f944ba490bcf4872563ac82d85` |
+| `rust100-build` | `be370208032cf734bdbdf73011ecc3513c2e9a8f53f922a058d9952651dc1069` |

@@ -36,6 +36,12 @@ Provider 快速测试必须直接选择 core package，完整检查则覆盖整�
 - 写入失败通过可替换 `FileOps` 或现有故障注入点确定性触发。
 - 并发、回滚、损坏文件和未知字段保留必须验证公开结果与最终字节，而非只测内部调用顺序。
 
+## 发布工具链核对
+
+- 发布前同时记录本机 `rustc --version`、`cargo clippy --version` 与 CI 实际版本；默认 stable 的显示名相同不代表工具链版本一致。
+- CI 采用较新 stable 时，用对应已安装工具链复核 workspace Clippy 和测试；不通过降级 CI 或 `allow` 屏蔽新警告。
+- 固定长度字节解析在 Rust 1.100 使用 `slice.as_chunks::<N>().0.iter()`，先验证余数/长度再转换；`chunks_exact(常量)` 会触发 `chunks_exact_to_as_chunks`，在 `-D warnings` 下阻止发布。
+
 ## 禁止模式
 
 ```rust

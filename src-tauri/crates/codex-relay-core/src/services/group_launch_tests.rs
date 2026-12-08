@@ -188,8 +188,8 @@ async fn group_preview_is_read_only_and_apply_creates_one_profile_with_safe_mode
     service.apply(&plan2.id).await.unwrap();
     reused.auth_mode = Some(crate::models::cli_profile::ProfileAuthMode::EnvKey);
     reused.key_id = group.key_ids[0].clone();
-    for index in 0..2 {
-        reused.key_id = group.key_ids[index].clone();
+    for key_id in group.key_ids.iter().take(2) {
+        reused.key_id = key_id.clone();
         let plan = service
             .prepare(PrepareModelGroupsInput {
                 batch_id: started.id.clone(),

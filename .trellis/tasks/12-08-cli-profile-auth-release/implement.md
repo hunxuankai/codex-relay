@@ -28,3 +28,16 @@
 - 普通构建已移除进程 updater 签名变量，当前仍在编译，尚未报告构建成功。
 
 - 本地全量门禁和普通构建完成，实际 Release/NSIS 路径、大小、UTC 时间、SHA-256 已记录 validation.md。候选输入仅六文件版本/说明，依赖无升级；产品源码与已验证功能提交一致。进入精确提交、普通推送、唯一 Run 派发。
+
+## 首轮 CI 失败与修复
+
+Run 48058265184 于 2026-12-08T12:22:24Z 以 failure 结束，完整检查失败，Draft 构建 skipped，未产生可发布 Draft。
+根因：本机默认 Rust 1.97.1 / Clippy 0.1.97，CI stable 现为 Rust/Clippy 1.100.0，新 `chunks_exact_to_as_chunks` lint 在 `user_environment.rs:29` 被 `-D warnings` 拒绝。
+局部等价修改为 `as_chunks::<2>().0.iter()` 并保留所有检查；使用已安装 1.100.0 执行 workspace fmt/Clippy/tests 与普通构建。前端/Trellis 输入未变，保留已通过全量证据，不重复无关检查。修复后用新候选 SHA 重试，不重跑失败提交。
+初次日志保存在 `ci-first-failure.log`；首轮本地隔离空目录用非递归 rmdir 已删除且核验不存在。
+
+- Rust 1.100 首轮本地 Clippy 继续发现新诊断：测试中的 0..2 范围循环只索引 Key 列表，改为迭代器；保留同样两把 Key 的回归行为。修改后 workspace 严格 Clippy 退出 0（14.75 秒），正在运行同工具链全测试和构建。第二次远端派发尚未发生。
+
+- Rust 1.100 全测试：509 通过、0 失败、3 忽略，耗时约 495 秒；普通构建目前链接中，未触发第二远端 Run。实际 Rust 1.100.0 (0ef1bc386 2026-11-09) / Clippy 0.1.100，与首轮 CI 对齐。
+
+- 修正候选本地 Rust 1.100 全量及普通构建全部退出 0；最终产物枚举与日志哈希记录 validation.md。两次新建的 Rust100 空临时目录已逐个非递归删除并核验不存在。进入修正提交与唯一新 Run。
