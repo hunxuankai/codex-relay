@@ -1,6 +1,6 @@
 import { flushPromises, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { ElSelect } from 'element-plus'
+import { ElDialog, ElSelect } from 'element-plus'
 import { RelayCommandError } from '../../services/tauri'
 import type { ProfileAuthMode } from '../../types/cliProfile'
 import type { ConnectionBinding, ConnectionList } from '../../types/connection'
@@ -28,10 +28,22 @@ const catalog: ConnectionList = {
   fingerprints: { config: missing, auth: missing, providers: missing, preferences: missing },
 }
 const wrappers: Array<{ unmount(): void }> = []
-function mountPanel(props: Partial<{ target: string; kind: 'cli' | 'global'; authMode: ProfileAuthMode }> = {}) {
-  const wrapper = mount(ConnectionBindingPanel, { props: { target: 'one', kind: 'cli', ...props } })
+function mountPanel(
+  props: Partial<{ target: string; kind: 'cli' | 'global'; authMode: ProfileAuthMode }> = {},
+  attachToBody = false,
+) {
+  const wrapper = mount(ConnectionBindingPanel, {
+    ...(attachToBody ? { attachTo: document.body } : {}),
+    props: { target: 'one', kind: 'cli', ...props },
+  })
   wrappers.push(wrapper)
   return wrapper
+}
+async function openBindingDialog(wrapper: ReturnType<typeof mountPanel>) {
+  const trigger = wrapper.findAll('button').find(button => ['修改关联', '关联档案'].includes(button.text().trim()))
+  expect(trigger, '打开连接档案关联弹窗按钮').toBeDefined()
+  await trigger!.trigger('click')
+  await flushPromises()
 }
 function selection(wrapper: ReturnType<typeof mountPanel>, label: string) {
   const control = wrapper.findAllComponents(ElSelect).find(item => item.props('ariaLabel') === label)
@@ -39,13 +51,37 @@ function selection(wrapper: ReturnType<typeof mountPanel>, label: string) {
   return control
 }
 
-describe('连接档案关联表单', () => {
+describe('连接档案关联摘要与弹窗', () => {
   beforeEach(() => {
     vi.resetAllMocks()
     client.onProvidersChanged.mockResolvedValue(() => {})
     client.listConnectionProfiles.mockResolvedValue(catalog)
   })
   afterEach(() => wrappers.splice(0).forEach(wrapper => wrapper.unmount()))
+
+  it('默认仅展示紧凑关联摘要条，不平铺下拉框，点击按钮打开弹窗', async () => {
+    const wrapper = mountPanel({ authMode: 'bearerToken' })
+    await flushPromises()
+    expect(wrapper.findAllComponents(ElSelect)).toHaveLength(0)
+    expect(wrapper.text()).toContain('共享档案')
+    expect(wrapper.text()).toContain('主地址')
+    expect(wrapper.text()).toContain('主用')
+    expect(wrapper.text()).toContain('配置内 Token')
+    expect(wrapper.text()).toContain('修改关联')
+
+    await openBindingDialog(wrapper)
+    expect(wrapper.getComponent(ElDialog).props('modelValue')).toBe(true)
+    expect(wrapper.findAllComponents(ElSelect).length).toBeGreaterThanOrEqual(4)
+  })
+
+  it('未关联时展示未关联状态与关联档案入口', async () => {
+    client.listConnectionProfiles.mockResolvedValue({ ...catalog, cliBindings: {} })
+    const wrapper = mountPanel()
+    await flushPromises()
+    expect(wrapper.findAllComponents(ElSelect)).toHaveLength(0)
+    expect(wrapper.text()).toContain('未关联')
+    expect(wrapper.text()).toContain('关联档案')
+  })
 
   it.each([
     { actual: 'bearerToken', stored: 'envKey', help: 'Token 以明文写入当前 Profile' },
@@ -56,15 +92,21 @@ describe('连接档案关联表单', () => {
     })
     const wrapper = mountPanel({ authMode: actual })
     await flushPromises()
+    await openBindingDialog(wrapper)
     expect(wrapper.getComponent(ProfileAuthModeSelect).props('modelValue')).toBe(actual)
     expect(wrapper.text()).toContain(help)
     expect(client.bindCliConnection).not.toHaveBeenCalled()
     expect(client.bindGlobalConnection).not.toHaveBeenCalled()
   })
 
-  it('晚到的扫描方式和关联刷新保留草稿，显式保存提交用户选择', async () => {
-    const wrapper = mountPanel()
+  it('晚到的扫描方式和关联刷新保留草稿，显式保存提交用户选择并关闭弹窗', async () => {
+    const wrapper = mountPanel({}, true)
     await flushPromises()
+    const opener = wrapper.get<HTMLButtonElement>('[aria-label="修改 one 的连接档案"]')
+    opener.element.focus()
+    await opener.trigger('click')
+    await flushPromises()
+
     const key = selection(wrapper, '选择关联 Key')
     key.vm.$emit('update:modelValue', 'backup')
     key.vm.$emit('change', 'backup')
@@ -87,18 +129,43 @@ describe('连接档案关联表单', () => {
     client.bindCliConnection.mockResolvedValue({
       ...catalog, cliBindings: { one: { ...binding, apiKeyId: 'backup', authMode: 'bearerToken' } },
     })
-    await wrapper.findAll('button').find(button => button.text() === '保存关联')!.trigger('click')
+    await wrapper.findAll('button').find(button => button.text().trim() === '保存关联')!.trigger('click')
     await flushPromises()
     expect(client.bindCliConnection).toHaveBeenCalledWith({
       target: 'one', connectionId: 'connection', baseUrlId: 'url', apiKeyId: 'backup',
       authMode: 'bearerToken', expectedFiles: catalog.fingerprints,
     })
     expect(wrapper.emitted('saved')).toHaveLength(1)
+    expect(wrapper.getComponent(ElDialog).props('modelValue')).toBe(false)
+    expect(document.activeElement).toBe(opener.element)
+  })
+
+  it('取消关闭弹窗后丢弃未保存草稿并恢复焦点', async () => {
+    const wrapper = mountPanel({ authMode: 'envKey' }, true)
+    await flushPromises()
+    const opener = wrapper.get<HTMLButtonElement>('[aria-label="修改 one 的连接档案"]')
+    opener.element.focus()
+    await opener.trigger('click')
+    await flushPromises()
+
+    const key = selection(wrapper, '选择关联 Key')
+    key.vm.$emit('update:modelValue', 'backup')
+    key.vm.$emit('change', 'backup')
+    await flushPromises()
+
+    await wrapper.findAll('button').find(button => button.text().trim() === '取消')!.trigger('click')
+    await flushPromises()
+    expect(wrapper.getComponent(ElDialog).props('modelValue')).toBe(false)
+    expect(document.activeElement).toBe(opener.element)
+
+    await openBindingDialog(wrapper)
+    expect(selection(wrapper, '选择关联 Key').props('modelValue')).toBe('primary')
   })
 
   it('未编辑时晚到的实际方式会更新选择和说明，保留关联地址与 Key', async () => {
     const wrapper = mountPanel()
     await flushPromises()
+    await openBindingDialog(wrapper)
     expect(wrapper.getComponent(ProfileAuthModeSelect).props('modelValue')).toBe('envKey')
     await wrapper.setProps({ authMode: 'bearerToken' })
     await flushPromises()
@@ -120,12 +187,14 @@ describe('连接档案关联表单', () => {
     })
     const wrapper = mountPanel()
     await flushPromises()
+    await openBindingDialog(wrapper)
     expect(wrapper.getComponent(ProfileAuthModeSelect).props('modelValue')).toBe(expected)
   })
 
   it('只编辑 Key 后也保留草稿认证方式，扫描更新不清空选择', async () => {
     const wrapper = mountPanel({ authMode: 'envKey' })
     await flushPromises()
+    await openBindingDialog(wrapper)
     const key = selection(wrapper, '选择关联 Key')
     key.vm.$emit('update:modelValue', 'backup')
     key.vm.$emit('change', 'backup')
@@ -145,11 +214,13 @@ describe('连接档案关联表单', () => {
     }))
     const wrapper = mountPanel({ authMode: 'bearerToken' })
     await flushPromises()
+    await openBindingDialog(wrapper)
     wrapper.getComponent(ProfileAuthModeSelect).vm.$emit('update:modelValue', 'envKey')
     await flushPromises()
     await wrapper.setProps({ target: 'two' })
     await flushPromises()
     expect(wrapper.attributes('aria-label')).toBe('two 的连接档案关联')
+    await openBindingDialog(wrapper)
     expect(wrapper.getComponent(ProfileAuthModeSelect).props('modelValue')).toBe('bearerToken')
     expect(selection(wrapper, '选择关联 Key').props('modelValue')).toBe('backup')
     expect(client.bindCliConnection).not.toHaveBeenCalled()
@@ -163,13 +234,15 @@ describe('连接档案关联表单', () => {
     client.bindGlobalConnection.mockResolvedValue(globalCatalog)
     const wrapper = mountPanel({ authMode: 'bearerToken' })
     await flushPromises()
+    await openBindingDialog(wrapper)
     wrapper.getComponent(ProfileAuthModeSelect).vm.$emit('update:modelValue', 'envKey')
     await flushPromises()
     await wrapper.setProps({ kind: 'global' })
     await flushPromises()
+    await openBindingDialog(wrapper)
     expect(wrapper.findComponent(ProfileAuthModeSelect).exists()).toBe(false)
     expect(selection(wrapper, '选择关联 Key').props('modelValue')).toBe('backup')
-    await wrapper.findAll('button').find(button => button.text() === '保存关联')!.trigger('click')
+    await wrapper.findAll('button').find(button => button.text().trim() === '保存关联')!.trigger('click')
     await flushPromises()
     expect(client.bindGlobalConnection).toHaveBeenCalledWith({
       target: 'one', connectionId: 'connection', baseUrlId: 'url', apiKeyId: 'backup',
@@ -178,20 +251,22 @@ describe('连接档案关联表单', () => {
     expect(client.bindCliConnection).not.toHaveBeenCalled()
   })
 
-  it('冲突保存失败后保留草稿和错误提示，不报告保存成功', async () => {
+  it('冲突保存失败后保持弹窗打开并保留草稿和错误提示，不报告保存成功', async () => {
     client.bindCliConnection.mockRejectedValue(new RelayCommandError(
       'EXTERNAL_MODIFICATION_CONFLICT', '关联已变化，请刷新后核对。',
     ))
     const wrapper = mountPanel({ authMode: 'envKey' })
     await flushPromises()
+    await openBindingDialog(wrapper)
     const key = selection(wrapper, '选择关联 Key')
     key.vm.$emit('update:modelValue', 'backup')
     key.vm.$emit('change', 'backup')
     wrapper.getComponent(ProfileAuthModeSelect).vm.$emit('update:modelValue', 'bearerToken')
     await flushPromises()
-    await wrapper.findAll('button').find(button => button.text() === '保存关联')!.trigger('click')
+    await wrapper.findAll('button').find(button => button.text().trim() === '保存关联')!.trigger('click')
     await flushPromises()
-    expect(wrapper.get('[role="alert"]').text()).toBe('关联已变化，请刷新后核对。')
+    expect(wrapper.getComponent(ElDialog).props('modelValue')).toBe(true)
+    expect(wrapper.get('[role="alert"]').text()).toContain('关联已变化，请刷新后核对。')
     expect(wrapper.emitted('saved')).toBeUndefined()
     client.listConnectionProfiles.mockResolvedValue({ ...catalog })
     client.onProvidersChanged.mock.calls[0]![0]()

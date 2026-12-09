@@ -1,6 +1,8 @@
 import { flushPromises, mount } from '@vue/test-utils'
 import type { VueWrapper } from '@vue/test-utils'
+import { ElDialog } from 'element-plus'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import ConnectionCreateForm from '../components/connections/ConnectionCreateForm.vue'
 import { RelayCommandError } from '../services/tauri'
 import type { ConnectionList } from '../types/connection'
 import ConnectionsView from './ConnectionsView.vue'
@@ -25,13 +27,14 @@ const draftKey = 'test-key-create-form-not-real'
 const conflictMessage = '关联配置或凭据已变化，请刷新后核对再保存。'
 
 async function clickButton(wrapper: VueWrapper, text: string) {
-  const button = wrapper.findAll('button').find(button => button.text() === text)
+  const button = wrapper.findAll('button').find(button => button.text().trim() === text)
   expect(button, text).toBeDefined()
   await button!.trigger('click')
 }
 
 async function fillDraft(wrapper: VueWrapper) {
   await clickButton(wrapper, '新建档案')
+  await flushPromises()
   await wrapper.get('[name="connection-name"]').setValue('独立档案')
   await wrapper.get('[name="connection-url"]').setValue('https://connection.example.test/v1')
   await wrapper.get('[name="connection-key"]').setValue(draftKey)
@@ -43,7 +46,14 @@ function keyValue(wrapper: VueWrapper) {
 
 function mountView() {
   return mount(ConnectionsView, {
-    global: { stubs: { ProviderApiKeyManagerDialog: true, ProviderBaseUrlManagerDialog: true, ConfirmDialog: true } },
+    global: {
+      stubs: {
+        teleport: true,
+        ProviderApiKeyManagerDialog: true,
+        ProviderBaseUrlManagerDialog: true,
+        ConfirmDialog: true,
+      },
+    },
   })
 }
 
@@ -57,9 +67,15 @@ beforeEach(() => {
 afterEach(() => wrapper.unmount())
 
 describe('连接档案创建', () => {
-  it('失败与刷新保留遮挡输入，用新基线重试成功后清空表单', async () => {
+  it('以弹窗展示创建表单，失败与弹窗内刷新保留遮挡输入，重试成功后关闭并清空', async () => {
     await flushPromises()
+    expect(wrapper.find('form').exists()).toBe(false)
+
     await fillDraft(wrapper)
+    const createDialog = wrapper.getComponent(ConnectionCreateForm).getComponent(ElDialog)
+    expect(createDialog.props('modelValue')).toBe(true)
+    expect(wrapper.text()).not.toContain('收起表单')
+
     let reject!: (error: Error) => void
     commands.createConnectionProfile.mockReturnValueOnce(new Promise((_resolve, fail) => { reject = fail }))
     await wrapper.get('form').trigger('submit')
@@ -69,14 +85,14 @@ describe('连接档案创建', () => {
     reject(new RelayCommandError('EXTERNAL_MODIFICATION_CONFLICT', conflictMessage))
     await flushPromises()
 
-    expect(wrapper.text()).toContain(conflictMessage)
+    expect(wrapper.getComponent(ConnectionCreateForm).get('[role="alert"]').text()).toContain(conflictMessage)
     expect(keyValue(wrapper) === draftKey).toBe(true)
     expect(wrapper.get('[name="connection-key"]').attributes('type')).toBe('password')
     expect(wrapper.text()).not.toContain('API Key 为必填项')
     expect(wrapper.text()).not.toContain(draftKey)
     commands.onProvidersChanged.mock.calls[0]![0]()
     await flushPromises()
-    expect(wrapper.text()).toContain(conflictMessage)
+    expect(wrapper.getComponent(ConnectionCreateForm).get('[role="alert"]').text()).toContain(conflictMessage)
     expect(keyValue(wrapper) === draftKey).toBe(true)
 
     const refreshed: ConnectionList = {
@@ -84,7 +100,7 @@ describe('连接档案创建', () => {
       fingerprints: { ...initial.fingerprints, config: { exists: true, len: 2, modifiedUnixMillis: 2, sha256: 'new-config' } },
     }
     commands.listConnectionProfiles.mockResolvedValue(refreshed)
-    await clickButton(wrapper, '刷新')
+    await wrapper.get('[aria-label="刷新档案基线"]').trigger('click')
     await flushPromises()
     expect(keyValue(wrapper) === draftKey).toBe(true)
     expect(commands.createConnectionProfile).toHaveBeenCalledTimes(1)
@@ -101,21 +117,27 @@ describe('连接档案创建', () => {
     expect(wrapper.find('form').exists()).toBe(false)
     expect(wrapper.text()).toContain('已创建连接档案「独立档案」。')
     await clickButton(wrapper, '新建档案')
+    await flushPromises()
     expect(keyValue(wrapper)).toBe('')
   })
 
-  it.each(['取消', '收起表单', '离开页面'])('%s 后重新打开表单不保留密钥', async (action) => {
+  it.each(['取消', '关闭弹窗', '离开页面'])('%s 后重新打开弹窗不保留密钥', async (action) => {
     await flushPromises()
     await fillDraft(wrapper)
     if (action === '离开页面') {
       wrapper.unmount()
       wrapper = mountView()
       await flushPromises()
+    } else if (action === '关闭弹窗') {
+      wrapper.getComponent(ConnectionCreateForm).getComponent(ElDialog).vm.$emit('update:modelValue', false)
+      await flushPromises()
     } else {
       await clickButton(wrapper, action)
+      await flushPromises()
     }
     expect(wrapper.find('form').exists()).toBe(false)
     await clickButton(wrapper, '新建档案')
+    await flushPromises()
     expect(keyValue(wrapper)).toBe('')
     expect(commands.createConnectionProfile).not.toHaveBeenCalled()
   })

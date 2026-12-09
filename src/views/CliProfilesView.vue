@@ -7,6 +7,7 @@ import ProfileKeyDialog from '../components/ProfileKeyDialog.vue'
 import ConnectionBindingPanel from '../components/connections/ConnectionBindingPanel.vue'
 import ModelDiscoveryPanel from '../components/connections/ModelDiscoveryPanel.vue'
 import { useCliProfiles } from '../composables/useCliProfiles'
+import { useConnections } from '../composables/useConnections'
 
 type CliTab = 'profiles' | 'discovery'
 
@@ -32,6 +33,7 @@ const {
 
 withDefaults(defineProps<{ networkProxyEnabled?: boolean }>(), { networkProxyEnabled: false })
 
+const connections = useConnections()
 const activeTab = shallowRef<CliTab>('profiles')
 const profileCount = computed(() => inventory.value?.profiles.length ?? 0)
 const tabOptions = computed(() => [
@@ -39,7 +41,12 @@ const tabOptions = computed(() => [
   { label: '模型发现与批量分组', value: 'discovery' },
 ])
 
-onMounted(refresh)
+function refreshAll() {
+  void refresh()
+  void connections.refresh()
+}
+
+onMounted(refreshAll)
 </script>
 
 <template>
@@ -53,7 +60,7 @@ onMounted(refresh)
         <ElButton size="small" native-type="button" aria-label="打开 Windows 环境变量" @click="openWindowsSettings">
           Windows 环境变量
         </ElButton>
-        <ElButton size="small" native-type="button" :loading="loading" :disabled="busy" @click="refresh">
+        <ElButton size="small" native-type="button" :loading="loading" :disabled="busy" @click="refreshAll">
           刷新
         </ElButton>
       </div>
@@ -99,6 +106,7 @@ onMounted(refresh)
           <ConnectionBindingPanel
             :target="profile.name"
             :auth-mode="profile.keyStatus?.authMode"
+            :connections="connections"
             kind="cli"
             :disabled="busy"
             @saved="refresh"
@@ -117,7 +125,7 @@ onMounted(refresh)
     <section v-else class="tab-panel" aria-label="模型发现与分组工作区">
       <ModelDiscoveryPanel
         :network-proxy-enabled="networkProxyEnabled"
-        @applied="refresh"
+        @applied="refreshAll"
       />
     </section>
 

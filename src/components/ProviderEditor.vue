@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { computed, nextTick, reactive, useId, useTemplateRef, watch } from 'vue'
-import { ElButton, ElCheckbox, ElInput, ElOption, ElSelect, ElSwitch, ElTag } from 'element-plus'
+import { computed, nextTick, onBeforeUnmount, onScopeDispose, reactive, shallowRef, useId, useTemplateRef, watch } from 'vue'
+import { ElButton, ElCheckbox, ElDialog, ElInput, ElOption, ElSelect, ElSwitch, ElTag } from 'element-plus'
+import type { InputInstance } from 'element-plus'
 import type {
   CreateProviderInput,
   FileSetFingerprint,
@@ -14,14 +15,16 @@ type EditorMode = 'create' | 'edit'
 
 const props = withDefaults(
   defineProps<{
+    open?: boolean
     mode: EditorMode
     provider: ProviderProfile | null
-    fingerprints: FileSetFingerprint
+    fingerprints: FileSetFingerprint | null
     busy: boolean
+    errorMessage?: string | null
     existingIds?: readonly string[]
     modelCatalog?: readonly ModelCatalogItem[]
   }>(),
-  { existingIds: () => [], modelCatalog: () => [] },
+  { open: true, errorMessage: null, existingIds: () => [], modelCatalog: () => [] },
 )
 
 const emit = defineEmits<{
@@ -56,6 +59,11 @@ const errors = reactive({
   apiKey: '',
 })
 const form = useTemplateRef<HTMLFormElement>('form')
+const idInput = useTemplateRef<InputInstance>('idInput')
+const nameInput = useTemplateRef<InputInstance>('nameInput')
+const previousFocus = shallowRef<HTMLElement | null>(null)
+let focusTimer: ReturnType<typeof setTimeout> | null = null
+let unmounted = false
 
 const preferenceModel = computed(() => {
   const savedModel = props.mode === 'edit' ? props.provider?.selectedModel : null
@@ -102,22 +110,76 @@ const isDirty = computed(() => {
 })
 const canSyncActiveChanges = computed(() => activeFieldsChanged.value)
 
+function clearFocusTimer() {
+  if (focusTimer !== null) {
+    clearTimeout(focusTimer)
+    focusTimer = null
+  }
+}
+
+function scheduleFocus() {
+  clearFocusTimer()
+  focusTimer = setTimeout(() => {
+    focusTimer = null
+    if (unmounted || !props.open) return
+    if (props.mode === 'create') idInput.value?.focus()
+    else nameInput.value?.focus()
+  }, 0)
+}
+
+function clearErrors() {
+  errors.id = ''
+  errors.name = ''
+  errors.baseUrlName = ''
+  errors.baseUrl = ''
+  errors.models = ''
+  errors.apiKeyName = ''
+  errors.apiKey = ''
+}
+
+function resetDraft() {
+  draft.id = props.mode === 'edit' ? (props.provider?.id ?? '') : ''
+  draft.name = props.mode === 'edit' ? (props.provider?.name ?? '') : ''
+  draft.baseUrlName = ''
+  draft.baseUrl = ''
+  draft.models = props.mode === 'edit' ? [...(props.provider?.models ?? [])] : []
+  draft.apiKeyName = ''
+  draft.apiKey = ''
+  draft.fastEnabled = props.mode === 'edit' ? (props.provider?.fastEnabled ?? false) : false
+  draft.activateAfterSave = false
+  draft.syncIfActive = false
+  clearErrors()
+}
+
 watch(
-  () => [props.mode, props.provider] as const,
-  () => {
-    draft.id = props.provider?.id ?? ''
-    draft.name = props.provider?.name ?? ''
-    draft.baseUrlName = ''
-    draft.baseUrl = ''
-    draft.models = [...(props.provider?.models ?? [])]
-    draft.apiKeyName = ''
+  () => props.open,
+  async (open, wasOpen) => {
+    if (open) {
+      if (!wasOpen) {
+        previousFocus.value = document.activeElement instanceof HTMLElement ? document.activeElement : null
+      }
+      resetDraft()
+      await nextTick()
+      if (!unmounted) scheduleFocus()
+      return
+    }
+    clearFocusTimer()
     draft.apiKey = ''
-    draft.fastEnabled = props.provider?.fastEnabled ?? false
-    draft.activateAfterSave = false
-    draft.syncIfActive = false
-    clearErrors()
+    resetDraft()
+    await nextTick()
+    if (!unmounted && previousFocus.value?.isConnected) {
+      previousFocus.value.focus()
+    }
+    previousFocus.value = null
   },
   { immediate: true },
+)
+
+watch(
+  [() => props.mode, () => props.provider?.id ?? null],
+  () => {
+    if (props.open) resetDraft()
+  },
 )
 
 watch(
@@ -131,16 +193,6 @@ watch(
 watch(canSyncActiveChanges, (canSync) => {
   if (!canSync) draft.syncIfActive = false
 })
-
-function clearErrors() {
-  errors.id = ''
-  errors.name = ''
-  errors.baseUrlName = ''
-  errors.baseUrl = ''
-  errors.models = ''
-  errors.apiKeyName = ''
-  errors.apiKey = ''
-}
 
 function normalizeId() {
   draft.id = draft.id.trim().toLowerCase()
@@ -177,6 +229,7 @@ function validate() {
 }
 
 async function submit() {
+  if (props.busy || !props.fingerprints) return
   if (!validate()) {
     await nextTick()
     form.value?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus()
@@ -207,14 +260,47 @@ async function submit() {
     syncIfActive: canSyncActiveChanges.value ? draft.syncIfActive : false,
   })
 }
+
+function cancel() {
+  if (props.busy) return
+  draft.apiKey = ''
+  emit('cancel')
+}
+
+function handleModelValue(value: boolean) {
+  if (!value && props.open && !props.busy) cancel()
+}
+
+onBeforeUnmount(() => {
+  unmounted = true
+  clearFocusTimer()
+  draft.apiKey = ''
+  previousFocus.value = null
+})
+
+onScopeDispose(() => {
+  draft.apiKey = ''
+})
 </script>
 
 <template>
-  <section class="provider-editor" :aria-label="mode === 'create' ? '新增 Provider' : '编辑 Provider'">
-    <header class="editor-header">
+  <ElDialog
+    class="provider-editor-dialog"
+    :model-value="open"
+    :title="mode === 'create' ? '新增 Provider' : `编辑 ${provider?.name ?? 'Provider'}`"
+    width="min(42rem, calc(100vw - 2rem))"
+    top="min(6vh, 2.5rem)"
+    :close-on-click-modal="false"
+    :close-on-press-escape="!busy"
+    :show-close="!busy"
+    destroy-on-close
+    @update:model-value="handleModelValue"
+    @opened="scheduleFocus"
+  >
+    <template #header>
       <div class="editor-heading">
         <div class="editor-title-row">
-          <h2 class="editor-title">{{ mode === 'create' ? '新增 Provider' : `编辑 ${provider?.name}` }}</h2>
+          <h2 class="editor-title">{{ mode === 'create' ? '新增 Provider' : `编辑 ${provider?.name ?? 'Provider'}` }}</h2>
           <ElTag v-if="isDirty" type="warning" effect="plain" size="small" round>未保存更改</ElTag>
         </div>
         <p class="editor-subtitle">
@@ -225,18 +311,27 @@ async function submit() {
           }}
         </p>
       </div>
-      <ElButton native-type="button" :disabled="busy" @click="emit('cancel')">取消</ElButton>
-    </header>
+    </template>
 
-    <p v-if="mode === 'edit' && provider?.isActive" class="current-notice" role="note">
-      这是当前 Provider。修改名称、模型或 Fast 后，可在底部勾选立即同步当前 Codex 配置。
-    </p>
+    <form
+      v-if="open"
+      ref="form"
+      class="editor-form"
+      :aria-label="mode === 'create' ? '新增 Provider' : '编辑 Provider'"
+      novalidate
+      @submit.prevent="submit"
+    >
+      <p v-if="errorMessage" class="editor-error" role="alert">{{ errorMessage }}</p>
 
-    <form ref="form" class="editor-form" novalidate @submit.prevent="submit">
+      <p v-if="mode === 'edit' && provider?.isActive" class="current-notice" role="note">
+        这是当前 Provider。修改名称、模型或 Fast 后，可在底部勾选立即同步当前 Codex 配置。
+      </p>
+
       <div class="form-row-2">
         <label class="field">
           <span>Provider ID</span>
           <ElInput
+            ref="idInput"
             v-model="draft.id"
             name="provider-id"
             placeholder="例如：openai-main"
@@ -252,6 +347,7 @@ async function submit() {
         <label class="field">
           <span>显示名称</span>
           <ElInput
+            ref="nameInput"
             v-model="draft.name"
             name="provider-name"
             placeholder="例如：主力 OpenAI 中转"
@@ -393,101 +489,112 @@ async function submit() {
           保存后立即同步当前 Codex 配置
         </ElCheckbox>
       </div>
+    </form>
 
+    <template #footer>
       <div class="editor-footer">
+        <ElButton native-type="button" :disabled="busy" @click="cancel">取消</ElButton>
         <ElButton
           class="submit-button"
           type="primary"
-          native-type="submit"
+          native-type="button"
           :loading="busy"
           :disabled="busy"
+          @click="submit"
         >
           {{ busy ? '正在保存…' : '保存 Provider' }}
         </ElButton>
-        <ElButton native-type="button" :disabled="busy" @click="emit('cancel')">取消</ElButton>
       </div>
-    </form>
-  </section>
+    </template>
+  </ElDialog>
 </template>
 
 <style scoped>
-.provider-editor {
-  display: grid;
-  gap: 0.85rem;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
-  padding: 1rem;
-  background: var(--surface);
-}
-
-.editor-form,
-.field {
-  display: grid;
-  gap: 0.75rem;
-}
-
-.editor-header {
-  display: flex;
-  align-items: start;
-  justify-content: space-between;
-  gap: 0.75rem;
-  padding-bottom: 0.65rem;
-  border-bottom: 1px solid var(--border-subtle);
-}
-
 .editor-heading {
   display: grid;
-  gap: 0.25rem;
+  gap: 0.2rem;
+  min-width: 0;
 }
 
 .editor-title-row {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 0.5rem;
+  gap: 0.45rem;
 }
 
 .editor-title,
-.editor-subtitle {
+.editor-subtitle,
+.current-notice,
+.editor-error {
   margin: 0;
 }
 
 .editor-title {
-  font-size: 1.1rem;
-  font-weight: 700;
+  font-size: 1.05rem;
+  font-weight: 650;
+  color: var(--text-primary);
 }
 
 .editor-subtitle {
-  font-size: 0.82rem;
+  font-size: 0.8rem;
   color: var(--text-secondary);
+}
+
+.editor-form,
+.field {
+  display: grid;
+  gap: 0.7rem;
+}
+
+.field {
+  gap: 0.25rem;
+  min-width: 0;
+  font-size: 0.84rem;
+  font-weight: 600;
+  color: var(--text-primary);
 }
 
 .form-row-2 {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 0.75rem;
+  gap: 0.65rem 0.75rem;
 }
 
-.field {
-  gap: 0.3rem;
-  font-size: 0.85rem;
-  font-weight: 600;
+.editor-error {
+  border: 1px solid var(--danger-border);
+  border-radius: var(--radius-md);
+  padding: 0.55rem 0.75rem;
+  background: var(--danger-soft);
+  color: var(--danger);
+  font-size: 0.82rem;
+}
+
+.current-notice {
+  border: 1px solid var(--accent-border);
+  border-radius: var(--radius-md);
+  padding: 0.55rem 0.75rem;
+  background: var(--accent-soft);
   color: var(--text-primary);
+  font-size: 0.82rem;
 }
 
-.field :deep(.el-input__inner) {
-  font: inherit;
+.field-hint {
+  color: var(--text-secondary);
+  font-size: 0.78rem;
   font-weight: 400;
 }
 
-.field :deep(.el-select) {
-  width: 100%;
+.field-error {
+  color: var(--danger);
+  font-size: 0.78rem;
+  font-weight: 400;
 }
 
 .fast-box {
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
-  padding: 0.65rem 0.75rem;
+  padding: 0.65rem 0.8rem;
   background: var(--surface-muted);
 }
 
@@ -495,7 +602,7 @@ async function submit() {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 0.85rem;
+  gap: 0.75rem;
 }
 
 .fast-copy {
@@ -505,29 +612,8 @@ async function submit() {
 
 .fast-title {
   font-size: 0.86rem;
-  font-weight: 650;
-}
-
-.field-error {
-  color: var(--danger);
-  font-size: 0.8rem;
-  font-weight: 400;
-}
-
-.field-hint {
-  color: var(--text-secondary);
-  font-size: 0.8rem;
-  font-weight: 400;
-}
-
-.current-notice {
-  margin: 0;
-  border: 1px solid var(--warning-border);
-  border-radius: var(--radius-md);
-  padding: 0.55rem 0.75rem;
-  background: var(--warning-soft);
-  color: var(--warning);
-  font-size: 0.83rem;
+  font-weight: 600;
+  color: var(--text-primary);
 }
 
 .checkbox-row {
@@ -536,21 +622,11 @@ async function submit() {
   gap: 0.5rem 1rem;
 }
 
-.check-field {
-  display: flex;
-  align-items: center;
-  gap: 0.45rem;
-}
-
 .editor-footer {
   display: flex;
-  align-items: center;
-  gap: 0.55rem;
-  padding-top: 0.35rem;
-}
-
-.submit-button {
-  font-weight: 600;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 0.5rem;
 }
 
 @media (max-width: 620px) {

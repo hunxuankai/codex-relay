@@ -134,10 +134,10 @@ describe('CLI Profiles', () => {
     const wrapper = mount(CliProfilesView)
     await flushPromises()
     const card = wrapper.get('[aria-label="CLI Profile 列表"] > li:nth-child(1)')
-    expect(card.text()).toContain('Key 由连接档案管理，请在下方选择 Key 并保存关联。')
+    expect(card.text()).toContain('Key 由连接档案管理，请在下方点击“修改关联”切换 Key 并保存。')
     expect(card.find('[aria-label="设置 agentrouter 的 Key"]').exists()).toBe(false)
     expect(card.find('[aria-label="更换 agentrouter 的 Key"]').exists()).toBe(false)
-    expect(card.get('[aria-label="agentrouter 的连接档案关联"]').text()).toContain('保存关联')
+    expect(card.get('[aria-label="agentrouter 的连接档案关联"]').text()).toContain('关联档案')
     await card.get('[aria-label="复制 agentrouter 的启动命令"]').trigger('click')
     expect(writeText).toHaveBeenCalledWith('codex -p agentrouter')
     expect(commands.prepareProfileKeyEdit).not.toHaveBeenCalled()
@@ -169,6 +169,10 @@ describe('CLI Profiles', () => {
     const card = wrapper.get('[aria-label="CLI Profile 列表"] > li')
     expect(card.text()).toContain('当前 Key（配置内 Token）：主用')
     const panel = wrapper.getComponent(ConnectionBindingPanel)
+    expect(panel.text()).toContain('共享档案')
+    expect(panel.text()).toContain('配置内 Token')
+    await panel.get('[aria-label="修改 agentrouter 的连接档案"]').trigger('click')
+    await flushPromises()
     const mode = panel.findAllComponents(ElSelect).find(item => item.props('ariaLabel') === '选择关联认证方式')!
     expect(mode.props('modelValue')).toBe('bearerToken')
     expect(panel.text()).toContain('Token 以明文写入当前 Profile')
@@ -176,7 +180,7 @@ describe('CLI Profiles', () => {
     wrapper.unmount()
   })
 
-  it('已关联 Profile 通过现有表单换 Key 并刷新，不进入独立 Key 编辑', async () => {
+  it('已关联 Profile 通过关联弹窗换 Key 并刷新，不进入独立 Key 编辑', async () => {
     const missing = { exists: false, len: 0, modifiedUnixMillis: 0, sha256: '' }
     const connection: ConnectionList = {
       profiles: [{
@@ -203,6 +207,8 @@ describe('CLI Profiles', () => {
     const wrapper = mount(CliProfilesView)
     await flushPromises()
     const panel = wrapper.getComponent(ConnectionBindingPanel)
+    await panel.get('[aria-label="修改 agentrouter 的连接档案"]').trigger('click')
+    await flushPromises()
     const key = panel.findAllComponents(ElSelect).find(item => item.props('ariaLabel') === '选择关联 Key')!
     expect(key.props('modelValue')).toBe('primary')
     key.vm.$emit('update:modelValue', 'backup')
@@ -210,13 +216,13 @@ describe('CLI Profiles', () => {
     const mode = panel.findAllComponents(ElSelect).find(item => item.props('ariaLabel') === '选择关联认证方式')!
     mode.vm.$emit('update:modelValue', 'bearerToken')
     await flushPromises()
-    await panel.findAll('button').find(item => item.text() === '保存关联')!.trigger('click')
+    await panel.findAll('button').find(item => item.text().trim() === '保存关联')!.trigger('click')
     await flushPromises()
     expect(commands.bindCliConnection).toHaveBeenCalledWith({
       target: 'agentrouter', connectionId: 'connection', baseUrlId: 'url', apiKeyId: 'backup', authMode: 'bearerToken',
       expectedFiles: connection.fingerprints,
     })
-    expect(key.props('modelValue')).toBe('backup')
+    expect(panel.text()).toContain('备用')
     expect(commands.listCliProfiles).toHaveBeenCalledTimes(2)
     expect(commands.prepareProfileKeyEdit).not.toHaveBeenCalled()
     expect(commands.saveProfileKey).not.toHaveBeenCalled()

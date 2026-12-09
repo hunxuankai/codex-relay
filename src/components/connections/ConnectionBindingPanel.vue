@@ -1,26 +1,62 @@
 <script setup lang="ts">
-import { computed, shallowRef, watch } from 'vue'
-import { ElButton, ElOption, ElSelect, ElTag } from 'element-plus'
+import { computed, nextTick, onBeforeUnmount, shallowRef, watch } from 'vue'
+import { ElButton, ElDialog, ElOption, ElSelect, ElTag } from 'element-plus'
 import { useConnections } from '../../composables/useConnections'
 import * as relay from '../../services/tauri'
 import type { ProfileAuthMode } from '../../types/cliProfile'
 import AppIcon from '../AppIcon.vue'
 import ProfileAuthModeSelect from '../ProfileAuthModeSelect.vue'
 
+type ConnectionsController = ReturnType<typeof useConnections>
+
 const props = defineProps<{
   target: string
   kind: 'global' | 'cli'
   disabled?: boolean
   authMode?: ProfileAuthMode
+  connections?: ConnectionsController
 }>()
 const emit = defineEmits<{ saved: [] }>()
 
-const state = useConnections()
+const ownsConnections = !props.connections
+const state = props.connections ?? useConnections()
+
+const dialogOpen = shallowRef(false)
 const connectionId = shallowRef('')
 const urlId = shallowRef('')
 const keyId = shallowRef('')
 const dirty = shallowRef(false)
+const saveAttempted = shallowRef(false)
 const authMode = shallowRef<ProfileAuthMode>(props.authMode ?? 'bearerToken')
+const previousFocus = shallowRef<HTMLElement | null>(null)
+let unmounted = false
+
+const savedBinding = computed(() => {
+  const catalog = state.catalog.value
+  return props.kind === 'global'
+    ? catalog?.globalBindings[props.target]
+    : catalog?.cliBindings[props.target]
+})
+
+const effectiveSavedAuthMode = computed<ProfileAuthMode>(
+  () => props.authMode ?? savedBinding.value?.authMode ?? 'bearerToken',
+)
+
+const savedSummary = computed(() => {
+  const binding = savedBinding.value
+  const catalog = state.catalog.value
+  if (!binding || !catalog) return null
+  const profile = catalog.profiles.find((item) => item.id === binding.connectionId)
+  if (!profile) return null
+  const url = profile.baseUrls.find((item) => item.id === binding.baseUrlId)
+  const key = profile.apiKeys.find((item) => item.id === binding.apiKeyId)
+  return {
+    profileName: profile.name,
+    urlName: url?.name ?? '未匹配地址',
+    keyName: key?.name ?? '未匹配 Key',
+    authModeLabel: effectiveSavedAuthMode.value === 'envKey' ? '环境变量' : '配置内 Token',
+  }
+})
 
 const selected = computed(() =>
   state.catalog.value?.profiles.find((profile) => profile.id === connectionId.value),
@@ -38,25 +74,9 @@ const saveDisabledReason = computed(() => {
   return undefined
 })
 
-watch(
-  () => [props.target, props.kind],
-  async () => {
-    connectionId.value = ''
-    urlId.value = ''
-    keyId.value = ''
-    dirty.value = false
-    authMode.value = props.authMode ?? 'bearerToken'
-    await state.refresh()
-  },
-  { immediate: true },
-)
-
-// 扫描结果描述当前配置；关联记录仅作回退，后台刷新不得覆盖编辑草稿。
-watch([() => state.catalog.value, () => props.authMode], ([catalog]) => {
-  if (dirty.value) return
-  const binding = props.kind === 'global'
-    ? catalog?.globalBindings[props.target]
-    : catalog?.cliBindings[props.target]
+function syncDraftFromSaved() {
+  const binding = savedBinding.value
+  const catalog = state.catalog.value
   authMode.value = props.authMode ?? binding?.authMode ?? 'bearerToken'
   const profile = binding && catalog?.profiles.find((item) => item.id === binding.connectionId)
   if (binding && profile) {
@@ -68,7 +88,62 @@ watch([() => state.catalog.value, () => props.authMode], ([catalog]) => {
     urlId.value = ''
     keyId.value = ''
   }
+}
+
+watch(
+  () => [props.target, props.kind],
+  async () => {
+    dialogOpen.value = false
+    dirty.value = false
+    saveAttempted.value = false
+    syncDraftFromSaved()
+    if (ownsConnections) await state.refresh()
+  },
+  { immediate: true },
+)
+
+// 扫描结果描述当前配置；关联记录仅作回退，后台刷新不得覆盖编辑草稿。
+watch([() => state.catalog.value, () => props.authMode], () => {
+  if (dirty.value) return
+  syncDraftFromSaved()
 })
+
+watch(dialogOpen, async (open, wasOpen) => {
+  if (open) {
+    if (!wasOpen) {
+      previousFocus.value = document.activeElement instanceof HTMLElement ? document.activeElement : null
+    }
+    return
+  }
+  await nextTick()
+  if (!unmounted && previousFocus.value?.isConnected) {
+    previousFocus.value.focus()
+  }
+  previousFocus.value = null
+})
+
+function openDialog() {
+  if (props.disabled || state.busy.value) return
+  dirty.value = false
+  saveAttempted.value = false
+  syncDraftFromSaved()
+  dialogOpen.value = true
+  if (!state.catalog.value && !state.loading.value) {
+    void state.refresh()
+  }
+}
+
+function closeDialog() {
+  if (state.busy.value) return
+  dialogOpen.value = false
+  dirty.value = false
+  saveAttempted.value = false
+  syncDraftFromSaved()
+}
+
+function handleModelValue(value: boolean) {
+  if (!value && dialogOpen.value && !state.busy.value) closeDialog()
+}
 
 function changeConnection() {
   urlId.value = ''
@@ -77,7 +152,8 @@ function changeConnection() {
 }
 
 async function save() {
-  if (!validSelection.value) return
+  if (props.disabled || state.busy.value || !validSelection.value) return
+  saveAttempted.value = true
   const result = await state.mutate((current) =>
     (props.kind === 'global' ? relay.bindGlobalConnection : relay.bindCliConnection)({
       target: props.target,
@@ -90,134 +166,202 @@ async function save() {
   )
   if (result) {
     dirty.value = false
+    saveAttempted.value = false
+    dialogOpen.value = false
     emit('saved')
   }
 }
+
+onBeforeUnmount(() => {
+  unmounted = true
+  previousFocus.value = null
+})
 </script>
 
 <template>
   <section class="binding-panel" :aria-label="`${target} 的连接档案关联`">
-    <header class="binding-header">
-      <div class="binding-title-group">
+    <div class="binding-summary">
+      <div class="binding-summary-head">
         <h3>
           <AppIcon name="link" :size="14" />
-          <span>关联连接档案</span>
+          <span>连接档案</span>
         </h3>
-        <ElTag v-if="dirty" type="warning" effect="plain" size="small" round>有未保存更改</ElTag>
-        <ElTag v-else-if="selected" type="success" effect="plain" size="small" round>已关联</ElTag>
+        <ElTag v-if="savedSummary" type="success" effect="plain" size="small" round>已关联</ElTag>
+        <ElTag v-else type="info" effect="plain" size="small" round>未关联</ElTag>
       </div>
-      <ElButton
-        native-type="button"
-        type="primary"
-        plain
-        size="small"
-        :title="saveDisabledReason"
-        :loading="state.busy.value"
-        :disabled="disabled || !validSelection"
-        @click="save"
-      >
-        保存关联
-      </ElButton>
-    </header>
-
-    <div class="binding-selectors" :class="{ 'binding-selectors--cli': kind === 'cli' }">
-      <label class="binding-field">
-        <span>连接档案</span>
-        <ElSelect
-          v-model="connectionId"
-          aria-label="选择连接档案"
-          placeholder="选择连接档案"
-          :disabled="disabled || state.busy.value"
-          @change="changeConnection"
-        >
-          <ElOption
-            v-for="profile in state.catalog.value?.profiles ?? []"
-            :key="profile.id"
-            :value="profile.id"
-            :label="profile.name"
-          />
-        </ElSelect>
-      </label>
-      <label class="binding-field">
-        <span>Base URL</span>
-        <ElSelect
-          v-model="urlId"
-          aria-label="选择关联地址"
-          :placeholder="selected ? '选择地址' : '请先选择档案'"
-          :disabled="disabled || state.busy.value || !selected"
-          @change="dirty = true"
-        >
-          <ElOption
-            v-for="url in selected?.baseUrls ?? []"
-            :key="url.id"
-            :value="url.id"
-            :label="`${url.name} · ${url.url}`"
-          />
-        </ElSelect>
-      </label>
-      <label class="binding-field">
-        <span>Key</span>
-        <ElSelect
-          v-model="keyId"
-          aria-label="选择关联 Key"
-          :placeholder="selected ? '选择 Key' : '请先选择档案'"
-          :disabled="disabled || state.busy.value || !selected"
-          @change="dirty = true"
-        >
-          <ElOption
-            v-for="key in selected?.apiKeys ?? []"
-            :key="key.id"
-            :value="key.id"
-            :label="key.name"
-          />
-        </ElSelect>
-      </label>
-      <label v-if="kind === 'cli'" class="binding-field">
-        <span>认证方式</span>
-        <ProfileAuthModeSelect
-          v-model="authMode"
-          label="选择关联认证方式"
-          :disabled="disabled || state.busy.value"
-          @update:model-value="dirty = true"
-        />
-      </label>
+      <p v-if="savedSummary" class="binding-summary-text">
+        <span>{{ savedSummary.profileName }}</span>
+        <span class="sep">/</span>
+        <span>{{ savedSummary.urlName }}</span>
+        <span class="sep">/</span>
+        <span>{{ savedSummary.keyName }}</span>
+        <template v-if="kind === 'cli'">
+          <span class="sep">·</span>
+          <span>{{ savedSummary.authModeLabel }}</span>
+        </template>
+      </p>
+      <p v-else class="binding-summary-empty">暂未关联连接档案</p>
     </div>
 
-    <p v-if="state.error.value" class="binding-error" role="alert">{{ state.error.value }}</p>
-    <p class="help">
-      共享同步：修改档案中的地址或 Key 新值时，会同步更新全部明确引用该条目的配置；各入口的选择相互独立。
-    </p>
-    <p v-if="kind === 'cli'" class="help">
-      {{
-        authMode === 'bearerToken'
-          ? 'Token 以明文写入当前 Profile 及其事务备份；在原终端重新启动 Codex 后生效。'
-          : 'Key 写入当前 Profile 的专用用户环境变量，保存后需刷新终端环境再启动 Codex。'
-      }}切换方式保留旧变量。
-    </p>
+    <ElButton
+      native-type="button"
+      size="small"
+      :aria-label="`${savedSummary ? '修改' : '关联'} ${target} 的连接档案`"
+      :disabled="disabled || state.busy.value"
+      @click="openDialog"
+    >
+      {{ savedSummary ? '修改关联' : '关联档案' }}
+    </ElButton>
+
+    <ElDialog
+      class="connection-binding-dialog"
+      :model-value="dialogOpen"
+      :title="`关联连接档案 · ${target}`"
+      width="min(34rem, calc(100vw - 2rem))"
+      top="min(8vh, 3rem)"
+      :close-on-click-modal="false"
+      :close-on-press-escape="!state.busy.value"
+      :show-close="!state.busy.value"
+      destroy-on-close
+      @update:model-value="handleModelValue"
+    >
+      <div v-if="dialogOpen" class="binding-dialog-body">
+        <div v-if="saveAttempted && state.error.value" class="binding-error" role="alert">
+          <span>{{ state.error.value }}</span>
+          <ElButton
+            size="small"
+            native-type="button"
+            aria-label="刷新关联基线"
+            :loading="state.loading.value"
+            :disabled="disabled || state.busy.value || state.loading.value"
+            @click="state.refresh"
+          >
+            刷新基线
+          </ElButton>
+        </div>
+
+        <div class="binding-selectors" :class="{ 'binding-selectors--cli': kind === 'cli' }">
+          <label class="binding-field">
+            <span>连接档案</span>
+            <ElSelect
+              v-model="connectionId"
+              aria-label="选择连接档案"
+              placeholder="选择连接档案"
+              :disabled="disabled || state.busy.value"
+              @change="changeConnection"
+            >
+              <ElOption
+                v-for="profile in state.catalog.value?.profiles ?? []"
+                :key="profile.id"
+                :value="profile.id"
+                :label="profile.name"
+              />
+            </ElSelect>
+          </label>
+          <label class="binding-field">
+            <span>Base URL</span>
+            <ElSelect
+              v-model="urlId"
+              aria-label="选择关联地址"
+              :placeholder="selected ? '选择地址' : '请先选择档案'"
+              :disabled="disabled || state.busy.value || !selected"
+              @change="dirty = true"
+            >
+              <ElOption
+                v-for="url in selected?.baseUrls ?? []"
+                :key="url.id"
+                :value="url.id"
+                :label="`${url.name} · ${url.url}`"
+              />
+            </ElSelect>
+          </label>
+          <label class="binding-field">
+            <span>Key</span>
+            <ElSelect
+              v-model="keyId"
+              aria-label="选择关联 Key"
+              :placeholder="selected ? '选择 Key' : '请先选择档案'"
+              :disabled="disabled || state.busy.value || !selected"
+              @change="dirty = true"
+            >
+              <ElOption
+                v-for="key in selected?.apiKeys ?? []"
+                :key="key.id"
+                :value="key.id"
+                :label="key.name"
+              />
+            </ElSelect>
+          </label>
+          <label v-if="kind === 'cli'" class="binding-field">
+            <span>认证方式</span>
+            <ProfileAuthModeSelect
+              v-model="authMode"
+              label="选择关联认证方式"
+              :disabled="disabled || state.busy.value"
+              @update:model-value="dirty = true"
+            />
+          </label>
+        </div>
+
+        <p class="help">
+          共享同步：修改档案中的地址或 Key 新值时，会同步更新全部明确引用该条目的配置；各入口的选择相互独立。
+        </p>
+        <p v-if="kind === 'cli'" class="help">
+          {{
+            authMode === 'bearerToken'
+              ? 'Token 以明文写入当前 Profile 及其事务备份；在原终端重新启动 Codex 后生效。'
+              : 'Key 写入当前 Profile 的专用用户环境变量，保存后需刷新终端环境再启动 Codex。'
+          }}切换方式保留旧变量。
+        </p>
+      </div>
+
+      <template #footer>
+        <div class="binding-dialog-actions">
+          <ElButton native-type="button" :disabled="state.busy.value" @click="closeDialog">取消</ElButton>
+          <ElButton
+            native-type="button"
+            type="primary"
+            :title="saveDisabledReason"
+            :loading="state.busy.value"
+            :disabled="disabled || state.busy.value || !validSelection"
+            @click="save"
+          >
+            保存关联
+          </ElButton>
+        </div>
+      </template>
+    </ElDialog>
   </section>
 </template>
 
 <style scoped>
 .binding-panel {
-  display: grid;
-  gap: 0.5rem;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 0.75rem;
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
-  padding: 0.7rem 0.85rem;
+  padding: 0.6rem 0.8rem;
   background: var(--surface);
   min-width: 0;
 }
 
-.binding-header,
-.binding-title-group {
+.binding-summary {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 0.45rem;
+  gap: 0.35rem 0.6rem;
+  min-width: 0;
+  flex: 1 1 auto;
 }
 
-.binding-header {
-  justify-content: space-between;
+.binding-summary-head {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  flex-shrink: 0;
 }
 
 h3,
@@ -229,52 +373,80 @@ h3 {
   display: inline-flex;
   align-items: center;
   gap: 0.35rem;
-  font-size: 0.9rem;
+  font-size: 0.86rem;
   font-weight: 650;
   color: var(--text-primary);
 }
 
-.binding-selectors {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  align-items: end;
-  gap: 0.55rem;
+.binding-summary-text {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem;
+  font-size: 0.82rem;
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
 }
 
-.binding-selectors--cli {
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+.binding-summary-empty {
+  font-size: 0.8rem;
+  color: var(--text-secondary);
+}
+
+.sep {
+  color: var(--text-tertiary);
+}
+
+.binding-dialog-body {
+  display: grid;
+  gap: 0.75rem;
+}
+
+.binding-selectors {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.65rem 0.75rem;
 }
 
 .binding-field {
   display: grid;
   gap: 0.25rem;
   min-width: 0;
-  font-size: 0.78rem;
+  font-size: 0.83rem;
   font-weight: 600;
-  color: var(--text-secondary);
+  color: var(--text-primary);
 }
 
 .binding-error {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 0.75rem;
+  border: 1px solid var(--danger-border);
+  border-radius: var(--radius-md);
+  padding: 0.55rem 0.75rem;
+  background: var(--danger-soft);
   color: var(--danger);
   font-size: 0.82rem;
 }
 
 .help {
   color: var(--text-secondary);
-  font-size: 0.78rem;
-  line-height: 1.45;
+  font-size: 0.8rem;
+  line-height: 1.5;
 }
 
-@media (max-width: 780px) {
-  .binding-selectors--cli {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
+.binding-dialog-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 0.5rem;
 }
 
-@media (max-width: 600px) {
-  .binding-selectors,
-  .binding-selectors--cli {
-    grid-template-columns: minmax(0, 1fr);
+@media (max-width: 620px) {
+  .binding-selectors {
+    grid-template-columns: 1fr;
   }
 }
 </style>

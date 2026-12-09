@@ -1,7 +1,7 @@
-import { mount } from '@vue/test-utils'
-import { ElSelect, ElSwitch } from 'element-plus'
+import { flushPromises, mount } from '@vue/test-utils'
+import { ElDialog, ElSelect, ElSwitch } from 'element-plus'
 import { nextTick } from 'vue'
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { CreateProviderInput, FileSetFingerprint, ProviderProfile } from '../types/provider'
 import ProviderEditor from './ProviderEditor.vue'
 
@@ -47,12 +47,34 @@ const existing: ProviderProfile = {
   validationMessage: null,
 }
 
+const mounted: Array<{ unmount(): void }> = []
+
+function mountEditor(props: Record<string, unknown>, attachToBody = false) {
+  const wrapper = mount(ProviderEditor, {
+    ...(attachToBody ? { attachTo: document.body } : {}),
+    props: {
+      open: true,
+      mode: 'create',
+      provider: null,
+      fingerprints,
+      busy: false,
+      modelCatalog,
+      ...props,
+    },
+  })
+  mounted.push(wrapper)
+  return wrapper
+}
+
+afterEach(() => {
+  mounted.splice(0).forEach((wrapper) => wrapper.unmount())
+  vi.useRealTimers()
+})
+
 describe('ProviderEditor', () => {
   it('validates and normalizes a new Provider', async () => {
-    const wrapper = mount(ProviderEditor, {
-      attachTo: document.body,
-      props: { mode: 'create', provider: null, fingerprints, busy: false, modelCatalog },
-    })
+    const wrapper = mountEditor({}, true)
+    await flushPromises()
 
     expect(wrapper.getComponent(ElSwitch).props('modelValue')).toBe(false)
 
@@ -100,17 +122,9 @@ describe('ProviderEditor', () => {
   })
 
   it('rejects a duplicate Provider ID before submission', async () => {
-    const wrapper = mount(ProviderEditor, {
-      attachTo: document.body,
-      props: {
-        mode: 'create',
-        provider: null,
-        fingerprints,
-        busy: false,
-        existingIds: ['provider-a'],
-        modelCatalog,
-      },
-    })
+    const wrapper = mountEditor({ existingIds: ['provider-a'] }, true)
+    await flushPromises()
+
     await wrapper.get('[name="provider-id"]').setValue('provider-a')
     await wrapper.get('[name="provider-name"]').setValue('Provider A')
     await wrapper.get('[name="base-url-name"]').setValue('主用地址')
@@ -127,9 +141,8 @@ describe('ProviderEditor', () => {
   })
 
   it('keeps ID immutable and excludes URL and API Key management during edit', async () => {
-    const wrapper = mount(ProviderEditor, {
-      props: { mode: 'edit', provider: existing, fingerprints, busy: false, modelCatalog },
-    })
+    const wrapper = mountEditor({ mode: 'edit', provider: existing })
+    await flushPromises()
 
     expect(wrapper.get('[name="provider-id"]').attributes('disabled')).toBeDefined()
     expect(wrapper.get('[name="wire-api"]').attributes('disabled')).toBeDefined()
@@ -156,15 +169,8 @@ describe('ProviderEditor', () => {
   })
 
   it('restores and submits the saved Fast preference during edit', async () => {
-    const wrapper = mount(ProviderEditor, {
-      props: {
-        mode: 'edit',
-        provider: { ...existing, fastEnabled: true },
-        fingerprints,
-        busy: false,
-        modelCatalog,
-      },
-    })
+    const wrapper = mountEditor({ mode: 'edit', provider: { ...existing, fastEnabled: true } })
+    await flushPromises()
 
     expect(wrapper.getComponent(ElSwitch).props('modelValue')).toBe(true)
 
@@ -176,16 +182,9 @@ describe('ProviderEditor', () => {
     })
   })
 
-  it('uses the actual saved preference model to determine Fast support', () => {
-    const wrapper = mount(ProviderEditor, {
-      props: {
-        mode: 'edit',
-        provider: { ...existing, selectedModel: 'gpt-5.4-mini' },
-        fingerprints,
-        busy: false,
-        modelCatalog,
-      },
-    })
+  it('uses the actual saved preference model to determine Fast support', async () => {
+    const wrapper = mountEditor({ mode: 'edit', provider: { ...existing, selectedModel: 'gpt-5.4-mini' } })
+    await flushPromises()
     const fastSwitch = wrapper.getComponent(ElSwitch)
 
     expect(fastSwitch.props('modelValue')).toBe(false)
@@ -196,15 +195,8 @@ describe('ProviderEditor', () => {
   })
 
   it('turns Fast off when the edited model set falls back to an unsupported model', async () => {
-    const wrapper = mount(ProviderEditor, {
-      props: {
-        mode: 'edit',
-        provider: { ...existing, fastEnabled: true },
-        fingerprints,
-        busy: false,
-        modelCatalog,
-      },
-    })
+    const wrapper = mountEditor({ mode: 'edit', provider: { ...existing, fastEnabled: true } })
+    await flushPromises()
 
     wrapper.getComponent(ElSelect).vm.$emit('update:modelValue', ['gpt-5.4-mini'])
     await nextTick()
@@ -222,14 +214,16 @@ describe('ProviderEditor', () => {
   })
 
   it('offers immediate sync only after active fields change', async () => {
-    const wrapper = mount(ProviderEditor, {
-      props: { mode: 'edit', provider: existing, fingerprints, busy: false, modelCatalog },
-    })
+    const wrapper = mountEditor({ mode: 'edit', provider: existing })
+    await flushPromises()
 
     await wrapper.get('[name="provider-name"]').setValue('Provider A Updated')
     expect(wrapper.find('[name="sync-if-active"]').exists()).toBe(true)
+    await wrapper.setProps({ provider: { ...existing } })
+    await flushPromises()
+    expect((wrapper.get('[name="provider-name"]').element as HTMLInputElement).value).toBe('Provider A Updated')
     await wrapper.get('[name="sync-if-active"]').setValue(true)
-    await wrapper.get('form').trigger('submit')
+    await wrapper.get('.submit-button').trigger('click')
 
     expect(wrapper.emitted('submit')?.[0]?.[0]).toMatchObject({
       name: 'Provider A Updated',
@@ -238,9 +232,8 @@ describe('ProviderEditor', () => {
   })
 
   it('offers immediate sync when only Fast changes on the active Provider', async () => {
-    const wrapper = mount(ProviderEditor, {
-      props: { mode: 'edit', provider: existing, fingerprints, busy: false, modelCatalog },
-    })
+    const wrapper = mountEditor({ mode: 'edit', provider: existing })
+    await flushPromises()
 
     wrapper.getComponent(ElSwitch).vm.$emit('update:modelValue', true)
     await nextTick()
@@ -253,5 +246,57 @@ describe('ProviderEditor', () => {
       fastEnabled: true,
       syncIfActive: true,
     })
+  })
+
+  it('以弹窗形式渲染，展示错误提示、busy 时阻止关闭、关闭后清空密钥并恢复焦点', async () => {
+    vi.useFakeTimers()
+    const opener = document.createElement('button')
+    opener.textContent = '触发按钮'
+    document.body.appendChild(opener)
+    opener.focus()
+
+    const wrapper = mountEditor({ open: false, errorMessage: null }, true)
+    try {
+      expect(wrapper.findComponent(ElDialog).exists()).toBe(true)
+      expect(wrapper.find('form').exists()).toBe(false)
+
+      await wrapper.setProps({ open: true })
+      await flushPromises()
+      vi.runAllTimers()
+      expect(wrapper.find('form').exists()).toBe(true)
+
+      await wrapper.get('#provider-api-key').setValue('test-key-editor-modal-not-real')
+      await wrapper.setProps({ errorMessage: '配置保存失败，请重试。' })
+      expect(wrapper.get('[role="alert"]').text()).toContain('配置保存失败，请重试。')
+
+      await wrapper.setProps({ busy: true })
+      wrapper.getComponent(ElDialog).vm.$emit('update:modelValue', false)
+      await flushPromises()
+      expect(wrapper.emitted('cancel')).toBeUndefined()
+
+      await wrapper.setProps({ busy: false })
+      wrapper.getComponent(ElDialog).vm.$emit('update:modelValue', false)
+      await flushPromises()
+      expect(wrapper.emitted('cancel')).toHaveLength(1)
+
+      await wrapper.setProps({ open: false })
+      await flushPromises()
+      expect(wrapper.find('form').exists()).toBe(false)
+      expect(document.activeElement).toBe(opener)
+
+      await wrapper.setProps({ open: true, errorMessage: null })
+      await flushPromises()
+      expect((wrapper.get('#provider-api-key').element as HTMLInputElement).value).toBe('')
+    } finally {
+      opener.remove()
+    }
+  })
+
+  it('打开后立即卸载时安全清理延迟聚焦定时器', async () => {
+    vi.useFakeTimers()
+    const wrapper = mountEditor({ open: true })
+    await flushPromises()
+    wrapper.unmount()
+    expect(() => vi.runAllTimers()).not.toThrow()
   })
 })

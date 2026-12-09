@@ -50,7 +50,7 @@ const problemText: Record<ProfileProblem, string> = {
 }
 
 const restrictionText: Record<KeyRestriction, string> = {
-  connectionManaged: 'Key 由连接档案管理，请在下方选择 Key 并保存关联。',
+  connectionManaged: 'Key 由连接档案管理，请在下方点击“修改关联”切换 Key 并保存。',
   sharedVariable: '共享变量：',
   systemVariable: '存在同名的 Windows 系统变量，请在 Windows 中管理。',
   notDedicated: '不是受支持的专用变量。请使用独立的 *_API_KEY 或 *_TOKEN。',

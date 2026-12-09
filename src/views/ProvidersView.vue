@@ -51,6 +51,7 @@ const apiKeyManager = useProviderApiKeyManager({
 })
 const editorMode = shallowRef<'create' | 'edit' | null>(props.startCreating ? 'create' : null)
 const editingProviderId = shallowRef<string | null>(null)
+const editorSubmitted = shallowRef(false)
 const deleteProviderId = shallowRef<string | null>(null)
 const confirmImportCurrentKey = shallowRef(false)
 const confirmCodexTestRequest = shallowRef<{
@@ -99,12 +100,14 @@ const selectedUseDisabledReason = computed(() => {
 })
 
 function openCreate() {
+  editorSubmitted.value = false
   editorMode.value = 'create'
   editingProviderId.value = null
 }
 
 function openEdit(providerId: string) {
   providerState.selectProvider(providerId)
+  editorSubmitted.value = false
   editingProviderId.value = providerId
   editorMode.value = 'edit'
 }
@@ -112,6 +115,7 @@ function openEdit(providerId: string) {
 function closeEditor() {
   editorMode.value = null
   editingProviderId.value = null
+  editorSubmitted.value = false
 }
 
 function cancelEditor() {
@@ -121,6 +125,7 @@ function cancelEditor() {
 }
 
 async function submitEditor(input: CreateProviderInput | UpdateProviderInput) {
+  editorSubmitted.value = true
   if ('apiKey' in input) {
     const outcome = await providerState.create(input)
     if (outcome) emit('providerCreated')
@@ -283,7 +288,7 @@ watch(apiKeyManagerProvider, (provider) => {
         level="success"
       />
       <AppNotification
-        :message="providerState.error.value?.message ?? null"
+        :message="editorMode && editorSubmitted ? null : (providerState.error.value?.message ?? null)"
         level="error"
       />
       <AppNotification
@@ -291,21 +296,8 @@ watch(apiKeyManagerProvider, (provider) => {
         level="error"
       />
 
-      <ProviderEditor
-        v-if="editorMode && providerState.fingerprints.value"
-        :key="`${editorMode}-${editingProviderId ?? 'new'}`"
-        :mode="editorMode"
-        :provider="editingProvider"
-        :fingerprints="providerState.fingerprints.value"
-        :existing-ids="providerState.providers.value.map((provider) => provider.id)"
-        :busy="interactionBusy"
-        :model-catalog="providerState.modelCatalog.value"
-        @submit="submitEditor"
-        @cancel="cancelEditor"
-      />
-
       <article
-        v-else-if="providerState.selectedProvider.value"
+        v-if="providerState.selectedProvider.value"
         class="selected-provider-detail"
         aria-label="所选 Provider 详情"
       >
@@ -447,6 +439,18 @@ watch(apiKeyManagerProvider, (provider) => {
       </div>
     </section>
 
+    <ProviderEditor
+      :open="Boolean(editorMode && providerState.fingerprints.value)"
+      :mode="editorMode ?? 'create'"
+      :provider="editingProvider"
+      :fingerprints="providerState.fingerprints.value"
+      :existing-ids="providerState.providers.value.map((provider) => provider.id)"
+      :busy="interactionBusy"
+      :error-message="editorSubmitted ? (providerState.error.value?.message ?? null) : null"
+      :model-catalog="providerState.modelCatalog.value"
+      @submit="submitEditor"
+      @cancel="cancelEditor"
+    />
     <ConfirmDialog
       :open="Boolean(deleteProviderId)"
       title="确认删除 Provider"

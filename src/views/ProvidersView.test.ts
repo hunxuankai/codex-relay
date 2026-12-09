@@ -3,10 +3,12 @@ import { nextTick, ref, shallowRef } from 'vue'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ProviderProfile } from '../types/provider'
 import type { ProviderAvailabilityResult, ProviderTestKind } from '../types/providerAvailability'
+import { ElDialog } from 'element-plus'
 import ProviderApiKeyManagerDialog from '../components/ProviderApiKeyManagerDialog.vue'
 import ProviderAvailabilityPanel from '../components/ProviderAvailabilityPanel.vue'
 import ProviderBaseUrlManagerDialog from '../components/ProviderBaseUrlManagerDialog.vue'
 import ProviderCredentialControls from '../components/ProviderCredentialControls.vue'
+import ProviderEditor from '../components/ProviderEditor.vue'
 import ProviderEndpointControls from '../components/ProviderEndpointControls.vue'
 import ProviderPreferenceControls from '../components/ProviderPreferenceControls.vue'
 import ProvidersView from './ProvidersView.vue'
@@ -188,34 +190,67 @@ describe('ProvidersView', () => {
     const wrapper = mount(ProvidersView)
 
     await wrapper.get('[aria-label="新增 Provider"]').trigger('click')
-    await wrapper.get('[name="provider-id"]').setValue('provider-b')
-    await wrapper.get('[name="provider-name"]').setValue('Provider B')
-    await wrapper.get('[name="base-url-name"]').setValue('主用地址')
-    await wrapper.get('[name="base-url"]').setValue('https://provider-b.example.test/v1')
-    wrapper.getComponent({ name: 'ElSelect' }).vm.$emit('update:modelValue', ['gpt-5.6-sol'])
+    await flushPromises()
+    expect(wrapper.find('[aria-label="所选 Provider 详情"]').exists()).toBe(true)
+    const editor = wrapper.getComponent(ProviderEditor)
+    expect(editor.getComponent(ElDialog).props('modelValue')).toBe(true)
+
+    await editor.get('[name="provider-id"]').setValue('provider-b')
+    await editor.get('[name="provider-name"]').setValue('Provider B')
+    await editor.get('[name="base-url-name"]').setValue('主用地址')
+    await editor.get('[name="base-url"]').setValue('https://provider-b.example.test/v1')
+    editor.getComponent({ name: 'ElSelect' }).vm.$emit('update:modelValue', ['gpt-5.6-sol'])
     await nextTick()
-    await wrapper.get('[name="api-key-name"]').setValue('主用密钥')
-    await wrapper.get('#provider-api-key').setValue('test-key-provider-not-real')
-    await wrapper.get('form').trigger('submit')
+    await editor.get('[name="api-key-name"]').setValue('主用密钥')
+    await editor.get('#provider-api-key').setValue('test-key-provider-not-real')
+    await editor.get('form').trigger('submit')
     await flushPromises()
     expect(state.create).toHaveBeenCalledOnce()
     expect(wrapper.emitted('providerCreated')).toHaveLength(1)
+    expect(editor.getComponent(ElDialog).props('modelValue')).toBe(false)
 
     await wrapper.get('[aria-label="编辑 Provider A"]').trigger('click')
-    await wrapper.get('[name="provider-name"]').setValue('Provider A Updated')
-    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(wrapper.find('[aria-label="所选 Provider 详情"]').exists()).toBe(true)
+    expect(editor.getComponent(ElDialog).props('modelValue')).toBe(true)
+    await editor.get('[name="provider-name"]').setValue('Provider A Updated')
+    await editor.get('form').trigger('submit')
     await flushPromises()
     expect(state.update).toHaveBeenCalledOnce()
+    expect(editor.getComponent(ElDialog).props('modelValue')).toBe(false)
+    wrapper.unmount()
   })
 
-  it('opens the create editor when requested by onboarding', () => {
+  it('keeps the editor dialog open and displays the error inside the dialog on failure', async () => {
+    const state = controller()
+    state.update.mockImplementationOnce(async () => {
+      state.error.value = { code: 'SAVE_FAILED', message: '写入失败，请重试。' }
+    })
+    mockUseProviders.mockReturnValue(state)
+    const wrapper = mount(ProvidersView)
+
+    await wrapper.get('[aria-label="编辑 Provider A"]').trigger('click')
+    await flushPromises()
+    const editor = wrapper.getComponent(ProviderEditor)
+    await editor.get('form').trigger('submit')
+    await flushPromises()
+
+    expect(editor.getComponent(ElDialog).props('modelValue')).toBe(true)
+    expect(editor.get('[role="alert"]').text()).toContain('写入失败，请重试。')
+    wrapper.unmount()
+  })
+
+  it('opens the create editor when requested by onboarding', async () => {
     const state = controller()
     mockUseProviders.mockReturnValue(state)
 
     const wrapper = mount(ProvidersView, { props: { startCreating: true } })
+    await flushPromises()
 
-    expect(wrapper.find('[aria-label="新增 Provider"]').exists()).toBe(true)
-    expect(wrapper.find('[name="provider-id"]').exists()).toBe(true)
+    const editor = wrapper.getComponent(ProviderEditor)
+    expect(editor.getComponent(ElDialog).props('modelValue')).toBe(true)
+    expect(editor.find('[name="provider-id"]').exists()).toBe(true)
+    wrapper.unmount()
   })
 
   it('forwards Provider list ordering to the composable', async () => {
@@ -236,12 +271,15 @@ describe('ProvidersView', () => {
     const state = controller()
     mockUseProviders.mockReturnValue(state)
     const wrapper = mount(ProvidersView, { props: { startCreating: true } })
+    await flushPromises()
 
-    const cancelButton = wrapper.findAll('button').find((button) => button.text() === '取消')
+    const editor = wrapper.getComponent(ProviderEditor)
+    const cancelButton = editor.findAll('button').find((button) => button.text().trim() === '取消')
     expect(cancelButton).toBeDefined()
     await cancelButton?.trigger('click')
 
     expect(wrapper.emitted('createCancelled')).toHaveLength(1)
+    wrapper.unmount()
   })
 
   it('requires delete confirmation before refreshing the list', async () => {

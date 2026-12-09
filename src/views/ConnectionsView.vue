@@ -21,6 +21,7 @@ interface ReferenceItem {
 
 const state = useConnections()
 const creating = shallowRef(false)
+const createAttempted = shallowRef(false)
 const urlTarget = shallowRef<ConnectionProfile | null>(null)
 const keyTarget = shallowRef<ConnectionProfile | null>(null)
 const deleteTarget = shallowRef<ConnectionProfile | null>(null)
@@ -56,9 +57,20 @@ function notifySuccess(message: string) {
 
 onMounted(state.refresh)
 
+function openCreate() {
+  createAttempted.value = false
+  creating.value = true
+}
+
+function closeCreate() {
+  creating.value = false
+  createAttempted.value = false
+}
+
 async function create(input: Omit<CreateConnectionInput, 'expectedFiles'>) {
+  createAttempted.value = true
   if (await state.mutate((current) => relay.createConnectionProfile({ ...input, expectedFiles: current.fingerprints }))) {
-    creating.value = false
+    closeCreate()
     notifySuccess(`已创建连接档案「${input.name}」。`)
   }
   input.apiKey = ''
@@ -142,10 +154,10 @@ function references(id: string): ReferenceItem[] {
         <ElButton native-type="button" :loading="state.loading.value" :disabled="busy" @click="state.refresh">
           刷新
         </ElButton>
-        <ElButton native-type="button" type="primary" :disabled="busy" @click="creating = !creating">
+        <ElButton native-type="button" type="primary" :disabled="busy" @click="openCreate">
           <span class="button-inner">
             <AppIcon name="plus" :size="15" />
-            <span>{{ creating ? '收起表单' : '新建档案' }}</span>
+            <span>新建档案</span>
           </span>
         </ElButton>
       </div>
@@ -156,9 +168,7 @@ function references(id: string): ReferenceItem[] {
     </p>
 
     <AppNotification :message="successMessage" :message-id="successMessageId" level="success" />
-    <AppNotification :message="state.error.value" level="error" />
-
-    <ConnectionCreateForm v-if="creating" :busy="busy" @create="create" @cancel="creating = false" />
+    <AppNotification :message="creating && createAttempted ? null : state.error.value" level="error" />
 
     <p v-if="state.loading.value && !profiles.length" class="loading-text" role="status">
       正在读取连接档案…
@@ -263,6 +273,16 @@ function references(id: string): ReferenceItem[] {
         </div>
       </ElCard>
     </div>
+
+    <ConnectionCreateForm
+      :open="creating"
+      :busy="busy"
+      :refreshing="state.loading.value"
+      :error-message="createAttempted ? state.error.value : null"
+      @create="create"
+      @cancel="closeCreate"
+      @refresh="state.refresh"
+    />
 
     <ProviderBaseUrlManagerDialog
       :open="Boolean(urlTarget)"
