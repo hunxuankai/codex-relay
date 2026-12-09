@@ -48,6 +48,30 @@ describe('useConnections', () => {
       scope.stop()
     }
   })
+  it('保存失败后的排队刷新保留错误，手动刷新后才清除', async () => {
+    const missing = { exists: false, len: 0, modifiedUnixMillis: null, sha256: null }
+    const initial: ConnectionList = { profiles: [], globalBindings: {}, cliBindings: {}, fingerprints: { config: missing, auth: missing, providers: missing, preferences: missing } }
+    const updated: ConnectionList = { ...initial, fingerprints: { ...initial.fingerprints, config: { exists: true, len: 2, modifiedUnixMillis: 2, sha256: 'new-config' } } }
+    const client = { listConnectionProfiles: vi.fn().mockResolvedValueOnce(initial).mockResolvedValue(updated) }
+    const scope = effectScope()
+    const state = scope.run(() => useConnections(client))!
+    try {
+      await state.refresh()
+      let fail!: (error: Error) => void
+      const saving = state.mutate(() => new Promise((_resolve, reject) => { fail = reject }))
+      await state.refresh()
+      const message = '关联配置或凭据已变化，请刷新后核对再保存。'
+      fail(new RelayCommandError('EXTERNAL_MODIFICATION_CONFLICT', message))
+      expect(await saving).toBe(false)
+      expect(state.catalog.value).toEqual(updated)
+      expect(state.busy.value).toBe(false)
+      expect(state.error.value).toBe(message)
+      await state.refresh()
+      expect(state.error.value).toBeNull()
+    } finally {
+      scope.stop()
+    }
+  })
   it('忽略旧刷新和卸载后的返回', async () => {
     const responses: Array<(value: ConnectionList) => void> = []
     const client = { listConnectionProfiles: vi.fn(() => new Promise<ConnectionList>(resolve => responses.push(resolve))) }

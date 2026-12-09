@@ -450,7 +450,7 @@ async fn connection_backup_does_not_take_ownership_of_unbound_external_profiles(
 }
 
 #[tokio::test]
-async fn unrelated_connection_save_rejects_external_global_url_drift() {
+async fn unrelated_connection_create_preserves_external_global_url_drift() {
     let root = tempfile::tempdir().unwrap();
     let paths = AppPaths::for_test(root.path().join("codex"), root.path().join("relay")).unwrap();
     fs::create_dir_all(&paths.codex_home).unwrap();
@@ -497,8 +497,149 @@ async fn unrelated_connection_save_rejects_external_global_url_drift() {
             expected_files: service.list().unwrap().fingerprints,
         })
         .await;
-    assert_eq!(result.unwrap_err().code(), "EXTERNAL_MODIFICATION_CONFLICT");
+    let result = result.unwrap();
+    assert!(
+        result
+            .profiles
+            .iter()
+            .any(|profile| profile.name == "unrelated")
+    );
+    assert_eq!(result.global_bindings["a"].connection_id, profile.id);
     assert_eq!(fs::read_to_string(&paths.config_file).unwrap(), external);
+    assert!(!paths.auth_file.exists());
+
+    // 显式保存同一个全局关联也须检查目标，不能把旧路由漂移当作无关操作。
+    let backups = service.providers.list_backups().unwrap().backups.len();
+    let error = service
+        .bind_global(BindConnectionInput {
+            auth_mode: None,
+            target: "a".into(),
+            connection_id: profile.id.clone(),
+            base_url_id: profile.base_urls[0].id.clone(),
+            api_key_id: profile.api_keys[0].id.clone(),
+            expected_files: result.fingerprints.clone(),
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(error.code(), "EXTERNAL_MODIFICATION_CONFLICT");
+    assert_eq!(service.list().unwrap().fingerprints, result.fingerprints);
+    assert_eq!(
+        service.providers.list_backups().unwrap().backups.len(),
+        backups
+    );
+}
+
+#[tokio::test]
+async fn unrelated_connection_create_preserves_drifted_cli_files_and_credentials() {
+    use crate::models::cli_profile::ProfileAuthMode;
+    for (mode, drift) in [
+        (ProfileAuthMode::BearerToken, "file"),
+        (ProfileAuthMode::BearerToken, "missing"),
+        (ProfileAuthMode::EnvKey, "file"),
+        (ProfileAuthMode::EnvKey, "missing"),
+        (ProfileAuthMode::EnvKey, "environment"),
+    ] {
+        let (_root, service, environment, profile) = restore_fixture().await;
+        let bound = service
+            .bind_cli(BindConnectionInput {
+                auth_mode: Some(mode),
+                target: "one".into(),
+                connection_id: profile.id.clone(),
+                base_url_id: profile.base_urls[0].id.clone(),
+                api_key_id: profile.api_keys[0].id.clone(),
+                expected_files: service.list().unwrap().fingerprints,
+            })
+            .await
+            .unwrap();
+        let path = service.providers.paths().codex_home.join("one.config.toml");
+        match drift {
+            "file" => fs::write(&path, "# external\nmodel = 'external'\n").unwrap(),
+            "missing" => fs::remove_file(&path).unwrap(),
+            "environment" => {
+                let variable = bound.cli_bindings["one"].variable.as_ref().unwrap();
+                environment.values.lock().unwrap().insert(
+                    variable.clone(),
+                    UserValue::text("test-key-external-not-real"),
+                );
+            }
+            _ => unreachable!(),
+        }
+        let external_file = fs::read(&path).ok();
+        let external_values = environment.values.lock().unwrap().clone();
+        let before = service.list().unwrap();
+        let result = service
+            .create(CreateConnectionInput {
+                name: "independent".into(),
+                base_url_name: "primary".into(),
+                base_url: "https://independent.test/v1".into(),
+                api_key_name: "primary".into(),
+                api_key: "test-key-independent-not-real".into(),
+                expected_files: before.fingerprints.clone(),
+            })
+            .await
+            .unwrap();
+        assert!(
+            result
+                .profiles
+                .iter()
+                .any(|profile| profile.name == "independent")
+        );
+        assert_eq!(result.cli_bindings, before.cli_bindings);
+        assert_eq!(result.fingerprints.config, before.fingerprints.config);
+        assert_eq!(result.fingerprints.auth, before.fingerprints.auth);
+        assert!(fs::read(&path).ok() == external_file);
+        assert!(*environment.values.lock().unwrap() == external_values);
+
+        // 同一漂移目标若确实需要同步，仍须拒绝且不能留下部分写入。
+        let backups = service.providers.list_backups().unwrap().backups.len();
+        let error = service
+            .save_keys(SaveConnectionKeysInput {
+                connection_id: profile.id.clone(),
+                entries: vec![ProviderApiKeyDraft {
+                    id: Some(profile.api_keys[0].id.clone()),
+                    name: "changed".into(),
+                    api_key: "test-key-changed-not-real".into(),
+                }],
+                expected_files: result.fingerprints.clone(),
+            })
+            .await
+            .unwrap_err();
+        assert_eq!(error.code(), "EXTERNAL_MODIFICATION_CONFLICT");
+        assert_eq!(service.list().unwrap().fingerprints, result.fingerprints);
+        assert_eq!(
+            service.providers.list_backups().unwrap().backups.len(),
+            backups
+        );
+        assert!(fs::read(&path).ok() == external_file);
+        assert!(*environment.values.lock().unwrap() == external_values);
+
+        // 新档案显式关联另一个 Profile 时，只验证这次真正写入的目标。
+        let independent = result
+            .profiles
+            .iter()
+            .find(|profile| profile.name == "independent")
+            .unwrap();
+        fs::write(
+            service.providers.paths().codex_home.join("two.config.toml"),
+            "# new cli\n",
+        )
+        .unwrap();
+        let linked = service
+            .bind_cli(BindConnectionInput {
+                auth_mode: Some(ProfileAuthMode::BearerToken),
+                target: "two".into(),
+                connection_id: independent.id.clone(),
+                base_url_id: independent.base_urls[0].id.clone(),
+                api_key_id: independent.api_keys[0].id.clone(),
+                expected_files: result.fingerprints,
+            })
+            .await
+            .unwrap();
+        assert_eq!(linked.cli_bindings["two"].connection_id, independent.id);
+        assert_eq!(linked.cli_bindings["one"], before.cli_bindings["one"]);
+        assert!(fs::read(&path).ok() == external_file);
+        assert!(*environment.values.lock().unwrap() == external_values);
+    }
 }
 
 #[tokio::test]

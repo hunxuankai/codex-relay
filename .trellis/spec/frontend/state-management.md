@@ -73,6 +73,10 @@ return {
 
 - 保留后端稳定错误码，向用户显示安全中文消息。
 - `EXTERNAL_MODIFICATION_CONFLICT` 要求重新加载，不在前端强制覆盖。
+- 连接档案创建失败保留当前表单的局部 Key 草稿，刷新后使用新指纹手动重试，不自动重放写入。
+  成功关闭、取消、收起或 scope dispose 清除；普通 composable 只持有无秘密摘要。
+- `useConnections` 的事件刷新及保存期间排队刷新保留已有保存错误；手动刷新/新 mutation 清除旧提示。
+  刷新响应仍受序列号和 scope 生命周期保护，不得用恢复旧错误的异步回调覆盖后来的操作。
 - `ROLLBACK_INCOMPLETE` 必须提供备份恢复引导，不显示通用成功通知。
 - `MODEL_FAST_UNSUPPORTED` 显示后端明确原因，不在前端猜测为通用配置错误。
 

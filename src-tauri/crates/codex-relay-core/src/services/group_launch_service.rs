@@ -180,7 +180,7 @@ impl GroupLaunchService {
         }
         self.discovery
             .connections
-            .commit(&current, next, current.fingerprints.clone(), &names)
+            .commit(&current, next, current.fingerprints.clone(), &names, None)
             .await?;
         self.saved()
     }

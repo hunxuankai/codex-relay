@@ -203,6 +203,7 @@ pub(crate) async fn persist(
     mut next: ConnectionState,
     expected: FileSetFingerprint,
     new_cli: &[String],
+    global_target: Option<&str>,
 ) -> Result<(), AppError> {
     if expected != before.fingerprints {
         return Err(conflict());
@@ -217,6 +218,13 @@ pub(crate) async fn persist(
         let (url, key) = next.resolve(binding)?;
         let previous_binding = before.preferences.connections.global_bindings.get(provider);
         let previous = previous_binding.and_then(|binding| before.resolve(binding).ok());
+        // 无关档案操作不接管既有路由，外部漂移只阻止实际需要同步的引用。
+        if previous_binding == Some(binding)
+            && previous == Some((url, key))
+            && global_target != Some(provider.as_str())
+        {
+            continue;
+        }
         if let Some((old_url, old_key)) = previous {
             let same_reference = previous_binding == Some(binding);
             if same_reference {
@@ -259,18 +267,9 @@ pub(crate) async fn persist(
         let previous_target = previous.and_then(|item| before.resolve(item).ok());
         let auth_mode = binding.auth_mode.ok_or_else(invalid_connection)?;
         if previous_target == Some((url, key))
-            && previous.is_some_and(|item| item.auth_mode == binding.auth_mode)
+            && previous == Some(&binding)
             && !new_cli.contains(&name)
         {
-            if !binding_intact(
-                paths,
-                environment,
-                &name,
-                previous.ok_or_else(conflict)?,
-                key,
-            )? {
-                return Err(conflict());
-            }
             continue;
         }
         let original = read_profile(paths, &name)?;
@@ -404,6 +403,10 @@ pub(crate) async fn persist(
         preferences: FileChange::Write(preferences_json(&next.preferences)?),
     };
     let environment_changed = !environment_changes.is_empty();
+    let updated_cli: Vec<_> = profile_changes
+        .iter()
+        .map(|change| change.name.clone())
+        .collect();
     transactions
         .execute_coordinated(
             CoordinatedRequest {
@@ -418,8 +421,17 @@ pub(crate) async fn persist(
             },
             Some(environment),
             |paths| {
+                if updated_cli.is_empty() {
+                    return Ok(());
+                }
                 let catalog = super::cli_profile_catalog::CliProfileCatalog::read(paths)?;
-                for (name, binding) in &next.preferences.connections.cli_bindings {
+                for name in &updated_cli {
+                    let binding = next
+                        .preferences
+                        .connections
+                        .cli_bindings
+                        .get(name)
+                        .ok_or_else(invalid_connection)?;
                     let (_, key) = next.resolve(binding)?;
                     if !binding_config_matches(&catalog, name, binding, key) {
                         return Err(conflict());

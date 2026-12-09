@@ -11,21 +11,27 @@ export function useConnections(client: { listConnectionProfiles(): Promise<Conne
   let active = true
   let pendingRefresh = false
   let unlisten: (() => void) | undefined
-  if (client === relay) void relay.onProvidersChanged(() => { if (active) void refresh() }).then(stop => { if (active) unlisten = stop; else stop() }).catch(() => {})
+  if (client === relay) void relay.onProvidersChanged(() => { if (active) void refreshCatalog(true) }).then(stop => { if (active) unlisten = stop; else stop() }).catch(() => {})
   onScopeDispose(() => { active = false; sequence++; unlisten?.() })
 
-  async function refresh() {
+  function refresh() {
+    return refreshCatalog(false)
+  }
+
+  async function refreshCatalog(preserveError: boolean) {
     if (!active) return
     if (busy.value) { pendingRefresh = true; return }
     pendingRefresh = false
     const request = ++sequence
     loading.value = true
-    error.value = null
+    if (!preserveError) error.value = null
     try {
       const result = await client.listConnectionProfiles()
       if (active && request === sequence) catalog.value = result
     } catch (caught) {
-      if (active && request === sequence) error.value = caught instanceof relay.RelayCommandError ? caught.message : '无法读取连接档案。'
+      if (active && request === sequence && (!preserveError || !error.value)) {
+        error.value = caught instanceof relay.RelayCommandError ? caught.message : '无法读取连接档案。'
+      }
     } finally {
       if (active && request === sequence) loading.value = false
     }
@@ -47,7 +53,7 @@ export function useConnections(client: { listConnectionProfiles(): Promise<Conne
     } finally {
       if (active) {
         busy.value = false
-        if (pendingRefresh) await refresh()
+        if (pendingRefresh) await refreshCatalog(true)
       }
     }
   }

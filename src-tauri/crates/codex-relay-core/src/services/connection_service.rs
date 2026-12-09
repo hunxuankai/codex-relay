@@ -98,7 +98,8 @@ impl ConnectionService {
             },
         );
         next.secrets.connection_keys.insert(id, keys);
-        self.commit(&before, next, input.expected_files, &[]).await
+        self.commit(&before, next, input.expected_files, &[], None)
+            .await
     }
 
     pub fn keys_for_management(
@@ -207,7 +208,8 @@ impl ConnectionService {
             profile.revision = profile.revision.saturating_add(1);
         }
         profile.base_urls = entries;
-        self.commit(&before, next, input.expected_files, &[]).await
+        self.commit(&before, next, input.expected_files, &[], None)
+            .await
     }
 
     pub async fn save_keys(
@@ -277,7 +279,8 @@ impl ConnectionService {
         next.secrets
             .connection_keys
             .insert(input.connection_id, entries);
-        self.commit(&before, next, input.expected_files, &[]).await
+        self.commit(&before, next, input.expected_files, &[], None)
+            .await
     }
 
     pub async fn bind_global(
@@ -297,8 +300,15 @@ impl ConnectionService {
         next.preferences
             .connections
             .global_bindings
-            .insert(input.target, binding);
-        self.commit(&before, next, input.expected_files, &[]).await
+            .insert(input.target.clone(), binding);
+        self.commit(
+            &before,
+            next,
+            input.expected_files,
+            &[],
+            Some(&input.target),
+        )
+        .await
     }
 
     pub(crate) async fn import_current_key(
@@ -345,7 +355,7 @@ impl ConnectionService {
             .get_mut(&binding.connection_id)
             .ok_or_else(invalid_connection)?;
         metadata.revision = metadata.revision.saturating_add(1);
-        self.commit(&before, next, input.expected_files, &[])
+        self.commit(&before, next, input.expected_files, &[], None)
             .await?;
         Ok(())
     }
@@ -391,7 +401,7 @@ impl ConnectionService {
             .connections
             .cli_bindings
             .insert(input.target.clone(), binding);
-        self.commit(&before, next, input.expected_files, &[input.target])
+        self.commit(&before, next, input.expected_files, &[input.target], None)
             .await
     }
 
@@ -432,7 +442,7 @@ impl ConnectionService {
             .remove(connection_id)
             .ok_or_else(invalid_connection)?;
         next.secrets.connection_keys.remove(connection_id);
-        self.commit(&before, next, expected, &[]).await
+        self.commit(&before, next, expected, &[], None).await
     }
 
     pub(crate) async fn commit(
@@ -441,6 +451,7 @@ impl ConnectionService {
         next: ConnectionState,
         expected: crate::infrastructure::file_fingerprint::FileSetFingerprint,
         new_cli: &[String],
+        global_target: Option<&str>,
     ) -> Result<ConnectionList, AppError> {
         persist(
             &self.providers.transaction_service,
@@ -449,6 +460,7 @@ impl ConnectionService {
             next,
             expected,
             new_cli,
+            global_target,
         )
         .await?;
         self.list()

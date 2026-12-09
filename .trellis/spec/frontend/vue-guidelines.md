@@ -123,6 +123,8 @@ await tauri.switchProvider(providerId)
 - 创建时的地址名称、HTTP(S) Base URL、密钥名称、固定 `responses`、模型和默认关闭的 Fast 在前端即时校验，Rust 必须再次验证。
 - 常规编辑只修改 Provider 名称、Wire API、模型和 Fast，不渲染已保存 URL/Key 修改入口；Fast 能力只读取 `ModelCatalogItem.supportsFast`。
 - 创建输入中的 API Key 默认密码显示；专用密钥管理器打开后默认明文显示，并提供统一隐藏/显示与逐项复制。
+- `ConnectionCreateForm` 的输入仅留在短生命周期局部草稿。提交前不清空 Key，失败和刷新允许重试；
+  成功卸载、取消、收起、离开时清理。`submit` 自身检查 busy，不能仅依赖按钮 disabled 防重复。
 - 完整密钥只短暂存在 `useProviderApiKeyManager`，不进入 localStorage、日志、通知、快照或普通 composable 状态；关闭和 scope dispose 必须清空。
 
 ## 测试与安全预览

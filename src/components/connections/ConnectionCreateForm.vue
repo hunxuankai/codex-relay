@@ -3,7 +3,7 @@ import { computed, onScopeDispose, reactive, shallowRef } from 'vue'
 import { ElButton, ElInput } from 'element-plus'
 import type { CreateConnectionInput } from '../../types/connection'
 
-defineProps<{ busy: boolean }>()
+const props = defineProps<{ busy: boolean }>()
 const emit = defineEmits<{
   create: [draft: Omit<CreateConnectionInput, 'expectedFiles'>]
   cancel: []
@@ -41,6 +41,7 @@ const canSubmit = computed(() =>
 )
 
 function submit() {
+  if (props.busy) return
   attempted.value = true
   if (!canSubmit.value) return
   const input = {
@@ -50,7 +51,6 @@ function submit() {
     apiKeyName: draft.apiKeyName.trim(),
     apiKey: draft.apiKey.trim(),
   }
-  draft.apiKey = ''
   emit('create', input)
 }
 
