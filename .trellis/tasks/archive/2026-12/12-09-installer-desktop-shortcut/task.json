@@ -1,0 +1,29 @@
+{
+  "id": "installer-desktop-shortcut",
+  "name": "installer-desktop-shortcut",
+  "title": "安装完成页默认不创建桌面快捷方式",
+  "description": "交互式安装完成页的创建桌面快捷方式默认不勾选，保留手动勾选功能。",
+  "status": "completed",
+  "dev_type": null,
+  "scope": "installer",
+  "package": null,
+  "priority": "P2",
+  "creator": "kai",
+  "assignee": "kai",
+  "createdAt": "2026-12-09",
+  "completedAt": "2026-12-09",
+  "branch": "main",
+  "base_branch": "main",
+  "worktree_path": null,
+  "commit": null,
+  "pr_url": null,
+  "subtasks": [],
+  "children": [],
+  "parent": null,
+  "relatedFiles": [
+    "src-tauri/installer/custom-installer.nsi",
+    ".trellis/spec/release/tauri-nsis.md"
+  ],
+  "notes": "轻量任务：只增加一行 NSIS 默认值配置。14 项发布结构测试、类型检查、实际 NSIS 构建通过；真实安装界面未验证，详见 verification.md。",
+  "meta": {}
+}
