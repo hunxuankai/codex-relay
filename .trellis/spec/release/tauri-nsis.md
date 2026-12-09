@@ -38,6 +38,14 @@
 - `PageLeaveReinstall` 不调用普通 NSIS 旧卸载器，避免用户确认安装前取消时旧程序已被删除，并保留现有快捷方式和开机自启。
 - 安装 Section 在原目录覆盖文件并重写当前安装登记；旧主程序名仍由既有清理逻辑处理。
 
+### 安装完成页的桌面快捷方式
+
+交互式安装完成页的“创建桌面快捷方式”默认不勾选。该选项复用 Modern UI 的
+`MUI_FINISHPAGE_SHOWREADME`，必须在 `MUI_PAGE_FINISH` 前定义
+`MUI_FINISHPAGE_SHOWREADME_NOTCHECKED`，并保留 `$(createDesktop)` 标签与
+`CreateOrUpdateDesktopShortcut` 回调；用户主动勾选后才由完成页触发创建。
+此默认值不改变“运行 Codex Relay”选项，也不改变静默/被动安装和 updater 的既有行为。
+
 ### 兼容与数据边界
 
 - 被动安装和 `/UPDATE` 继续沿用上游模板行为，不新增下载或签名逻辑。
