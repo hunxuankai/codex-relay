@@ -475,3 +475,181 @@ async fn applying_two_groups_rolls_back_all_files_and_variables_when_second_prof
     assert!(service.saved().unwrap().is_empty());
     server.join().unwrap();
 }
+
+#[tokio::test]
+async fn recreating_deleted_cli_bound_profile_succeeds_without_clobbering_retired_env() {
+    use crate::models::cli_profile::ProfileAuthMode;
+
+    let root = tempfile::tempdir().unwrap();
+    let paths = AppPaths::for_test(root.path().join("codex"), root.path().join("relay")).unwrap();
+    fs::create_dir_all(&paths.codex_home).unwrap();
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/v1", listener.local_addr().unwrap());
+    let server = std::thread::spawn(move || {
+        for model in ["gpt-6.1-sol", "gpt-6-astra"] {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut bytes = [0; 4096];
+            assert!(stream.read(&mut bytes).unwrap() > 0);
+            let body = format!(r#"{{"data":[{{"id":"{model}"}}]}}"#);
+            write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            )
+            .unwrap();
+        }
+    });
+
+    let environment = Arc::new(TestEnvironment::default());
+    let mut connections = ProviderService::new(paths.clone(), "test").connection_service();
+    connections.environment = environment.clone();
+    let catalog = connections
+        .create(CreateConnectionInput {
+            name: "xingchi-conn".into(),
+            base_url_name: "primary".into(),
+            base_url: url,
+            api_key_name: "key-one".into(),
+            api_key: "test-key-xingchi-one-not-real".into(),
+            expected_files: connections.list().unwrap().fingerprints,
+        })
+        .await
+        .unwrap();
+    let profile = &catalog.profiles[0];
+    let catalog = connections
+        .save_keys(SaveConnectionKeysInput {
+            connection_id: profile.id.clone(),
+            entries: vec![
+                ProviderApiKeyDraft {
+                    id: Some(profile.api_keys[0].id.clone()),
+                    name: "key-one".into(),
+                    api_key: "test-key-xingchi-one-not-real".into(),
+                },
+                ProviderApiKeyDraft {
+                    id: None,
+                    name: "key-two".into(),
+                    api_key: "test-key-xingchi-two-not-real".into(),
+                },
+            ],
+            expected_files: catalog.fingerprints.clone(),
+        })
+        .await
+        .unwrap();
+    let profile = &catalog.profiles[0];
+
+    // 先把两个已存在的 CLI Profile 分别以 Token 和 EnvKey 模式关联到连接档案，然后模拟用户删除磁盘文件。
+    let token_path = paths.codex_home.join("xingchi.config.toml");
+    let env_path = paths.codex_home.join("xingchi2.config.toml");
+    fs::write(&token_path, "# old manual token profile\n").unwrap();
+    fs::write(&env_path, "# old manual env profile\n").unwrap();
+    let after_token_bind = connections
+        .bind_cli(BindConnectionInput {
+            auth_mode: Some(ProfileAuthMode::BearerToken),
+            target: "xingchi".into(),
+            connection_id: profile.id.clone(),
+            base_url_id: profile.base_urls[0].id.clone(),
+            api_key_id: profile.api_keys[0].id.clone(),
+            expected_files: catalog.fingerprints.clone(),
+        })
+        .await
+        .unwrap();
+    let after_env_bind = connections
+        .bind_cli(BindConnectionInput {
+            auth_mode: Some(ProfileAuthMode::EnvKey),
+            target: "xingchi2".into(),
+            connection_id: profile.id.clone(),
+            base_url_id: profile.base_urls[0].id.clone(),
+            api_key_id: profile.api_keys[0].id.clone(),
+            expected_files: after_token_bind.fingerprints,
+        })
+        .await
+        .unwrap();
+    let retired_env_var = after_env_bind.cli_bindings["xingchi2"]
+        .variable
+        .clone()
+        .unwrap();
+    assert!(
+        environment.user_value(&retired_env_var).unwrap()
+            == UserValue::text("test-key-xingchi-one-not-real")
+    );
+    fs::remove_file(&token_path).unwrap();
+    fs::remove_file(&env_path).unwrap();
+
+    // 在文件已删除但 cli_bindings 仍残留旧记录时，通过模型分组新建同名 Profile 应成功，且不覆写遗留环境变量。
+    let discovery = ModelDiscoveryService::new(connections.clone());
+    let started = discovery
+        .start(StartModelDiscoveryInput {
+            connection_id: profile.id.clone(),
+            base_url_id: profile.base_urls[0].id.clone(),
+            use_proxy: false,
+            retry_batch_id: None,
+        })
+        .unwrap();
+    let mut batch = discovery.get(&started.id).unwrap();
+    for _ in 0..300 {
+        if !batch.running {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        batch = discovery.get(&started.id).unwrap();
+    }
+    assert_eq!(batch.groups.len(), 2);
+
+    let group_one = batch
+        .groups
+        .iter()
+        .find(|group| group.models == ["gpt-6.1-sol"])
+        .unwrap();
+    let group_two = batch
+        .groups
+        .iter()
+        .find(|group| group.models == ["gpt-6-astra"])
+        .unwrap();
+    let service = GroupLaunchService::new(discovery);
+    let plan = service
+        .prepare(PrepareModelGroupsInput {
+            batch_id: batch.id,
+            choices: vec![
+                ModelGroupChoice {
+                    auth_mode: Some(ProfileAuthMode::BearerToken),
+                    group_id: group_one.id.clone(),
+                    profile_name: "xingchi".into(),
+                    key_id: group_one.key_ids[0].clone(),
+                    model: "gpt-6.1-sol".into(),
+                    reuse_existing: false,
+                },
+                ModelGroupChoice {
+                    auth_mode: Some(ProfileAuthMode::EnvKey),
+                    group_id: group_two.id.clone(),
+                    profile_name: "xingchi2".into(),
+                    key_id: group_two.key_ids[0].clone(),
+                    model: "gpt-6-astra".into(),
+                    reuse_existing: false,
+                },
+            ],
+        })
+        .unwrap();
+    let saved = service.apply(&plan.id).await.unwrap();
+    assert_eq!(saved.len(), 2);
+    assert!(token_path.exists());
+    assert!(env_path.exists());
+    assert_eq!(
+        service.command("xingchi", "gpt-6.1-sol").unwrap(),
+        "codex -p xingchi -m gpt-6.1-sol"
+    );
+    assert_eq!(
+        service.command("xingchi2", "gpt-6-astra").unwrap(),
+        "codex -p xingchi2 -m gpt-6-astra"
+    );
+    let updated = connections.list().unwrap();
+    let fresh_env_var = updated.cli_bindings["xingchi2"].variable.clone().unwrap();
+    assert_ne!(fresh_env_var, retired_env_var);
+    assert!(
+        environment.user_value(&retired_env_var).unwrap()
+            == UserValue::text("test-key-xingchi-one-not-real")
+    );
+    assert!(
+        environment.user_value(&fresh_env_var).unwrap()
+            == UserValue::text("test-key-xingchi-two-not-real")
+    );
+    server.join().unwrap();
+}

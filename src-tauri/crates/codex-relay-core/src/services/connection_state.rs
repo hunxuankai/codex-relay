@@ -273,7 +273,10 @@ pub(crate) async fn persist(
             continue;
         }
         let original = read_profile(paths, &name)?;
-        if let Some(previous) = previous {
+        // 显式新建目标且磁盘上文件已不存在时，忽略指向已删除文件的悬空旧绑定，按全新 Profile 创建。
+        let recreating_missing = original.is_none() && new_cli.contains(&name);
+        let active_previous = (!recreating_missing).then_some(previous).flatten();
+        if let Some(previous) = active_previous {
             if original.as_deref().map(digest) != previous.profile_sha256 {
                 return Err(conflict());
             }
@@ -320,7 +323,8 @@ pub(crate) async fn persist(
                 return Err(conflict());
             }
             let current = environment.user_value(&variable)?;
-            if previous.is_some_and(|previous| previous.auth_mode == Some(ProfileAuthMode::EnvKey))
+            if active_previous
+                .is_some_and(|previous| previous.auth_mode == Some(ProfileAuthMode::EnvKey))
             {
                 if let Some((_, old_key)) = previous_target
                     && current != UserValue::text(old_key)
@@ -335,7 +339,7 @@ pub(crate) async fn persist(
             (String::new(), UserValue::Missing)
         };
         let initial_model = (new_cli.contains(&name)
-            && (previous.is_none()
+            && (active_previous.is_none()
                 || before.preferences.connections.model_groups.get(&name)
                     != next.preferences.connections.model_groups.get(&name)))
         .then(|| {
@@ -357,8 +361,8 @@ pub(crate) async fn persist(
                 auth_mode,
                 model: initial_model,
                 base_provider_ids: &catalog.base_provider_ids,
-                owned: previous.is_some(),
-                provider_template: previous.and_then(|_| {
+                owned: active_previous.is_some(),
+                provider_template: active_previous.and_then(|_| {
                     catalog
                         .profiles
                         .iter()

@@ -185,11 +185,19 @@ impl GroupLaunchService {
                 .iter()
                 .find(|group| group.id == choice.group_id)
                 .ok_or_else(invalid_connection)?;
-            let previous = current
-                .preferences
-                .connections
-                .cli_bindings
-                .get(&choice.profile_name);
+            let exists_on_disk = plan
+                .profiles
+                .get(&choice.profile_name)
+                .is_some_and(Option::is_some);
+            let previous = exists_on_disk
+                .then(|| {
+                    current
+                        .preferences
+                        .connections
+                        .cli_bindings
+                        .get(&choice.profile_name)
+                })
+                .flatten();
             let auth_mode = choice
                 .auth_mode
                 .or(previous.and_then(|binding| binding.auth_mode))
