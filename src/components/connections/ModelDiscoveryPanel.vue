@@ -5,10 +5,21 @@ import ModelGroupCard from './ModelGroupCard.vue'
 import SavedModelGroupCard from './SavedModelGroupCard.vue'
 import { useConnections } from '../../composables/useConnections'
 import { useModelGroups } from '../../composables/useModelGroups'
-import type { ModelGroupChoice, ModelResultStatus } from '../../types/modelGroups'
+import type { ModelGroupChoice, ModelResultStatus, ProfileNameStatus } from '../../types/modelGroups'
 
-const props = withDefaults(defineProps<{ networkProxyEnabled?: boolean }>(), { networkProxyEnabled: false })
-const emit = defineEmits<{ applied: [] }>()
+const PROFILE_NAME_PATTERN = /^[A-Za-z0-9_-]{1,240}$/
+
+const props = withDefaults(
+  defineProps<{
+    networkProxyEnabled?: boolean
+    existingProfileNames?: readonly string[]
+  }>(),
+  {
+    networkProxyEnabled: false,
+    existingProfileNames: () => [],
+  },
+)
+const emit = defineEmits<{ applied: []; refresh: [] }>()
 
 const sources = useConnections()
 const groups = useModelGroups()
@@ -27,13 +38,74 @@ const choices = computed(
       .map((group) => drafts.value[group.id])
       .filter((choice): choice is ModelGroupChoice => Boolean(choice)) ?? [],
 )
-const canApply = computed(
-  () =>
-    !locked.value &&
-    !groups.batch.value?.stale &&
-    choices.value.length > 0 &&
-    choices.value.every((choice) => choice.profileName && choice.keyId && choice.model),
-)
+const nameStatuses = computed<Record<string, ProfileNameStatus>>(() => {
+  const savedExact = new Set(groups.saved.value.map((item) => item.profileName))
+  const savedLower = new Map<string, string>()
+  for (const item of groups.saved.value) {
+    savedLower.set(item.profileName.toLowerCase(), item.profileName)
+  }
+  const existingLower = new Set(props.existingProfileNames.map((name) => name.toLowerCase()))
+  const batchCounts = new Map<string, number>()
+  for (const choice of choices.value) {
+    const key = choice.profileName.toLowerCase()
+    if (key) batchCounts.set(key, (batchCounts.get(key) ?? 0) + 1)
+  }
+  const result: Record<string, ProfileNameStatus> = {}
+  for (const choice of choices.value) {
+    const name = choice.profileName
+    if (!name) {
+      result[choice.groupId] = { kind: 'empty' }
+      continue
+    }
+    if (!PROFILE_NAME_PATTERN.test(name)) {
+      result[choice.groupId] = { kind: 'invalid' }
+      continue
+    }
+    const lower = name.toLowerCase()
+    if ((batchCounts.get(lower) ?? 0) > 1) {
+      result[choice.groupId] = { kind: 'duplicate' }
+      continue
+    }
+    if (savedExact.has(name)) {
+      result[choice.groupId] = { kind: 'managed' }
+      continue
+    }
+    const matchedName = savedLower.get(lower)
+    if (matchedName) {
+      result[choice.groupId] = { kind: 'caseMismatch', matchedName }
+      continue
+    }
+    if (existingLower.has(lower)) {
+      result[choice.groupId] = { kind: 'unmanaged' }
+      continue
+    }
+    result[choice.groupId] = { kind: 'new' }
+  }
+  return result
+})
+const applyDisabledReason = computed(() => {
+  if (locked.value) return '正在执行模型获取或应用操作'
+  if (groups.batch.value?.stale) return '本次结果已过期，请重新获取'
+  if (!choices.value.length) return '本次没有可应用的模型组'
+  for (const choice of choices.value) {
+    const status = nameStatuses.value[choice.groupId]
+    if (!choice.profileName) return '请为每个模型组填写 Profile 名称'
+    if (status?.kind === 'invalid') return `Profile「${choice.profileName}」名称格式不合法，仅支持字母、数字、- 和 _`
+    if (status?.kind === 'duplicate') return `Profile「${choice.profileName}」与本批次其他分组重名，请修改后再应用`
+    if (status?.kind === 'caseMismatch') {
+      return `Profile「${choice.profileName}」与已有受管分组「${status.matchedName}」仅大小写不同，请改用原名称或新名称`
+    }
+    if (status?.kind === 'unmanaged') {
+      return `Profile「${choice.profileName}」在配置目录中已有非模型分组受管文件，请改名后再应用`
+    }
+    if (status?.kind === 'managed' && !choice.reuseExisting) {
+      return `Profile「${choice.profileName}」是已有受管模型分组，请勾选该组的“确认更新已有受管 Profile”或改名`
+    }
+    if (!choice.keyId || !choice.model) return '请为每个模型组选择 Key 和初始模型'
+  }
+  return undefined
+})
+const canApply = computed(() => !applyDisabledReason.value)
 const fetchDisabledReason = computed(() => {
   if (locked.value) return '正在执行模型获取或应用操作'
   if (!connectionId.value) return '请先选择连接档案'
@@ -109,13 +181,19 @@ function start(retry = false) {
 }
 
 async function apply() {
-  if (canApply.value && (await groups.apply(choices.value))) {
+  if (!canApply.value) return
+  const payload = choices.value.map((choice) => ({
+    ...choice,
+    reuseExisting: nameStatuses.value[choice.groupId]?.kind === 'managed' ? choice.reuseExisting : false,
+  }))
+  if (await groups.apply(payload)) {
     drafts.value = {}
     emit('applied')
   }
 }
 
 async function refresh() {
+  emit('refresh')
   await sources.refresh()
   await groups.refreshSaved()
 }
@@ -247,6 +325,7 @@ onMounted(refresh)
             :models="group.models"
             :keys="profile?.apiKeys.filter((key) => group.keyIds.includes(key.id)) ?? []"
             :draft="drafts[group.id]!"
+            :name-status="nameStatuses[group.id]"
             :busy="groups.busy.value"
             @change="updateDraft"
           />
@@ -255,11 +334,16 @@ onMounted(refresh)
           本次没有可应用的非空模型组。成功空列表与失败项均保留在上方。
         </p>
         <div v-else class="apply-bar">
-          <p class="help">为各组手选 Key、初始模型和 Profile 名称后统一应用；分组变化不会自动删除旧文件。</p>
+          <div class="apply-summary">
+            <p class="help">为各组手选 Key、初始模型和 Profile 名称后统一应用；分组变化不会自动删除旧文件。</p>
+            <p v-if="!canApply && applyDisabledReason && !locked" class="apply-blocker" role="status">
+              {{ applyDisabledReason }}
+            </p>
+          </div>
           <ElButton
             native-type="button"
             type="primary"
-            :title="!canApply ? '请为每个模型组选择 Key、初始模型并填写 Profile 名称' : undefined"
+            :title="applyDisabledReason"
             :loading="groups.busy.value"
             :disabled="!canApply"
             @click="apply"
@@ -345,6 +429,20 @@ h2 {
 .key-result-msg {
   color: var(--text-secondary);
   font-size: 0.8rem;
+  overflow-wrap: anywhere;
+}
+
+.apply-summary {
+  display: grid;
+  gap: 0.25rem;
+  flex: 1 1 16rem;
+  min-width: 0;
+}
+
+.apply-blocker {
+  color: var(--warning);
+  font-size: 0.8rem;
+  font-weight: 600;
   overflow-wrap: anywhere;
 }
 

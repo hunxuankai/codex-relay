@@ -128,17 +128,23 @@ async fn group_preview_is_read_only_and_apply_creates_one_profile_with_safe_mode
         b"# user-owned\n",
     )
     .unwrap();
+    let external_error = service
+        .prepare(PrepareModelGroupsInput {
+            batch_id: completed.id.clone(),
+            choices: vec![ModelGroupChoice {
+                profile_name: "external".into(),
+                reuse_existing: true,
+                ..choice.clone()
+            }],
+        })
+        .err()
+        .unwrap();
+    assert_eq!(external_error.code(), "MODEL_PROFILE_NAME_CONFLICT");
+    assert!(external_error.public_message().contains("external"));
     assert!(
-        service
-            .prepare(PrepareModelGroupsInput {
-                batch_id: completed.id.clone(),
-                choices: vec![ModelGroupChoice {
-                    profile_name: "external".into(),
-                    reuse_existing: true,
-                    ..choice.clone()
-                }]
-            })
-            .is_err()
+        external_error
+            .public_message()
+            .contains("不属于模型分组受管配置")
     );
     assert_eq!(
         fs::read(paths.codex_home.join("external.config.toml")).unwrap(),
@@ -169,13 +175,26 @@ async fn group_preview_is_read_only_and_apply_creates_one_profile_with_safe_mode
             .contains("experimental_bearer_token")
     );
     assert!(service.command("group-one", "x; exit").is_err());
+    let managed_without_confirm = service
+        .prepare(PrepareModelGroupsInput {
+            batch_id: completed.id.clone(),
+            choices: vec![choice.clone()],
+        })
+        .err()
+        .unwrap();
+    assert_eq!(
+        managed_without_confirm.code(),
+        "MODEL_PROFILE_NAME_CONFLICT"
+    );
     assert!(
-        service
-            .prepare(PrepareModelGroupsInput {
-                batch_id: completed.id.clone(),
-                choices: vec![choice.clone()]
-            })
-            .is_err()
+        managed_without_confirm
+            .public_message()
+            .contains("group-one")
+    );
+    assert!(
+        managed_without_confirm
+            .public_message()
+            .contains("确认更新已有受管 Profile")
     );
     let mut reused = choice;
     reused.reuse_existing = true;
@@ -202,6 +221,41 @@ async fn group_preview_is_read_only_and_apply_creates_one_profile_with_safe_mode
         connections.list().unwrap().cli_bindings["group-one"].auth_mode,
         Some(crate::models::cli_profile::ProfileAuthMode::EnvKey)
     );
+    #[cfg(windows)]
+    {
+        let case_error = service
+            .prepare(PrepareModelGroupsInput {
+                batch_id: started.id.clone(),
+                choices: vec![ModelGroupChoice {
+                    profile_name: "Group-One".into(),
+                    reuse_existing: true,
+                    ..reused.clone()
+                }],
+            })
+            .err()
+            .unwrap();
+        assert_eq!(case_error.code(), "MODEL_PROFILE_NAME_CONFLICT");
+        assert!(case_error.public_message().contains("Group-One"));
+        assert!(case_error.public_message().contains("group-one"));
+    }
+    let group_one_path = paths.codex_home.join("group-one.config.toml");
+    let original_profile_bytes = fs::read(&group_one_path).unwrap();
+    fs::write(
+        &group_one_path,
+        [original_profile_bytes.as_slice(), b"\n# external edit\n"].concat(),
+    )
+    .unwrap();
+    let drift_error = service
+        .prepare(PrepareModelGroupsInput {
+            batch_id: started.id.clone(),
+            choices: vec![reused.clone()],
+        })
+        .err()
+        .unwrap();
+    assert_eq!(drift_error.code(), "EXTERNAL_MODIFICATION_CONFLICT");
+    assert!(drift_error.public_message().contains("group-one"));
+    assert!(drift_error.public_message().contains("外部修改"));
+    fs::write(&group_one_path, &original_profile_bytes).unwrap();
     let restarted = GroupLaunchService::new(ModelDiscoveryService::new(connections.clone()));
     assert_eq!(restarted.saved().unwrap().len(), 1);
     assert_eq!(
@@ -370,6 +424,28 @@ async fn applying_two_groups_rolls_back_all_files_and_variables_when_second_prof
         })
         .collect();
     let service = GroupLaunchService::new(discovery);
+    let duplicate_choices: Vec<_> = batch
+        .groups
+        .iter()
+        .map(|group| ModelGroupChoice {
+            auth_mode: Some(crate::models::cli_profile::ProfileAuthMode::BearerToken),
+            group_id: group.id.clone(),
+            profile_name: "same-name".into(),
+            key_id: group.key_ids[0].clone(),
+            model: group.models[0].clone(),
+            reuse_existing: false,
+        })
+        .collect();
+    let duplicate_error = service
+        .prepare(PrepareModelGroupsInput {
+            batch_id: batch.id.clone(),
+            choices: duplicate_choices,
+        })
+        .err()
+        .unwrap();
+    assert_eq!(duplicate_error.code(), "MODEL_PROFILE_NAME_CONFLICT");
+    assert!(duplicate_error.public_message().contains("same-name"));
+    assert!(duplicate_error.public_message().contains("重名"));
     let before = fs::read(&paths.provider_preferences_file).unwrap();
     let plan = service
         .prepare(PrepareModelGroupsInput {

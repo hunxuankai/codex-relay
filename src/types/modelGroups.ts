@@ -16,3 +16,11 @@ export interface SavedModelGroup {
   profileName: string; connectionId: string; baseUrlId: string; keyIds: readonly string[]; models: readonly string[]
   revision: number; fetchedAt: string; initialModel: string; stale: boolean; keyName: string | null
 }
+export type ProfileNameStatus =
+  | { kind: 'empty' }
+  | { kind: 'invalid' }
+  | { kind: 'duplicate' }
+  | { kind: 'unmanaged' }
+  | { kind: 'caseMismatch'; matchedName: string }
+  | { kind: 'managed' }
+  | { kind: 'new' }

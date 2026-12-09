@@ -125,7 +125,9 @@ onMounted(refreshAll)
     <section v-else class="tab-panel" aria-label="模型发现与分组工作区">
       <ModelDiscoveryPanel
         :network-proxy-enabled="networkProxyEnabled"
+        :existing-profile-names="inventory?.profiles.map((item) => item.name) ?? []"
         @applied="refreshAll"
+        @refresh="refresh"
       />
     </section>
 

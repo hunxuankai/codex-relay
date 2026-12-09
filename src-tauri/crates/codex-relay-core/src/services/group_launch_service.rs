@@ -48,7 +48,6 @@ impl GroupLaunchService {
                 .find(|group| group.id == choice.group_id)
                 .ok_or_else(invalid_connection)?;
             if !groups.insert(&choice.group_id)
-                || !names.insert(choice.profile_name.to_ascii_lowercase())
                 || !super::cli_profile_catalog::valid_profile_name(&choice.profile_name)
                 || !valid_model_id(&choice.model)
                 || !group.key_ids.contains(&choice.key_id)
@@ -56,22 +55,60 @@ impl GroupLaunchService {
             {
                 return Err(invalid_connection());
             }
+            if !names.insert(choice.profile_name.to_ascii_lowercase()) {
+                return Err(AppError::new(
+                    "MODEL_PROFILE_NAME_CONFLICT",
+                    format!(
+                        "Profile「{}」与本批次其他分组重名，请使用不同名称。",
+                        choice.profile_name
+                    ),
+                    "duplicate profile name in model group batch",
+                ));
+            }
             let existing = read_profile(
                 self.discovery.connections.providers.paths(),
                 &choice.profile_name,
             )?;
             if existing.is_some() {
-                if !choice.reuse_existing
-                    || !before
+                if !before
+                    .preferences
+                    .connections
+                    .model_groups
+                    .contains_key(&choice.profile_name)
+                {
+                    if let Some(matched) = before
                         .preferences
                         .connections
                         .model_groups
-                        .contains_key(&choice.profile_name)
-                {
+                        .keys()
+                        .find(|saved| saved.eq_ignore_ascii_case(&choice.profile_name))
+                    {
+                        return Err(AppError::new(
+                            "MODEL_PROFILE_NAME_CONFLICT",
+                            format!(
+                                "Profile「{}」与已有受管分组「{matched}」仅大小写不同，请使用原名称「{matched}」并勾选更新，或改用新名称。",
+                                choice.profile_name
+                            ),
+                            "profile name differs only by ASCII case from managed group",
+                        ));
+                    }
                     return Err(AppError::new(
                         "MODEL_PROFILE_NAME_CONFLICT",
-                        "此名称已有配置，请改名或显式选择更新受管 Profile。",
-                        "profile exists without explicit managed reuse",
+                        format!(
+                            "Profile「{}」在配置目录中已有同名文件，且不属于模型分组受管配置，无法直接覆盖，请改名。",
+                            choice.profile_name
+                        ),
+                        "profile file exists outside managed model groups",
+                    ));
+                }
+                if !choice.reuse_existing {
+                    return Err(AppError::new(
+                        "MODEL_PROFILE_NAME_CONFLICT",
+                        format!(
+                            "Profile「{}」是已有受管模型分组，请改名或勾选该组的“确认更新已有受管 Profile”。",
+                            choice.profile_name
+                        ),
+                        "managed profile exists without explicit reuse confirmation",
                     ));
                 }
                 let binding = before
@@ -81,7 +118,14 @@ impl GroupLaunchService {
                     .get(&choice.profile_name)
                     .ok_or_else(invalid_connection)?;
                 if existing.as_deref().map(digest) != binding.profile_sha256 {
-                    return Err(invalid_connection());
+                    return Err(AppError::new(
+                        "EXTERNAL_MODIFICATION_CONFLICT",
+                        format!(
+                            "Profile「{}」的配置文件已被外部修改，为避免覆盖外部改动，请改名或先核对原文件。",
+                            choice.profile_name
+                        ),
+                        "managed profile content drifted from recorded sha256",
+                    ));
                 }
             }
             profiles.insert(choice.profile_name.clone(), existing);
