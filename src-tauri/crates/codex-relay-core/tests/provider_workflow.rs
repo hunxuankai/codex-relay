@@ -408,10 +408,29 @@ async fn provider_workflow_preserves_unknown_config_and_restores_original_bytes(
     assert_eq!(active_delete.code(), "ACTIVE_PROVIDER_DELETE_FORBIDDEN");
 
     service.switch_provider("provider-a").await.unwrap();
+    let mut preferences: Value =
+        serde_json::from_slice(&fs::read(&paths.provider_preferences_file).unwrap()).unwrap();
+    if preferences.get("connections").is_none() {
+        preferences["connections"] = serde_json::to_value(
+            codex_relay_core::models::connection::ConnectionCatalog::default(),
+        )
+        .unwrap();
+    }
+    preferences["connections"]["modelOptions"] = serde_json::json!([{
+        "target": {"kind":"connectionKey","connectionId":"provider-b","baseUrlId":"legacy-default","apiKeyId":"legacy-default"},
+        "manualModels": ["former-candidate"], "fetchedModels": []
+    }]);
+    fs::write(
+        &paths.provider_preferences_file,
+        serde_json::to_vec(&preferences).unwrap(),
+    )
+    .unwrap();
     service
         .delete_provider("provider-b", service.list_providers().unwrap().fingerprints)
         .await
         .unwrap();
+    let after_delete = fs::read_to_string(&paths.provider_preferences_file).unwrap();
+    assert!(!after_delete.contains("former-candidate"));
 
     let original_snapshot = service
         .list_backups()

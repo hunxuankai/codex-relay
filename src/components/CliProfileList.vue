@@ -2,6 +2,7 @@
 import { onBeforeUnmount, shallowRef } from 'vue'
 import { ElButton, ElCard, ElTag } from 'element-plus'
 import type {
+  CliProfile,
   CliProfileGroup,
   KeyRestriction,
   ProfileAuthMode,
@@ -13,12 +14,14 @@ import AppIcon from './AppIcon.vue'
 defineProps<{
   groups: readonly CliProfileGroup[]
   editBlocked: boolean
+  modelOptionsReady: boolean
 }>()
 
 const emit = defineEmits<{
   copy: [text: string, kind: 'command' | 'variable']
   edit: [name: string, mode?: ProfileAuthMode]
   delete: [name: string]
+  model: [profile: CliProfile]
 }>()
 
 const copiedKey = shallowRef<string | null>(null)
@@ -88,6 +91,15 @@ const restrictionText: Record<KeyRestriction, string> = {
                   <span v-if="profile.providerId" class="profile-route mono">
                     {{ profile.providerId }}<template v-if="profile.host"> · {{ profile.host }}</template>
                   </span>
+                  <span v-if="profile.modelSource === 'profile' && profile.model" class="profile-model mono">
+                    当前模型：<code>{{ profile.model }}</code>
+                  </span>
+                  <template v-else-if="profile.modelSource === 'default' && profile.model">
+                    <span class="profile-model mono">当前模型：<code>{{ profile.model }}</code></span>
+                    <ElTag type="info" effect="plain" size="small">模型继承默认配置</ElTag>
+                  </template>
+                  <span v-else-if="profile.modelSource === 'unset'" class="profile-model-empty">默认模型：未设置</span>
+                  <span v-else class="profile-model-empty" role="note">模型配置无法安全显示</span>
                 </div>
 
                 <div v-if="profile.command" class="command-bar">
@@ -202,6 +214,17 @@ const restrictionText: Record<KeyRestriction, string> = {
                   </ElButton>
                 </template>
                 <ElButton
+                  v-if="profile.command"
+                  native-type="button"
+                  size="small"
+                  :disabled="editBlocked || !modelOptionsReady"
+                  :title="modelOptionsReady ? undefined : '连接档案尚未加载，请刷新后重试'"
+                  :aria-label="`管理 ${profile.name} 的模型候选`"
+                  @click="emit('model', profile)"
+                >
+                  模型命令
+                </ElButton>
+                <ElButton
                   v-if="profile.name"
                   class="delete-profile-btn"
                   native-type="button"
@@ -315,6 +338,17 @@ const restrictionText: Record<KeyRestriction, string> = {
   color: var(--text-tertiary);
   font-size: 0.78rem;
   overflow-wrap: anywhere;
+}
+
+.profile-model,
+.profile-model-empty {
+  color: var(--text-secondary);
+  font-size: 0.8rem;
+  overflow-wrap: anywhere;
+}
+
+.profile-model code {
+  color: var(--text-primary);
 }
 
 .command-bar {

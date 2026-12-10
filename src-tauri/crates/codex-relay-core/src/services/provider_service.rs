@@ -1132,8 +1132,7 @@ impl ProviderService {
             .retain(|_, binding| binding.connection_id != provider_id);
         new_preferences
             .connections
-            .model_groups
-            .retain(|_, group| group.connection_id != provider_id);
+            .remove_connection_models(&provider_id);
         new_store.connection_keys.remove(&provider_id);
 
         self.transaction_service
@@ -3976,7 +3975,7 @@ wire_api = "chat_completions"
 
         let preferences: serde_json::Value =
             serde_json::from_slice(&fs::read(&paths.provider_preferences_file).unwrap()).unwrap();
-        assert_eq!(preferences["version"], 6);
+        assert_eq!(preferences["version"], 7);
         assert_eq!(
             preferences["providers"]["provider-b"]["modelPreference"]["fastEnabled"],
             false
@@ -4007,7 +4006,7 @@ wire_api = "chat_completions"
 
         let preferences: serde_json::Value =
             serde_json::from_slice(&fs::read(&paths.provider_preferences_file).unwrap()).unwrap();
-        assert_eq!(preferences["version"], 6);
+        assert_eq!(preferences["version"], 7);
         assert_eq!(
             preferences["providers"]["provider-b"]["modelPreference"]["fastEnabled"],
             false

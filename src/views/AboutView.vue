@@ -98,7 +98,7 @@ onBeforeUnmount(() => {
         </article>
         <article class="concept-tile">
           <h3>CLI Profiles（独立入口）</h3>
-          <p>识别 <code>env_key</code> 与 <code>experimental_bearer_token</code>，保留原生 <code>codex -p</code> 启动方式，每个 Profile 独立运行，不切换全局配置。</p>
+          <p>识别 <code>env_key</code> 与 <code>experimental_bearer_token</code>，展示 Profile 自身或继承的默认模型。保留原生 <code>codex -p</code> 命令，每个 Profile 独立运行，不切换全局配置；也可从模型候选复制本次启动用的 <code>-m</code> 覆盖，不修改默认配置。</p>
         </article>
       </div>
     </ElCard>
@@ -108,7 +108,7 @@ onBeforeUnmount(() => {
         <h2 id="workflow-title">工作原理与 Fast 服务层</h2>
         <ol class="detail-list">
           <li><code>config.toml</code> 保存每个 Provider 的官方定义（<code>model_providers</code>）和当前实际 <code>base_url</code>，以及顶层 <code>model_provider</code>、<code>model</code>、<code>model_reasoning_effort</code> 与 <code>cli_auth_credentials_store</code>。</li>
-          <li><code>provider-preferences.json</code> 保存连接档案地址、配置关联、列表顺序与每个 Provider 的 Fast 偏好；旧版模型组快照仅为兼容保留，不再展示或应用。</li>
+          <li><code>provider-preferences.json</code> 保存连接档案地址、配置关联、CLI 候选模型、列表顺序与每个 Provider 的 Fast 偏好；旧版模型组快照仅为兼容保留，不再展示或应用。</li>
           <li><code>providers.json</code> 保存命名 API Key 与档案 Key；Base URL 与 API Key 可以独立切换。</li>
           <li>切换 Provider 时，将其预选地址、密钥、模型、推理强度和 Fast 偏好同步到 <code>config.toml</code> 与 <code>auth.json</code>；每次写入前自动创建事务备份。</li>
           <li>Fast 开启后写入 <code>service_tier = "fast"</code> 并单向确保 <code>features.fast_mode = true</code>；关闭 Fast 只移除 service_tier。当前模型不支持 Fast 时保持关闭；Fast 可能产生额外费用。</li>
@@ -119,7 +119,9 @@ onBeforeUnmount(() => {
         <h2 id="availability-title">CLI Profiles 与可用性测试</h2>
         <ul class="detail-list">
           <li><strong>CLI 认证与生效</strong>：新建默认配置内 Token，也可选 Windows 用户环境变量；关联连接档案后由档案同步。Token 修改后可在原终端重新启动 Codex，环境变量需刷新终端；已运行的 Codex 不会热更新。</li>
-          <li><strong>按需联网</strong>：只有用户显式启动 API 或 Codex 兼容性测试时才访问 Provider 模型网络。</li>
+          <li><strong>按需联网</strong>：只有用户显式启动 API/Codex 测试，或点击已关联 Profile 的“获取模型列表”时才访问 Provider 模型网络；启动、列表刷新和打开页面不会自动获取。</li>
+          <li><strong>模型候选</strong>：Profile 显示自身默认模型或继承的全局默认模型。相同连接地址和 Key 的入口共享候选；未关联入口仅手动维护。候选只作为命令选择提示。</li>
+          <li><strong>命令覆盖</strong>：原命令保持 <code>codex -p &lt;name&gt;</code>；选择候选后可复制 <code>codex -p &lt;name&gt; -m &lt;model&gt;</code>。复制不会启动 Codex 或修改 Profile，Key 不会进入剪贴板。</li>
           <li><strong>API 可用性测试</strong>：发送一次无工具、非流式、最多 16 个输出 token 的最小 Responses 请求；点击 API 测试后详情弹窗立即打开，请求和响应区域在测试过程中分别显示 loading，支持 Escape、点击遮罩或关闭按钮关闭；不显示 Header、API Key 或代理地址。</li>
           <li><strong>Codex 兼容性测试</strong>：不按固定版本号限制，显示检测版本与结束阶段，在隔离环境中发送一次正常 Codex 回合；不会修改当前 config.toml 或 auth.json。测试结果只保存在本次会话内。</li>
         </ul>

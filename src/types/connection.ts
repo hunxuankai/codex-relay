@@ -18,10 +18,37 @@ export interface ConnectionProfile {
   revision: number
 }
 
+export type CliModelOptionsTarget =
+  | { kind: 'connectionKey'; connectionId: string; baseUrlId: string; apiKeyId: string }
+  | { kind: 'profile'; profileName: string }
+
+export interface SavedCliModelOptions {
+  target: CliModelOptionsTarget
+  manualModels: readonly string[]
+  fetchedModels: readonly string[]
+  fetchedAt?: string | null
+}
+
+export type CliModelOptionsAction = 'add' | 'remove'
+
+export interface UpdateCliProfileModelOptionsInput {
+  profileName: string
+  modelId: string
+  action: CliModelOptionsAction
+  expectedFiles: FileSetFingerprint
+}
+
+export interface FetchCliProfileModelsInput {
+  profileName: string
+  useProxy: boolean
+  expectedFiles: FileSetFingerprint
+}
+
 export interface ConnectionList {
   profiles: readonly ConnectionProfile[]
   globalBindings: Readonly<Record<string, ConnectionBinding>>
   cliBindings: Readonly<Record<string, ConnectionBinding>>
+  modelOptions: readonly SavedCliModelOptions[]
   fingerprints: FileSetFingerprint
 }
 

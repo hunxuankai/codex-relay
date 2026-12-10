@@ -2,7 +2,7 @@
 
 ## 1. 范围/触发条件
 
-CLI Profile 扫描、Key 状态/编辑/转换、连接档案关联与同步、动态备份和恢复适用。
+CLI Profile 扫描、模型投影、模型候选与显式模型获取、Key 状态/编辑/转换、连接档案关联与同步、动态备份和恢复适用。
 只扫描 `AppPaths.codex_home` 根目录安全的 `<name>.config.toml`，不跟随链接或 reparse point。
 解析用户默认配置与 Profile 字段级叠加，不代表项目、CLI 参数或受管策略的最终解析。
 共享绑定的其他契约见[连接档案与 CLI Profiles](../project/connection-cli-profiles.md)。
@@ -17,6 +17,8 @@ CLI Profile 扫描、Key 状态/编辑/转换、连接档案关联与同步、�
 | `keep_profile_key` | `profileName, token` | 同上，后端读取当前 Key |
 | `apply_profile_provider_key` | `input: { profileName, token, apiKeyId }` | 同上，后端读取所选命名 Key |
 | `open_profile_environment_settings` | 无 | 仅打开 Windows 编辑器 |
+| `update_cli_profile_model_options` | `profileName, modelId, action, expectedFiles` | 更新当前 Profile owner 的安全模型 ID 候选 |
+| `fetch_cli_profile_models` | `profileName, useProxy, expectedFiles` | 显式获取并保存当前 binding 的候选模型 ID |
 
 `keyStatus` 公共字段：`authMode, presence, matchedKeyName, inherited, shadowedToken, restriction, sharedWith`。
 只有 env 模式返回 `user, relayProcess`，并保留 `matchedUserKeyName` 用户范围名称字段。Token 不回传值或值指纹。
@@ -33,6 +35,12 @@ CLI Profile 扫描、Key 状态/编辑/转换、连接档案关联与同步、�
   读取不触发认证转换或存储修复，显式保存仍经过后端指纹与冲突保护；全局关联不提交 CLI 方式。
 - 普通列表只显示安全名称、主机、状态与变量名。未关联入口只在默认层同 ID 供应商中按实际值精确匹配命名 Key；
   关联入口按档案引用并核对实际凭据。来源不可读或不匹配返回无名称，不猜当前选择/其他终端/`auth.json`。
+- Profile 模型列表字段只投影 `model` 和 `modelSource`：Profile 值优先，其次全局默认；值先经过 `safe_log::redact` 检查，疑似秘密时不回传原文。模型投影不代表项目层、命令行覆盖或 managed requirements 下的最终运行模型。
+- 有效模型包含当前配置的 Token 或已读取的用户 Key 时，返回 `model: null` 与 `modelSource: unavailable`。手动添加的候选和远端返回的候选若包含当前绑定 Key，分别返回 `INVALID_MODEL_ID` 和 `MODEL_LIST_MODEL_ID_INVALID`。错误消息仅使用稳定文本。
+- CLI 模型候选只持久化 ID、来源和获取时间。手动候选可属于未关联 Profile；自动获取只接受已关联 Profile 名，使用后端解析的 binding URL/Key，不从前端获取 Key，也不读取未关联 Profile 的 Token、Windows 用户变量或其他终端环境。
+- `/models` 请求仅由用户点击触发；默认直连，代理需用户显式勾选且应用设置已启用。采用无重定向、有界请求与响应，不把 Authorization、请求/响应正文、Key 或底层 URL/网络错误写入 DTO、日志、事务候选或剪贴板。
+- 发送请求前后都核验 Profile 文件、binding 和实际认证；envKey 还必须核验用户范围变量值与当前命名 Key 匹配并拒绝同名系统变量。来源在网络期间变化时拒绝写回。
+- 复制 `-m` 命令只含已校验模型 ID 与 Profile 名，不修改 Profile 配置、不执行 Codex；用户环境变量值、Token 或 API Key 不得进入剪贴板。
 - 五分钟单次编辑 token 绑定 Profile、模式、Provider、目录配置指纹、目标文件/凭据基线和展示过的 Key ID。
   命名来源在保存前、提交前及写后核对；切换重新准备租约并清空输入，只有显式保存才写。
 - 新 Key 非空，无首尾空白和控制字符，最多 4096 UTF-8 字节。手输仅在专用输入与提交短暂存在，取消、切换、提交和卸载清空。
@@ -85,6 +93,7 @@ CLI Profile 扫描、Key 状态/编辑/转换、连接档案关联与同步、�
 - `ConnectionBindingPanel.test.ts` / `CliProfilesView.test.ts`：双向方式不一致时实际扫描优先、缺失回退、扫描晚到更新、
   后台刷新保留未保存草稿、显式保存携带选择、失败保留草稿、目标重置和全局关联不携带认证方式。
 - `safe_log`、事务故障注入、`path_safety` 与直接消费者回归；Windows 原生测试仅用随机隔离子键。
+- 模型候选 HTTP 测试使用本地假服务器和 `test-key-*-not-real`，验证 Header 到达模拟上游，同时 DTO、日志/错误、偏好序列化和 clipboard 不含该 Key 或响应正文。
 - `cli_profile_contract` 为显式 ignored 集成：必须指定 `CODEX_RELAY_PROFILE_CONTRACT_EXE`，临时 Home/隔离环境与本地 Mock，
   验证相同进程环境两次启动读取不同 Token，清理实际路径。不得借用真实配置或凭据。
 

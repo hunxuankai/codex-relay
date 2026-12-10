@@ -30,7 +30,7 @@ CLI Profile 用户变量写入同样使用该服务和共享锁，但注册表�
 - `config.toml` 使用 `toml_edit::DocumentMut` 局部修改，保留注释、未知字段、其他 Provider、MCP、features、sandbox 和 profiles。
 - Fast 开启写顶层 `service_tier="fast"` 并单向确保 `features.fast_mode=true`；关闭只删除 `service_tier`。不得因关闭 Fast 重写或删除 feature gate。
 - 目标无默认模型时保留现有顶层 `model`。
-- JSON 使用两空格缩进和末尾换行；保留无关 Provider 条目；旧密钥 v1/v2 与偏好 v1—v5 只读迁移，仅在成功用户事务分别写 v3/v6。
+- JSON 使用两空格缩进和末尾换行；保留无关 Provider 条目；旧密钥 v1/v2 与偏好 v1—v6 只读迁移，仅在成功用户事务分别写 v3/v7。
 - `metadata.json` 不含密钥，但原文件快照可能含明文密钥。
 
 ## 回滚契约

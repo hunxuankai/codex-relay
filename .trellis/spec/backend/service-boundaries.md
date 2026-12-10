@@ -27,13 +27,13 @@
 - `backup_service`：事务快照、列表、加载和最多 20 份清理。
 - `transaction_service`：锁、指纹、备份、临时写、验证和回滚。
 - `provider_service`：组合配置、密钥、认证与事务，作为主界面和托盘的唯一业务入口。
-- `provider_preference_service`：读取偏好 v1—v6，写出 v6，保存 Provider 显示
-  顺序、命名 Base URL 和 Relay 私有模型/Fast 偏好；不得保存第二份
-  URL 选择游标、URL/Key 值副本，或把该元数据写入 Codex Provider 块。
+- `provider_preference_service`：读取偏好 v1—v7，将 v1—v6 只读迁移后写出 v7；保存 Provider 显示
+  顺序、命名 Base URL、CLI 候选模型和 Relay 私有模型/Fast 偏好；不得保存第二份
+  URL 选择游标、API Key/Token 值，或把该元数据写入 Codex Provider 块。
 - `settings_service` / `autostart_service`：保存偏好并核对 Windows 实际自启状态。
 - `self_check_service`：关键自检和扩展自检。
 - `file_watch_service`：防抖、写入抑制和脱敏变化事件。
-- `connection_service`：共享引用、自动同步和 CLI Profile 创建/删除；复用现有事务和秘密边界。旧 `modelGroups` 只由连接偏好存储结构保留，不再有模型发现或分组业务服务。
+- `connection_service`：共享引用、自动同步、CLI Profile 创建/删除与候选模型事务；显式模型获取只能从已核对的 CLI binding 解析 URL/Key，复用共享事务锁和秘密边界。未关联 Profile 只支持手动候选。旧 `modelGroups` 只由连接偏好存储结构保留，不再有分组服务。
 
 ## Command 契约
 

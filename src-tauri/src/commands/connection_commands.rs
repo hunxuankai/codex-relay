@@ -195,6 +195,63 @@ pub async fn delete_cli_profile(
     Ok(result)
 }
 
+pub(crate) async fn update_cli_profile_model_options_inner(
+    state: &AppState,
+    input: UpdateCliProfileModelOptionsInput,
+) -> CommandResult<ConnectionList> {
+    let guard = match state.begin_application_write() {
+        Ok(guard) => guard,
+        Err(error) => return CommandResult::failure(&error),
+    };
+    let result = command_result(
+        state
+            .provider_service
+            .connection_service()
+            .update_cli_profile_model_options(input)
+            .await,
+    );
+    drop(guard);
+    result
+}
+
+#[tauri::command]
+pub async fn update_cli_profile_model_options(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, AppState>,
+    input: UpdateCliProfileModelOptionsInput,
+) -> Result<CommandResult<ConnectionList>, InvokeError> {
+    let result = update_cli_profile_model_options_inner(&state, input).await;
+    if result.success {
+        crate::tray::after_provider_mutation(&app, "CLI Profile 模型候选已保存。", false);
+    }
+    Ok(result)
+}
+
+pub(crate) async fn fetch_cli_profile_models_inner(
+    state: &AppState,
+    input: FetchCliProfileModelsInput,
+) -> CommandResult<ConnectionList> {
+    let service = state.provider_service.connection_service();
+    command_result(
+        service
+            .fetch_cli_profile_models(input, || state.begin_application_write())
+            .await,
+    )
+}
+
+#[tauri::command]
+pub async fn fetch_cli_profile_models(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, AppState>,
+    input: FetchCliProfileModelsInput,
+) -> Result<CommandResult<ConnectionList>, InvokeError> {
+    let result = fetch_cli_profile_models_inner(&state, input).await;
+    if result.success {
+        crate::tray::after_provider_mutation(&app, "CLI Profile 模型列表已更新。", false);
+    }
+    Ok(result)
+}
+
 #[tauri::command]
 pub async fn delete_connection_profile(
     app: tauri::AppHandle,

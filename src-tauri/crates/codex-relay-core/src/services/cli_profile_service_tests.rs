@@ -187,6 +187,42 @@ base_url = "https://vendor.test"
 }
 
 #[test]
+fn model_projection_hides_tokens_and_user_keys_in_configured_model_names() {
+    let (_temporary, paths) = temporary_paths();
+    write_default_provider_fixture(&paths);
+    let environment = Arc::new(FakeEnvironment::default());
+    environment.users.lock().unwrap().insert(
+        "MODEL_API_KEY".into(),
+        UserValue::text("test-key-env-not-real"),
+    );
+    for (name, model, auth) in [
+        (
+            "bearer",
+            "prefix-test-key-direct-not-real",
+            "experimental_bearer_token = 'test-key-direct-not-real'",
+        ),
+        ("env", "test-key-env-not-real", "env_key = 'MODEL_API_KEY'"),
+    ] {
+        fs::write(
+            paths.codex_home.join(format!("{name}.config.toml")),
+            format!(
+                "model = '{model}'\nmodel_provider = 'vendor'\n[model_providers.vendor]\n{auth}\n"
+            ),
+        )
+        .unwrap();
+    }
+    let list = service_at(paths, environment).list().unwrap();
+    assert_eq!(list.profiles.len(), 2);
+    for profile in list.profiles {
+        assert!(profile.model.is_none());
+        assert_eq!(
+            profile.model_source,
+            crate::models::cli_profile::ProfileModelSource::Unavailable
+        );
+    }
+}
+
+#[test]
 fn lists_direct_bearer_tokens_and_env_precedence_without_exposing_values() {
     let (_temporary, paths) = temporary_paths();
     write_default_provider_fixture(&paths);

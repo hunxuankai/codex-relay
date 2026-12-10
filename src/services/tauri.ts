@@ -38,8 +38,10 @@ import type {
   ConnectionList,
   CreateCliProfilesInput,
   CreateConnectionInput,
+  FetchCliProfileModelsInput,
   SaveConnectionKeysInput,
   SaveConnectionUrlsInput,
+  UpdateCliProfileModelOptionsInput,
 } from '../types/connection'
 
 export const PROVIDERS_CHANGED_EVENT = 'providers-changed'
@@ -92,6 +94,8 @@ export function bindGlobalConnection(input: BindConnectionInput): Promise<Connec
 export function bindCliConnection(input: BindConnectionInput): Promise<ConnectionList> { return call('bind_cli_connection', { input }) }
 export function createCliProfiles(input: CreateCliProfilesInput): Promise<ConnectionList> { return call('create_cli_profiles', { input }) }
 export function deleteCliProfile(profileName: string, expectedFiles: FileSetFingerprint): Promise<ConnectionList> { return call('delete_cli_profile', { profileName, expectedFiles }) }
+export function updateCliProfileModelOptions(input: UpdateCliProfileModelOptionsInput): Promise<ConnectionList> { return call('update_cli_profile_model_options', { input }) }
+export function fetchCliProfileModels(input: FetchCliProfileModelsInput): Promise<ConnectionList> { return call('fetch_cli_profile_models', { input }) }
 export function deleteConnectionProfile(connectionId: string, expectedFiles: FileSetFingerprint): Promise<ConnectionList> { return call('delete_connection_profile', { connectionId, expectedFiles }) }
 
 export function listCliProfiles(): Promise<CliProfileList> {

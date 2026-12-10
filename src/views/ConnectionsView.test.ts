@@ -20,7 +20,7 @@ vi.mock('../services/tauri', async (importOriginal) => ({
 
 const missing = { exists: false, len: 0, modifiedUnixMillis: null, sha256: null }
 const initial: ConnectionList = {
-  profiles: [], globalBindings: {}, cliBindings: {},
+  profiles: [], globalBindings: {}, cliBindings: {}, modelOptions: [],
   fingerprints: { config: missing, auth: missing, providers: missing, preferences: missing },
 }
 const draftKey = 'test-key-create-form-not-real'
@@ -153,6 +153,7 @@ describe('连接档案创建', () => {
       }],
       globalBindings: {},
       cliBindings: {},
+      modelOptions: [],
       fingerprints: { config: missing, auth: missing, providers: missing, preferences: missing },
     })
     const wrapper = mount(ConnectionsView, { global: { stubs: { teleport: true } } })

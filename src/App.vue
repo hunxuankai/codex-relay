@@ -284,6 +284,7 @@ onUnmounted(() => {
             <CliProfilesView
               v-else-if="activeSection === 'profiles'"
               :initial-create-connection-id="pendingCliProfileConnectionId"
+              :network-proxy-enabled="settingsState.settings.value?.networkProxy.enabled ?? false"
               @consumed-create-connection="pendingCliProfileConnectionId = null"
             />
             <HealthStatus

@@ -238,6 +238,7 @@ export function installPreviewMock(rawScenario: string, rawTheme?: string | null
             'regional-west-02': { authMode: 'bearerToken', connectionId: 'conn-6', baseUrlId: 'url-f2', apiKeyId: 'key-f2' },
             'regional-eu-central-03': { authMode: 'envKey', connectionId: 'conn-6', baseUrlId: 'url-f1', apiKeyId: 'key-f1' },
           },
+    modelOptions: [],
     fingerprints: makeFingerprints(),
   }
 
@@ -251,6 +252,8 @@ export function installPreviewMock(rawScenario: string, rawTheme?: string | null
             {
               name: 'work-primary-prod',
               command: 'codex -p work-primary-prod',
+              model: 'gpt-6.2-sol',
+              modelSource: 'default',
               providerId: 'provider-a',
               host: 'relay-gateway-primary-ap-southeast-1.corp-proxy.example.test',
               variable: null,
@@ -269,6 +272,8 @@ export function installPreviewMock(rawScenario: string, rawTheme?: string | null
             {
               name: 'fallback-staging-env',
               command: 'codex -p fallback-staging-env',
+              model: 'gpt-5.6-sol',
+              modelSource: 'profile',
               providerId: 'provider-b',
               host: 'standby.example.test',
               variable: 'RELAY_PROFILE_FALLBACK_STAGING_API_KEY',
@@ -290,6 +295,8 @@ export function installPreviewMock(rawScenario: string, rawTheme?: string | null
             {
               name: 'standalone-token-cli',
               command: 'codex -p standalone-token-cli',
+              model: null,
+              modelSource: 'unset',
               providerId: 'provider-a',
               host: 'us-west.relay.example.test',
               variable: null,
@@ -308,6 +315,8 @@ export function installPreviewMock(rawScenario: string, rawTheme?: string | null
             {
               name: 'legacy-shared-env',
               command: 'codex -p legacy-shared-env',
+              model: null,
+              modelSource: 'unavailable',
               providerId: 'provider-a',
               host: 'eu-central.relay.example.test',
               variable: 'TEAM_SHARED_OPENAI_KEY',
@@ -515,7 +524,7 @@ export function installPreviewMock(rawScenario: string, rawTheme?: string | null
           const input = args?.input as {
             connectionId: string
             baseUrlId: string
-            entries: Array<{ profileName: string; apiKeyId: string; authMode?: 'bearerToken' | 'envKey' }>
+            entries: Array<{ profileName: string; apiKeyId: string; authMode?: 'bearerToken' | 'envKey'; model?: string }>
           }
           const profile = connections.profiles.find((item) => item.id === input.connectionId)
           const url = profile?.baseUrls.find((item) => item.id === input.baseUrlId)
@@ -534,6 +543,8 @@ export function installPreviewMock(rawScenario: string, rawTheme?: string | null
             const generated = {
               name: entry.profileName,
               command: entry.profileName.startsWith('-') ? `codex --profile=${entry.profileName}` : `codex -p ${entry.profileName}`,
+              model: entry.model ?? null,
+              modelSource: entry.model ? 'profile' as const : 'unset' as const,
               providerId: `relay-${entry.profileName}`,
               host,
               variable: authMode === 'envKey' ? `RELAY_PROFILE_${entry.profileName.toUpperCase()}_API_KEY` : null,
@@ -567,6 +578,39 @@ export function installPreviewMock(rawScenario: string, rawTheme?: string | null
           revision += 1
           connections = { ...connections, cliBindings: nextBindings, fingerprints: makeFingerprints() }
           cliProfiles = { ...cliProfiles, profiles: nextList }
+          return ok(connections)
+        }
+        case 'update_cli_profile_model_options': {
+          const input = args?.input as { profileName: string; modelId: string; action: 'add' | 'remove' }
+          const binding = connections.cliBindings[input.profileName]
+          const target = binding
+            ? { kind: 'connectionKey' as const, connectionId: binding.connectionId, baseUrlId: binding.baseUrlId, apiKeyId: binding.apiKeyId }
+            : { kind: 'profile' as const, profileName: input.profileName }
+          const current = connections.modelOptions.find((item) => JSON.stringify(item.target) === JSON.stringify(target))
+          const manualModels = current?.manualModels ? [...current.manualModels] : []
+          if (input.action === 'add' && !manualModels.includes(input.modelId)) manualModels.push(input.modelId)
+          if (input.action === 'remove') {
+            const index = manualModels.indexOf(input.modelId)
+            if (index >= 0) manualModels.splice(index, 1)
+          }
+          const rest = connections.modelOptions.filter((item) => JSON.stringify(item.target) !== JSON.stringify(target))
+          if (manualModels.length || current?.fetchedModels.length) {
+            rest.push({ target, manualModels, fetchedModels: current?.fetchedModels ?? [], fetchedAt: current?.fetchedAt ?? null })
+          }
+          connections = { ...connections, modelOptions: rest, fingerprints: makeFingerprints() }
+          revision += 1
+          return ok(connections)
+        }
+        case 'fetch_cli_profile_models': {
+          const input = args?.input as { profileName: string }
+          const binding = connections.cliBindings[input.profileName]
+          if (!binding) return { success: false, data: null, error: { code: 'PROFILE_CONNECTION_REQUIRED', message: '请先为此 Profile 关联连接档案，再获取模型列表。' } }
+          const target = { kind: 'connectionKey' as const, connectionId: binding.connectionId, baseUrlId: binding.baseUrlId, apiKeyId: binding.apiKeyId }
+          const current = connections.modelOptions.find((item) => JSON.stringify(item.target) === JSON.stringify(target))
+          const rest = connections.modelOptions.filter((item) => JSON.stringify(item.target) !== JSON.stringify(target))
+          rest.push({ target, manualModels: current?.manualModels ?? [], fetchedModels: ['gpt-6.2-sol', 'gpt-5.6-sol'], fetchedAt: new Date().toISOString() })
+          connections = { ...connections, modelOptions: rest, fingerprints: makeFingerprints() }
+          revision += 1
           return ok(connections)
         }
         case 'delete_cli_profile': {

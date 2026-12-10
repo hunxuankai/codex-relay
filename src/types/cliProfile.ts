@@ -2,6 +2,8 @@ import type { ProviderApiKeySummary } from './provider'
 
 export type ProfileAuthMode = 'envKey' | 'bearerToken'
 
+export type ProfileModelSource = 'profile' | 'default' | 'unset' | 'unavailable'
+
 export type ProfileProblem =
   | 'invalidConfiguration'
   | 'missingProvider'
@@ -34,6 +36,8 @@ export interface ProfileKeyStatus {
 export interface CliProfile {
   name: string
   command: string | null
+  model: string | null
+  modelSource: ProfileModelSource
   providerId: string | null
   host: string | null
   variable: string | null

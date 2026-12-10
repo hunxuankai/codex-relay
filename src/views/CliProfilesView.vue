@@ -7,6 +7,7 @@ import CliProfileList from '../components/CliProfileList.vue'
 import ConfirmDialog from '../components/ConfirmDialog.vue'
 import ProfileKeyDialog from '../components/ProfileKeyDialog.vue'
 import CliProfileCreateDialog from '../components/connections/CliProfileCreateDialog.vue'
+import CliProfileModelDialog, { type CliModelCandidate } from '../components/connections/CliProfileModelDialog.vue'
 import ConnectionBindingPanel from '../components/connections/ConnectionBindingPanel.vue'
 import { useCliProfiles } from '../composables/useCliProfiles'
 import { useConnections } from '../composables/useConnections'
@@ -17,9 +18,11 @@ import type { CreateCliProfileEntry } from '../types/connection'
 const props = withDefaults(
   defineProps<{
     initialCreateConnectionId?: string | null
+    networkProxyEnabled?: boolean
   }>(),
   {
     initialCreateConnectionId: null,
+    networkProxyEnabled: false,
   },
 )
 
@@ -52,6 +55,8 @@ const createOpen = shallowRef(false)
 const createConnectionId = shallowRef<string | null>(null)
 const createAttempted = shallowRef(false)
 const deleteTarget = shallowRef<string | null>(null)
+const modelDialogProfileName = shallowRef<string | null>(null)
+const modelAttempted = shallowRef(false)
 const localSuccess = shallowRef<{ message: string; id: number } | null>(null)
 let localSuccessId = 0
 
@@ -103,6 +108,49 @@ const profileGroups = computed<CliProfileGroup[]>(() => {
     groups.push({ id: 'unlinked', name: '未关联连接档案', kind: 'unlinked', profiles: unlinkedProfiles })
   }
   return groups
+})
+const modelDialogProfile = computed(() =>
+  inventory.value?.profiles.find((profile) => profile.name === modelDialogProfileName.value) ?? null,
+)
+const modelDialogBinding = computed(() => {
+  const name = modelDialogProfileName.value
+  return name ? connections.catalog.value?.cliBindings[name] ?? null : null
+})
+const modelDialogCandidateScope = computed(() => {
+  const profileName = modelDialogProfileName.value
+  if (!profileName) return ''
+  const binding = modelDialogBinding.value
+  return binding
+    ? `connectionKey:${binding.connectionId}:${binding.baseUrlId}:${binding.apiKeyId}`
+    : `profile:${profileName}`
+})
+const modelDialogLinked = computed(() => {
+  const catalog = connections.catalog.value
+  const binding = modelDialogBinding.value
+  if (!catalog || !binding || modelDialogProfile.value?.problem) return false
+  const connection = catalog.profiles.find((item) => item.id === binding.connectionId)
+  return Boolean(
+    connection?.baseUrls.some((url) => url.id === binding.baseUrlId)
+    && connection.apiKeys.some((key) => key.id === binding.apiKeyId),
+  )
+})
+const modelDialogCandidates = computed<CliModelCandidate[]>(() => {
+  const catalog = connections.catalog.value
+  const profile = modelDialogProfile.value
+  if (!catalog || !profile) return []
+  const binding = modelDialogBinding.value
+  const saved = catalog.modelOptions.find(({ target }) => {
+    if (target.kind === 'profile') return !binding && target.profileName === profile.name
+    return binding && target.connectionId === binding.connectionId
+      && target.baseUrlId === binding.baseUrlId && target.apiKeyId === binding.apiKeyId
+  })
+  if (!saved) return []
+  const manual = new Set(saved.manualModels)
+  const fetched = new Set(saved.fetchedModels)
+  const ids = new Set([...manual, ...fetched])
+  if (profile.model) ids.delete(profile.model)
+  return [...ids].sort((left, right) => left.localeCompare(right))
+    .map((id) => ({ id, manual: manual.has(id), fetched: fetched.has(id) }))
 })
 const displayedSuccess = computed(() => {
   if (localSuccess.value && (!success.value || localSuccess.value.id >= success.value.id)) {
@@ -158,8 +206,50 @@ async function handleCreateSubmit(payload: {
   )
 }
 
+function openModelDialog(profile: CliProfile) {
+  if (totalBusy.value || !connections.catalog.value || !profile.command) return
+  modelDialogProfileName.value = profile.name
+  modelAttempted.value = false
+}
+
+function closeModelDialog() {
+  if (connections.busy.value) return
+  modelDialogProfileName.value = null
+  modelAttempted.value = false
+}
+
+async function updateModelOption(modelId: string, action: 'add' | 'remove') {
+  const profileName = modelDialogProfileName.value
+  if (!profileName) return
+  modelAttempted.value = true
+  const saved = await connections.mutate((current) =>
+    relay.updateCliProfileModelOptions({
+      profileName,
+      modelId,
+      action,
+      expectedFiles: current.fingerprints,
+    }),
+  )
+  if (saved) notifyLocalSuccess(action === 'add' ? `已保存模型候选「${modelId}」。` : `已移除手动模型候选「${modelId}」。`)
+}
+
+async function fetchModelOptions(useProxy: boolean) {
+  const profileName = modelDialogProfileName.value
+  if (!profileName || !modelDialogLinked.value) return
+  modelAttempted.value = true
+  const fetched = await connections.mutate((current) =>
+    relay.fetchCliProfileModels({
+      profileName,
+      useProxy: useProxy && props.networkProxyEnabled,
+      expectedFiles: current.fingerprints,
+    }),
+  )
+  if (fetched) notifyLocalSuccess('已更新模型候选。')
+}
+
 function requestDelete(profileName: string) {
   if (totalBusy.value) return
+  modelDialogProfileName.value = null
   deleteTarget.value = profileName
 }
 
@@ -252,10 +342,12 @@ onMounted(refreshAll)
       <CliProfileList
         v-if="profileGroups.length"
         :groups="profileGroups"
+        :model-options-ready="Boolean(connections.catalog.value)"
         :edit-blocked="totalBusy || Boolean(readError)"
         @copy="copy"
         @edit="prepare"
         @delete="requestDelete"
+        @model="openModelDialog"
       >
         <template #connection="{ profile }">
           <ConnectionBindingPanel
@@ -290,6 +382,25 @@ onMounted(refreshAll)
       :error-message="createAttempted ? connections.error.value : null"
       @submit="handleCreateSubmit"
       @cancel="closeCreateDialog"
+    />
+
+    <CliProfileModelDialog
+      :open="Boolean(modelDialogProfileName)"
+      :profile-name="modelDialogProfile?.name ?? ''"
+      :candidate-scope="modelDialogCandidateScope"
+      :command="modelDialogProfile?.command ?? null"
+      :current-model="modelDialogProfile?.model ?? null"
+      :model-source="modelDialogProfile?.modelSource ?? 'unavailable'"
+      :candidates="modelDialogCandidates"
+      :linked="modelDialogLinked"
+      :network-proxy-enabled="props.networkProxyEnabled"
+      :busy="connections.busy.value"
+      :error-message="modelAttempted ? connections.error.value : null"
+      @cancel="closeModelDialog"
+      @add="(modelId) => updateModelOption(modelId, 'add')"
+      @remove="(modelId) => updateModelOption(modelId, 'remove')"
+      @fetch="fetchModelOptions"
+      @copy="copy($event, 'command')"
     />
 
     <ConfirmDialog

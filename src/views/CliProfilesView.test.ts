@@ -1,9 +1,11 @@
 import { flushPromises, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { ElSelect } from 'element-plus'
+import { ElCheckbox, ElSelect } from 'element-plus'
 import ConnectionBindingPanel from '../components/connections/ConnectionBindingPanel.vue'
+import CliProfileModelDialog from '../components/connections/CliProfileModelDialog.vue'
 import { RelayCommandError } from '../services/tauri'
 import type { CliProfileList } from '../types/cliProfile'
+import type { SavedCliModelOptions } from '../types/connection'
 import type { ConnectionList } from '../types/connection'
 import CliProfilesView from './CliProfilesView.vue'
 
@@ -18,6 +20,8 @@ const commands = vi.hoisted(() => ({
   bindCliConnection: vi.fn(),
   createCliProfiles: vi.fn(),
   deleteCliProfile: vi.fn(),
+  updateCliProfileModelOptions: vi.fn(),
+  fetchCliProfileModels: vi.fn(),
   onProvidersChanged: vi.fn(),
 }))
 
@@ -31,12 +35,12 @@ const inventory = {
   pendingWrite: false,
   profiles: [
     {
-      name: 'agentrouter', command: 'codex -p agentrouter', providerId: 'regional-route',
+      name: 'agentrouter', command: 'codex -p agentrouter', model: 'regional-custom-model', modelSource: 'profile', providerId: 'regional-route',
       host: 'regional.example.test', variable: 'REGIONAL_API_KEY', inheritsDefault: false,
       problem: null, keyStatus: { authMode: 'envKey', presence: 'notDetected', matchedKeyName: null, inherited: false, shadowedToken: false, user: 'notDetected', relayProcess: 'set', matchedUserKeyName: null, restriction: null, sharedWith: [] },
     },
     {
-      name: 'qiandao', command: 'codex -p qiandao', providerId: 'shared-route',
+      name: 'qiandao', command: 'codex -p qiandao', model: 'global-default-model', modelSource: 'default', providerId: 'shared-route',
       host: 'shared.example.test', variable: 'SHARED_TOKEN', inheritsDefault: true,
       problem: null, keyStatus: { authMode: 'envKey', presence: 'set', matchedKeyName: '共享备用', inherited: true, shadowedToken: false, user: 'set', relayProcess: 'unavailable', matchedUserKeyName: '共享备用', restriction: 'sharedVariable', sharedWith: ['全局配置'] },
     },
@@ -59,7 +63,7 @@ describe('CLI Profiles', () => {
     commands.listCliProfiles.mockResolvedValue(inventory)
     commands.prepareProfileKeyEdit.mockResolvedValue(edit)
     commands.openProfileEnvironmentSettings.mockResolvedValue(undefined)
-    commands.listConnectionProfiles.mockResolvedValue({ profiles: [], globalBindings: {}, cliBindings: {}, fingerprints: {} })
+    commands.listConnectionProfiles.mockResolvedValue({ profiles: [], globalBindings: {}, cliBindings: {}, modelOptions: [], fingerprints: {} })
     commands.onProvidersChanged.mockResolvedValue(() => {})
     writeText.mockResolvedValue(undefined)
     vi.stubGlobal('navigator', { clipboard: { writeText } })
@@ -155,6 +159,7 @@ describe('CLI Profiles', () => {
       }],
       globalBindings: {},
       cliBindings: { agentrouter: { connectionId: 'connection', baseUrlId: 'url', apiKeyId: 'primary', authMode: 'envKey' } },
+      modelOptions: [],
       fingerprints: { config: missing, auth: missing, providers: missing, preferences: missing },
     } satisfies ConnectionList)
     commands.listCliProfiles.mockResolvedValue({
@@ -192,6 +197,7 @@ describe('CLI Profiles', () => {
       }],
       globalBindings: {},
       cliBindings: { agentrouter: { connectionId: 'connection', baseUrlId: 'url', apiKeyId: 'primary', authMode: 'envKey' } },
+      modelOptions: [],
       fingerprints: { config: missing, auth: missing, providers: missing, preferences: missing },
     }
     commands.listConnectionProfiles.mockResolvedValue(connection)
@@ -232,6 +238,33 @@ describe('CLI Profiles', () => {
     wrapper.unmount()
   })
 
+  it('显示 Profile 自有模型和继承的默认模型来源', async () => {
+    const wrapper = mount(CliProfilesView)
+    await flushPromises()
+    const profileModel = wrapper.get('[aria-label="CLI Profile agentrouter"]')
+    const inheritedModel = wrapper.get('[aria-label="CLI Profile qiandao"]')
+    expect(profileModel.text()).toContain('当前模型：regional-custom-model')
+    expect(profileModel.text()).not.toContain('模型继承默认配置')
+    expect(inheritedModel.text()).toContain('当前模型：global-default-model')
+    expect(inheritedModel.text()).toContain('模型继承默认配置')
+    wrapper.unmount()
+  })
+
+  it('区分未设置模型和无法安全显示的模型', async () => {
+    commands.listCliProfiles.mockResolvedValue({
+      ...inventory,
+      profiles: [
+        { ...inventory.profiles[0], model: null, modelSource: 'unset' },
+        { ...inventory.profiles[1], model: null, modelSource: 'unavailable' },
+      ],
+    })
+    const wrapper = mount(CliProfilesView)
+    await flushPromises()
+    expect(wrapper.get('[aria-label="CLI Profile agentrouter"]').text()).toContain('默认模型：未设置')
+    expect(wrapper.get('[aria-label="CLI Profile qiandao"]').text()).toContain('模型配置无法安全显示')
+    wrapper.unmount()
+  })
+
   it('lists native launch commands and explains read-only and process status', async () => {
     const wrapper = mount(CliProfilesView)
     await flushPromises()
@@ -267,6 +300,7 @@ describe('CLI Profiles', () => {
         agentrouter: { connectionId: 'shared-connection', baseUrlId: 'url', apiKeyId: 'primary', authMode: 'envKey' },
         qiandao: { connectionId: 'shared-connection', baseUrlId: 'url', apiKeyId: 'backup', authMode: 'bearerToken' },
       },
+      modelOptions: [],
       fingerprints: { config: missing, auth: missing, providers: missing, preferences: missing },
     }
     commands.listConnectionProfiles.mockResolvedValue(connectionCatalog)
@@ -432,6 +466,133 @@ describe('CLI Profiles', () => {
     wrapper.unmount()
   })
 
+  it('未关联 Profile 可手动添加模型并复制带 -m 的命令', async () => {
+    commands.listCliProfiles.mockResolvedValue({
+      ...inventory,
+      profiles: [{ ...inventory.profiles[0], providerId: 'openai', problem: 'unsupportedAuthentication', keyStatus: null }],
+    } satisfies CliProfileList)
+    const missing = { exists: false, len: 0, modifiedUnixMillis: null, sha256: null }
+    const catalog: ConnectionList = {
+      profiles: [],
+      globalBindings: {},
+      cliBindings: {},
+      modelOptions: [],
+      fingerprints: { config: missing, auth: missing, providers: missing, preferences: missing },
+    }
+    commands.listConnectionProfiles.mockResolvedValue(catalog)
+    commands.updateCliProfileModelOptions.mockRejectedValueOnce(
+      new RelayCommandError('INVALID_MODEL_ID', '模型名称格式无效，请检查后重试。'),
+    ).mockResolvedValueOnce({
+      ...catalog,
+      modelOptions: [{
+        target: { kind: 'profile', profileName: 'agentrouter' },
+        manualModels: ['manual-model'],
+        fetchedModels: [],
+        fetchedAt: null,
+      } satisfies SavedCliModelOptions],
+    }).mockResolvedValueOnce(catalog)
+    const wrapper = mount(CliProfilesView, { attachTo: document.body })
+    await flushPromises()
+
+    await wrapper.get('[aria-label="管理 agentrouter 的模型候选"]').trigger('click')
+    await flushPromises()
+    expect(document.body.textContent).toContain('尚无候选模型')
+    expect(document.body.querySelector('[aria-label="获取模型列表"]')).toBeNull()
+    const dialog = wrapper.getComponent(CliProfileModelDialog)
+    await dialog.get('[aria-label="手动模型 ID"]').setValue('rejected-model')
+    await dialog.get('form').trigger('submit')
+    await flushPromises()
+    const copyButton = dialog.get<HTMLButtonElement>('[aria-label="复制带模型的启动命令"]')
+    expect(copyButton.element.disabled).toBe(true)
+    expect(dialog.text()).not.toContain(' -m rejected-model')
+    await wrapper.getComponent(CliProfileModelDialog).get('[aria-label="手动模型 ID"]').setValue('manual-model')
+    await wrapper.getComponent(CliProfileModelDialog).findAll('button').find((button) => button.text() === '添加模型')!.trigger('click')
+    await flushPromises()
+    expect(commands.updateCliProfileModelOptions).toHaveBeenCalledWith({
+      profileName: 'agentrouter',
+      modelId: 'manual-model',
+      action: 'add',
+      expectedFiles: catalog.fingerprints,
+    })
+    await wrapper.getComponent(CliProfileModelDialog).get('[aria-label="选择模型 manual-model"]').trigger('click')
+    await wrapper.getComponent(CliProfileModelDialog).get('[aria-label="复制带模型的启动命令"]').trigger('click')
+    await flushPromises()
+    expect(writeText).toHaveBeenLastCalledWith('codex -p agentrouter -m manual-model')
+    expect(commands.fetchCliProfileModels).not.toHaveBeenCalled()
+    await wrapper.getComponent(CliProfileModelDialog).get('[aria-label="移除手动模型 manual-model"]').trigger('click')
+    await flushPromises()
+    expect(commands.updateCliProfileModelOptions).toHaveBeenLastCalledWith({
+      profileName: 'agentrouter',
+      modelId: 'manual-model',
+      action: 'remove',
+      expectedFiles: catalog.fingerprints,
+    })
+    expect(copyButton.element.disabled).toBe(true)
+    expect(dialog.text()).not.toContain(' -m manual-model')
+    wrapper.unmount()
+  })
+
+  it('已关联 Profile 仅在用户触发时获取模型，并只提交代理选择和文件基线', async () => {
+    const missing = { exists: false, len: 0, modifiedUnixMillis: null, sha256: null }
+    const catalog: ConnectionList = {
+      profiles: [{
+        id: 'connection', name: '共享档案', revision: 1,
+        baseUrls: [{ id: 'url', name: '主地址', url: 'https://vendor.example.test/v1' }],
+        apiKeys: [{ id: 'primary', name: '主用' }],
+      }],
+      globalBindings: {},
+      cliBindings: { agentrouter: { connectionId: 'connection', baseUrlId: 'url', apiKeyId: 'primary', authMode: 'bearerToken' } },
+      modelOptions: [{
+        target: { kind: 'connectionKey', connectionId: 'connection', baseUrlId: 'url', apiKeyId: 'primary' },
+        manualModels: ['cached-manual'],
+        fetchedModels: ['cached-fetched', inventory.profiles[0].model],
+        fetchedAt: '2026-12-10T00:00:00Z',
+      }],
+      fingerprints: { config: missing, auth: missing, providers: missing, preferences: missing },
+    }
+    commands.listConnectionProfiles.mockResolvedValue(catalog)
+    commands.fetchCliProfileModels
+      .mockRejectedValueOnce(new RelayCommandError('MODEL_LIST_TIMEOUT', '获取模型列表超时，请稍后重试或手动添加模型。'))
+      .mockResolvedValue({
+      ...catalog,
+      modelOptions: [{
+        target: { kind: 'connectionKey', connectionId: 'connection', baseUrlId: 'url', apiKeyId: 'primary' },
+        manualModels: ['cached-manual'],
+        fetchedModels: ['fetched-model'],
+        fetchedAt: '2026-12-11T00:00:00Z',
+      }],
+    })
+    const wrapper = mount(CliProfilesView, {
+      attachTo: document.body,
+      props: { networkProxyEnabled: true },
+    })
+    await flushPromises()
+    await wrapper.get('[aria-label="管理 agentrouter 的模型候选"]').trigger('click')
+    await flushPromises()
+    const dialog = wrapper.getComponent(CliProfileModelDialog)
+    expect(commands.fetchCliProfileModels).not.toHaveBeenCalled()
+    expect(dialog.find(`[aria-label="选择模型 ${inventory.profiles[0].model}"]`).exists()).toBe(false)
+    expect(dialog.text()).toContain('cached-manual')
+    expect(dialog.text()).toContain('cached-fetched')
+    dialog.getComponent(ElCheckbox).vm.$emit('update:modelValue', true)
+    await flushPromises()
+    await dialog.get('[aria-label="获取模型列表"]').trigger('click')
+    await flushPromises()
+    expect(dialog.text()).toContain('获取模型列表超时')
+    expect(dialog.text()).toContain('cached-manual')
+    expect(dialog.text()).toContain('cached-fetched')
+    await dialog.get('[aria-label="获取模型列表"]').trigger('click')
+    await flushPromises()
+    expect(commands.fetchCliProfileModels).toHaveBeenLastCalledWith({
+      profileName: 'agentrouter',
+      useProxy: true,
+      expectedFiles: catalog.fingerprints,
+    })
+    expect(dialog.text()).toContain('fetched-model')
+    expect(dialog.text()).toContain('cached-manual')
+    wrapper.unmount()
+  })
+
   it('支持通过预选档案自动打开批量新建弹窗、提交创建以及二次确认删除 Profile', async () => {
     const missing = { exists: false, len: 0, modifiedUnixMillis: null, sha256: null }
     const connectionCatalog: ConnectionList = {
@@ -447,6 +608,7 @@ describe('CLI Profiles', () => {
       }],
       globalBindings: {},
       cliBindings: {},
+      modelOptions: [],
       fingerprints: { config: missing, auth: missing, providers: missing, preferences: missing },
     }
     commands.listConnectionProfiles.mockResolvedValue(connectionCatalog)

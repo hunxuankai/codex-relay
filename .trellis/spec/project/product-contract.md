@@ -9,9 +9,9 @@ Codex Relay 是面向 Windows 10/11、当前登录用户和个人可信计算机
 - 读取、创建、编辑、删除和切换 `config.toml` 中的 Provider。
 - 仅支持 `responses` Wire API；Provider ID 创建后不可修改。
 - 每个 Provider 可保存多个命名 Base URL 和多个命名 API Key，并在详情页独立选择；两组列表不配对。
-- 连接档案集中管理多个命名地址和 Key，全局配置与 CLI Profiles 可各自手动关联条目；保存共享值时同步全部明确引用。CLI Profiles 支持普通独立 Profile 管理与按 Key 批量创建，可选默认模型由用户显式填写；不再提供远程模型枚举或模型组应用。详细契约见[连接档案与 CLI Profiles](connection-cli-profiles.md)。
+- 连接档案集中管理多个命名地址和 Key，全局配置与 CLI Profiles 可各自手动关联条目；保存共享值时同步全部明确引用。CLI Profiles 显示 Profile 或继承的有效默认模型，可复制带 `-m` 的本次启动覆盖；手动候选均可维护，同一连接/地址/Key 的已关联入口共用候选，只有用户显式点击才为已关联 Profile 获取模型列表。未关联 Profile 不读取外部凭据或自动联网。模型候选按 Relay 私有偏好事务保存，不改写 Profile 默认值；不提供模型分组或批量应用。详细契约见[连接档案与 CLI Profiles](connection-cli-profiles.md)。
 - 在 `providers.json` v3 保存命名密钥和档案 Key，在 `auth.json` 保存当前生效密钥；已绑定入口只保存引用，不另存秘密副本。
-- 在 `provider-preferences.json` v6 保存 Provider 列表顺序、模型/Fast 偏好、档案地址和绑定；既有 `connections.modelGroups` 快照仅作旧数据兼容，读取和普通事务保留，启动时不清理，也不再用于创建 Profile。旧格式只读迁移，在下一次成功用户事务写出新版本；v5 CLI 绑定保留环境变量方式。
+- 在 `provider-preferences.json` v7 保存 Provider 列表顺序、模型/Fast 偏好、档案地址、绑定和按连接引用归属的 CLI 模型候选；既有 `connections.modelGroups` 快照仅作旧数据兼容，读取和普通事务保留，启动时不清理，也不再用于创建 Profile。旧格式只读迁移，在下一次成功用户事务写出新版本；v5 CLI 绑定保留环境变量方式。
 - Provider 详情和编辑页提供模型目录驱动的 Fast 布尔开关。当前目录支持 GPT-6 Astra、GPT-6.1 Sol、GPT-5.6 Sol/Terra/Luna、GPT-5.5 和 GPT-5.4，不支持 GPT-5.4 Mini；不支持时保持关闭并显示原因，模型回退时在同一事务自动关闭。
 - GPT-6 Astra 的推理强度仅有 `low / medium / high / xhigh / max`，默认 `low`。旧 v4 私有偏好中的 Astra `ultra` 只读兼容为 `max`，后续显式事务才保存；新选择不再接受 `ultra`。
 - 左侧 Provider 列表支持拖动排序和聚焦手柄后的上下方向键排序；放开后立即展示，并通过受保护事务跨刷新和重启保留，不改变当前 Provider 或 Codex 官方配置。
@@ -25,7 +25,7 @@ Codex Relay 是面向 Windows 10/11、当前登录用户和个人可信计算机
 
 ## 明确非目标
 
-- 启动、自检、普通刷新和文件监控不调用 Provider 模型接口；只有用户显式启动 API/Codex 测试才访问所选目标。API 测试是无工具、非流式、最多 16 个输出 token 的 Responses 请求；Codex 测试是正常回合。除固定更新源检查外，启动阶段不发起其他网络请求。CLI Profiles 不枚举远程模型。
+- 启动、自检、普通刷新和文件监控不调用 Provider 模型接口；只有用户显式启动 API/Codex 测试才访问所选目标。API 测试是无工具、非流式、最多 16 个输出 token 的 Responses 请求；Codex 测试是正常回合。除固定更新源检查外，启动阶段不发起其他网络请求。CLI Profiles 不自动枚举远程模型；只有用户显式触发获取时，才使用已关联的地址和 Key 请求模型列表。
 - 不提供 Credential Manager、Keyring、DPAPI、Stronghold 或其他密钥加密。
 - 启动时自动检查一次更新，应用进程运行期间每小时检查一次；自动检查失败静默处理，发现更新后在页头提醒并跳转设置页。仍不提供强制更新、自动下载、自动安装、云同步、团队权限、远程管理、多用户隔离或 Provider ID 修改。
 - 不把 Codex CLI 缺失视为阻塞 Provider 管理的错误。

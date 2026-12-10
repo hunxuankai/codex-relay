@@ -6,7 +6,8 @@ use crate::infrastructure::user_environment::{
 };
 use crate::models::cli_profile::{
     ApplyProfileProviderKeyInput, CliProfile, CliProfileList, KeyRestriction, ProfileAuthMode,
-    ProfileKeyEdit, ProfileKeySaved, ProfileKeyStatus, SaveProfileKeyInput, VariablePresence,
+    ProfileKeyEdit, ProfileKeySaved, ProfileKeyStatus, ProfileModelSource, SaveProfileKeyInput,
+    VariablePresence,
 };
 use crate::models::provider::ProviderApiKeySummary;
 use crate::services::cli_profile_catalog::{CliProfileCatalog, ProfileConfig};
@@ -478,8 +479,19 @@ impl CliProfileService {
             .iter()
             .map(|profile| {
                 let binding = preferences.connections.cli_bindings.get(&profile.name);
-                let mut key_status =
-                    self.key_status(&catalog, profile, &provider_secrets, binding.is_some());
+                let user_value = profile
+                    .variable
+                    .as_deref()
+                    .filter(|_| profile.problem.is_none())
+                    .map(|name| self.environment.user_value(name));
+                let mut key_status = self.key_status(
+                    &catalog,
+                    profile,
+                    &provider_secrets,
+                    binding.is_some(),
+                    user_value.as_ref(),
+                );
+                let user_key = user_value.as_ref().and_then(|result| result.as_ref().ok());
                 if let Some(binding) = binding
                     && let Some(status) = key_status.as_mut()
                 {
@@ -494,13 +506,8 @@ impl CliProfileService {
                                 .bearer_token
                                 .as_ref()
                                 .is_some_and(|token| token.as_str() == key.api_key),
-                            Some(ProfileAuthMode::EnvKey) => {
-                                profile.variable.as_ref().is_some_and(|variable| {
-                                    self.environment
-                                        .user_value(variable)
-                                        .is_ok_and(|value| value == UserValue::text(&key.api_key))
-                                })
-                            }
+                            Some(ProfileAuthMode::EnvKey) => user_key
+                                .is_some_and(|value| value == &UserValue::text(&key.api_key)),
                             None => false,
                         })
                         .map(|key| key.name.clone());
@@ -509,9 +516,12 @@ impl CliProfileService {
                         status.matched_user_key_name = matched;
                     }
                 }
+                let (model, model_source) = display_model(profile, user_key);
                 CliProfile {
                     name: profile.name.clone(),
                     command: profile.command.clone(),
+                    model,
+                    model_source,
                     provider_id: profile.provider_id.clone(),
                     host: profile.host.clone(),
                     variable: profile.variable.clone(),
@@ -534,6 +544,7 @@ impl CliProfileService {
         profile: &ProfileConfig,
         provider_secrets: &OnceCell<Option<ProviderSecretStore>>,
         connection_managed: bool,
+        user_value: Option<&Result<UserValue, AppError>>,
     ) -> Option<ProfileKeyStatus> {
         if profile.problem.is_some() {
             return None;
@@ -570,14 +581,14 @@ impl CliProfileService {
             });
         }
         let variable = profile.variable.as_deref()?;
-        let user_value = self.environment.user_value(variable);
+        let user_value = user_value?;
         let shared_with = shared_references(catalog, profile, variable);
         let restriction = if connection_managed {
             Some(KeyRestriction::ConnectionManaged)
         } else {
-            key_restriction(&*self.environment, variable, &shared_with, &user_value)
+            key_restriction(&*self.environment, variable, &shared_with, user_value)
         };
-        let user = match &user_value {
+        let user = match user_value {
             Ok(UserValue::Text(bytes)) if bytes.len() > 2 => VariablePresence::Set,
             Ok(UserValue::Text(_) | UserValue::Missing) => VariablePresence::NotDetected,
             Ok(UserValue::Unsupported) | Err(_) => VariablePresence::Unavailable,
@@ -585,7 +596,7 @@ impl CliProfileService {
         let matched_user_key_name = if user == VariablePresence::Set
             && profile.provider_defined_in_base
             && let Some(provider_id) = profile.provider_id.as_deref()
-            && let Ok(value) = &user_value
+            && let Ok(value) = user_value
         {
             provider_secrets
                 .get_or_init(|| self.read_provider_secret_store().ok())
@@ -618,6 +629,29 @@ impl CliProfileService {
             shared_with,
         })
     }
+}
+
+fn display_model(
+    profile: &ProfileConfig,
+    user_value: Option<&UserValue>,
+) -> (Option<String>, ProfileModelSource) {
+    let Some(model) = &profile.model else {
+        return (None, profile.model_source);
+    };
+    let token = profile
+        .effective_provider
+        .as_ref()
+        .and_then(|provider| provider.get("experimental_bearer_token"))
+        .and_then(|item| item.as_str());
+    let user_key = user_value.and_then(UserValue::secret_text);
+    if [token, user_key.as_deref().map(String::as_str)]
+        .into_iter()
+        .flatten()
+        .any(|key| !key.is_empty() && model.contains(key))
+    {
+        return (None, ProfileModelSource::Unavailable);
+    }
+    (Some(model.clone()), profile.model_source)
 }
 
 fn provider_key_fingerprint(entry: &NamedApiKey) -> [u8; 32] {

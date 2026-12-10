@@ -7,7 +7,7 @@ import type { ConnectionList } from '../types/connection'
 describe('useConnections', () => {
   it('保存期间的刷新排到保存之后，不让旧读取丢弃保存结果', async () => {
     const missing = { exists: false, len: 0, modifiedUnixMillis: null, sha256: null }
-    const initial: ConnectionList = { profiles: [], globalBindings: {}, cliBindings: {}, fingerprints: { config: missing, auth: missing, providers: missing, preferences: missing } }
+    const initial: ConnectionList = { profiles: [], globalBindings: {}, cliBindings: {}, modelOptions: [], fingerprints: { config: missing, auth: missing, providers: missing, preferences: missing } }
     const updated = { ...initial, profiles: [{ id: 'new', name: '新档案', baseUrls: [], apiKeys: [], revision: 1 }] }
     const client = { listConnectionProfiles: vi.fn().mockResolvedValueOnce(initial).mockResolvedValue(updated) }
     const scope = effectScope()
@@ -25,7 +25,7 @@ describe('useConnections', () => {
   })
   it('创建遇到配置冲突后结束加载、显示安全错误，并允许重试', async () => {
     const missing = { exists: false, len: 0, modifiedUnixMillis: null, sha256: null }
-    const initial: ConnectionList = { profiles: [], globalBindings: {}, cliBindings: {}, fingerprints: { config: missing, auth: missing, providers: missing, preferences: missing } }
+    const initial: ConnectionList = { profiles: [], globalBindings: {}, cliBindings: {}, modelOptions: [], fingerprints: { config: missing, auth: missing, providers: missing, preferences: missing } }
     const scope = effectScope()
     const state = scope.run(() => useConnections({ listConnectionProfiles: vi.fn().mockResolvedValue(initial) }))!
     try {
@@ -50,7 +50,7 @@ describe('useConnections', () => {
   })
   it('保存失败后的排队刷新保留错误，手动刷新后才清除', async () => {
     const missing = { exists: false, len: 0, modifiedUnixMillis: null, sha256: null }
-    const initial: ConnectionList = { profiles: [], globalBindings: {}, cliBindings: {}, fingerprints: { config: missing, auth: missing, providers: missing, preferences: missing } }
+    const initial: ConnectionList = { profiles: [], globalBindings: {}, cliBindings: {}, modelOptions: [], fingerprints: { config: missing, auth: missing, providers: missing, preferences: missing } }
     const updated: ConnectionList = { ...initial, fingerprints: { ...initial.fingerprints, config: { exists: true, len: 2, modifiedUnixMillis: 2, sha256: 'new-config' } } }
     const client = { listConnectionProfiles: vi.fn().mockResolvedValueOnce(initial).mockResolvedValue(updated) }
     const scope = effectScope()
@@ -80,7 +80,7 @@ describe('useConnections', () => {
     const one = state.refresh()
     const two = state.refresh()
     const missing = { exists: false, len: 0, modifiedUnixMillis: null, sha256: null }
-    const latest: ConnectionList = { profiles: [], globalBindings: {}, cliBindings: {}, fingerprints: { config: missing, auth: missing, providers: missing, preferences: missing } }
+    const latest: ConnectionList = { profiles: [], globalBindings: {}, cliBindings: {}, modelOptions: [], fingerprints: { config: missing, auth: missing, providers: missing, preferences: missing } }
     responses[1]!(latest)
     await two
     responses[0]!({ ...latest, profiles: [{ id: 'old', name: '旧档案', baseUrls: [], apiKeys: [], revision: 0 }] })

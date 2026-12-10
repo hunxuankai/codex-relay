@@ -3,7 +3,7 @@
 ## 1. 范围与触发条件
 
 修改共享地址/密钥、全局配置绑定、原生 CLI Profile 或动态备份时适用。
-界面区分“连接档案”“全局配置”“CLI Profiles”。Provider 模型能力继续使用内置目录；CLI Profiles 不再枚举远程模型或应用模型组。
+界面区分“连接档案”“全局配置”“CLI Profiles”。Provider 模型能力继续使用内置目录；CLI Profiles 不恢复跨 Key 模型分组。每个 Profile 显示自身或继承的有效默认模型；用户可维护本机候选，并显式为已关联 Profile 获取模型列表。
 
 ## 2. 签名
 
@@ -20,15 +20,17 @@ bind_cli_connection(input: BindConnectionInput) -> ConnectionList
 create_cli_profiles(input: CreateCliProfilesInput) -> ConnectionList
 delete_cli_profile(profileName, expectedFiles) -> ConnectionList
 delete_connection_profile(connectionId, expectedFiles) -> ConnectionList
+update_cli_profile_model_options(input: UpdateCliProfileModelOptionsInput) -> ConnectionList
+fetch_cli_profile_models(input: FetchCliProfileModelsInput) -> ConnectionList
 ```
 
 `BindConnectionInput` 为 `{ target, connectionId, baseUrlId, apiKeyId, expectedFiles, authMode? }`；authMode 只用于 CLI，取 envKey/bearerToken。
-`CreateCliProfilesInput` 为 `{ connectionId, baseUrlId, entries: { profileName, apiKeyId, authMode?, model?, overwriteExisting }[], expectedFiles }`；每条 entry 对应一个独立 `<name>.config.toml`，支持单次事务为同一连接档案的多把 Key 批量创建并行 Profile。
+`CreateCliProfilesInput` 为 `{ connectionId, baseUrlId, entries: { profileName, apiKeyId, authMode?, model?, overwriteExisting }[], expectedFiles }`；每条 entry 对应一个独立 `<name>.config.toml`，支持单次事务为同一连接档案的多把 Key 批量创建并行 Profile。`UpdateCliProfileModelOptionsInput` 为 `{ profileName, modelId, action: add|remove, expectedFiles }`；`FetchCliProfileModelsInput` 为 `{ profileName, useProxy, expectedFiles }`。候选 owner 由后端当前绑定确定，前端不传 Key、Token 或代理 URL。
 Rust 和 TypeScript 字段统一 camelCase，command 仅委托共享服务并在成功后发送安全刷新事件。
 
 ## 3. 请求、存储与环境契约
 
-- `provider-preferences.json` v6 的 `connections` 保存档案名称/命名地址/版本、全局与 CLI 引用、已应用模型快照。
+- `provider-preferences.json` v7 的 `connections` 保存档案名称/命名地址/版本、全局与 CLI 引用、CLI 候选模型和旧 `modelGroups` 快照。v1–v6 只读迁移，读取不写回，后续显式成功事务写出 v7。
   `providers.json` v3 的 `connectionKeys` 保存档案的命名 Key；已绑定 Provider 的条目只在内存投影，不另存 Key 或 URL 值副本。
 - v1/v2 密钥与 v1—v5 偏好只读规范化（v5 CLI 绑定补 envKey）；旧 Provider 各自映射一个档案，不按相同值合并。
   首次显式保存才通过备份事务升级。v4 的 `gpt-6-astra/ultra` 精确兼容为 `max`，不可因 schema 升级漏掉。
@@ -48,7 +50,13 @@ Rust 和 TypeScript 字段统一 camelCase，command 仅委托共享服务并在
   被引用条目不能删除，有效档案至少一条地址和一把 Key。已有 Profile 只有显式关联或显式勾选确认覆盖（`create_cli_profiles` 的 `overwriteExisting: true`）才改写；改写前均纳入动态 `profiles.json` 备份并用 `toml_edit` 保留未知字段，且仅 ASCII 大小写不同的重名继续拒绝。
 - `delete_cli_profile` 经 `TransactionService::execute_coordinated` 先将目标 `<name>.config.toml` 写入 `profiles.json` 备份，再原子删除目标文件并清理对应 `cli_bindings` / `model_groups` 引用；不自动删除连接档案 Key 或 Windows 用户环境变量，可通过备份恢复完整还原。
 - `create_cli_profiles` 可在普通 Profile 创建表单中显式指定可选默认模型；不读取旧模型组快照推导默认值。模型 ID 仅允许安全 ASCII 字母数字和 `- _ . / :`，禁止前导 `-`，上限 240 字节；拒绝脱敏器识别出的敏感值。
-- `provider-preferences.json` v6 中的 `connections.modelGroups` / `SavedModelGroup` 仅作为旧版数据保留：读取和普通写入保留已知字段，不执行启动清理或 schema 迁移；旧快照不展示、不枚举远程模型，也不驱动新 Profile 写入。显式删除关联 Profile、连接档案或 Provider 时，现有事务仍清理对应引用。
+- `CliProfile` 模型投影独立于 Provider/认证解析：Profile 文件 `model` 优先，其次全局 `config.toml.model`；来源为 `profile` / `default` / `unset` / `unavailable`。TOML 可解析但缺少 Provider 时仍显示安全模型；疑似敏感模型只显示不可用，不回传原文。此投影不代表项目配置、CLI 参数或策略解析后的最终模型。
+- `ConnectionCatalog.modelOptions` 保存 `connectionKey(connectionId, baseUrlId, apiKeyId)` 或 `profile(profileName)` owner；同 tuple 入口共享 `manualModels` 与 `fetchedModels`。未关联 owner 不得包含自动获取结果。候选仅作提示，不证明实际可用。
+- 候选事务从磁盘偏好读取基线，只合入 `modelOptions`。旧 Provider 的连接与 Key 在内存中成对补全；单独写回补全后的连接会使下次读取丢失 Key 投影。列表跳过已不存在的连接、地址或 Key 引用，保留文件原样。
+- 模型对话框从当前绑定的已保存候选生成预览并复制同一条命令。按当前 Profile 的有效默认值过滤重复项，其他 Profile 仍可看到共享候选。已获取的候选可以同时保存为手动项，以便下次获取时保留。
+- 只有用户点击获取时才发出 `GET <bound-base-url>/models`；后端校验 Profile 文件、binding 与当前 Token/用户变量。默认直连；代理仅使用已启用设置与本次显式选择。请求失败保留旧候选；成功空列表替换旧的 fetched 部分。Key/URL 真实值变化或删除时，同事务清理其 tuple；改名不清理。
+- 普通列表只回传安全模型 ID、manual/fetched 来源与时间，不回传凭据、请求/响应正文、Header 或完整错误原文。复制其他模型只生成 `codex -p <name> -m <model>`（特殊 Profile 名遵循 `--profile=<name>`），不运行 CLI、不改写配置；原启动命令继续不带 `-m`。
+- `provider-preferences.json` v7 中的 `connections.modelGroups` / `SavedModelGroup` 仅作为旧版数据保留：读取和普通写入保留已知字段，不执行启动清理或 schema 迁移；旧快照不展示、不枚举远程模型，也不驱动新 Profile 写入。显式删除关联 Profile、连接档案或 Provider 时，现有事务仍清理对应引用。
 - 复制普通 Profile 的启动命令不执行 Codex。Profile 以 `-` 开头时使用 `--profile=<name>`。
 - 所有创建、开发与验证使用 `AppPaths::for_test` 或成对 Relay 临时覆盖。Windows 原生验证仅使用随机隔离注册表子键。
 
@@ -70,6 +78,11 @@ Rust 和 TypeScript 字段统一 camelCase，command 仅委托共享服务并在
 | 档案/条目被引用 | `CONNECTION_ENTRY_IN_USE` |
 | Profile 名称无效、重复或与未受管文件冲突 | `INVALID_CLI_PROFILE_NAME` / `CLI_PROFILE_NAME_CONFLICT`，不写入 |
 | 显式默认模型 ID 不安全 | `INVALID_MODEL_ID`，不写入 |
+| 手动模型 ID 不安全 | `INVALID_MODEL_ID`，不写入 |
+| 手动候选排队期间目标 Profile 被替换或删除 | 写锁内复核 Profile 指纹，返回 `EXTERNAL_MODIFICATION_CONFLICT` 并保留原偏好 |
+| 未关联 Profile 尝试自动获取 | `PROFILE_CONNECTION_REQUIRED`，不读取外部 Token/变量、不发请求 |
+| Profile 文件、env 用户变量、绑定或文件指纹在获取期间变化 | `EXTERNAL_MODIFICATION_CONFLICT`，不保存响应结果 |
+| Models 接口不支持、401/403、429、无效响应或超限 | 稳定安全错误；保留已保存候选，允许手动维护 |
 | 全部触及资源恢复并验证 | `TRANSACTION_FAILED_ROLLED_BACK` |
 | 恢复未知或 marker 清理失败 | `ROLLBACK_INCOMPLETE`，保留待核对状态 |
 | 创建失败后刷新/重试 | 遮挡表单保留输入；成功或退出表单清空，不自动重放写操作 |
@@ -93,7 +106,11 @@ Rust 和 TypeScript 字段统一 camelCase，command 仅委托共享服务并在
   验证失败→刷新→重试、后台/排队刷新保留错误、busy 防重及成功/取消/收起/卸载后清空输入。
 - coordinated_tests/隔离 Windows 原生测试：第二文件失败、暂存/提交/回读/marker 失败，恢复全部字节、类型和存在状态；新增外部引用不能被覆盖。
 - `connection_service_tests`：合法显式模型仍写入；非法模型 ID 返回 `INVALID_MODEL_ID` 且不写入；旧 `modelGroups` 快照往返保留且不再驱动新 Profile；删除 Profile/连接档案/Provider 时只清理关联目标的快照。
-- `CliProfilesView.test.ts`：Profile 有数据和空列表时均不显示发现/分组入口；普通批量创建、认证管理和连接关联保持可用。
+- `CliProfileCatalog`：Profile 自身模型、继承模型、未设置、无 Provider 与损坏配置投影。
+- `provider-preferences`：v6→v7 只读迁移、旧 modelGroups 保留、tuple/profile owner 校验与候选 round-trip。
+- `connection_service_tests`：tuple 共享、URL/Key 变更失效、Profile/连接删除清理、未关联手动候选、绑定复核、显式获取和失败保留。
+- 旧版 Provider 仅保存候选后仍能列出原命名 Key；陈旧连接、地址、Key 候选不妨碍其他入口读取。全局 Provider 删除入口与连接删除入口同时覆盖候选清理。
+- `CliProfileModelDialog.test.ts` / `CliProfilesView.test.ts`：模型来源显示、手动增删、带 `-m` 复制、未关联不出现获取按钮、显式代理选择、获取失败保留列表、busy/关闭/晚响应。
 - 路径安全和 Provider 工作流继续覆盖默认路径哨兵；实际 CLI 执行、人工安装、升级和 Authenticode 均需独立证据。
 
 ## 7. 错误与正确做法

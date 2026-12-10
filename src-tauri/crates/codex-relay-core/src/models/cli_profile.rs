@@ -20,6 +20,15 @@ pub enum ProfileProblem {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub enum ProfileModelSource {
+    Profile,
+    Default,
+    Unset,
+    Unavailable,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub enum VariablePresence {
     Set,
     NotDetected,
@@ -59,6 +68,8 @@ pub struct ProfileKeyStatus {
 pub struct CliProfile {
     pub name: String,
     pub command: Option<String>,
+    pub model: Option<String>,
+    pub model_source: ProfileModelSource,
     pub provider_id: Option<String>,
     pub host: Option<String>,
     pub variable: Option<String>,

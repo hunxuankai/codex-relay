@@ -89,7 +89,7 @@ Provider 可用性测试不会在启动、自检、列表刷新或文件监控�
 
 在 **连接档案** 新建一个来源，分别管理多个地址与 Key；全局配置和每个已有 CLI Profile 都能独立关联档案并选择条目。保存共享地址或 Key 的新值时会同步所有明确引用；被引用条目需先改选才能删除。
 
-在 **CLI Profiles** 查看已有 Profile；右上角或空状态中的“新建 CLI Profiles”可选择连接档案、地址、Key 和认证方式，并一次为多把 Key 创建独立入口。创建时可选填默认模型。启动命令复制为 `codex -p <name>`，不会执行 Codex。CLI Profiles 不再远程获取模型或应用模型组；旧版 `modelGroups` 快照会保留以兼容既有偏好，但不在页面展示或自动用于创建 Profile。
+在 **CLI Profiles** 查看已有 Profile；卡片显示 Profile 自身默认模型，未单独设置时显示继承的全局模型。右上角或空状态中的“新建 CLI Profiles”可选择连接档案、地址、Key 和认证方式，并一次为多把 Key 创建独立入口。创建时可选填默认模型。复制原启动命令仍为 `codex -p <name>`；通过“模型命令”可手动维护候选，或在已关联 Profile 上显式获取模型列表，然后复制 `codex -p <name> -m <model>`。`-m` 仅覆盖本次启动，不执行 Codex、不修改 Profile 默认值。已关联到相同地址和 Key 的入口共享候选；未关联 Profile 只允许手动候选。获取只在用户点击后访问绑定地址，不返回或保存 Key。CLI Profiles 不恢复模型分组；旧版 `modelGroups` 快照会保留以兼容既有偏好，但不展示或用于创建 Profile。
 
 CLI Profiles 支持两种认证方式，列表会自动识别，已有配置保留原方式：
 
@@ -98,7 +98,7 @@ CLI Profiles 支持两种认证方式，列表会自动识别，已有配置保�
 | `env_key` | 对应的 Windows 用户环境变量 | 刷新终端环境后重新启动 Codex |
 | `experimental_bearer_token` | 当前 Profile TOML 内的明文 Token | 可在原终端重新启动 Codex |
 
-1. 在 **Providers → CLI Profiles** 查看当前目录下的 `<名称>.config.toml`。终端应使用相同 `CODEX_HOME`，独立文件形式适用于 Codex CLI 0.134.0 及以上。复制 `codex -p <名称>` 不执行命令，也不包含 Key。
+1. 在 **Providers → CLI Profiles** 查看当前目录下的 `<名称>.config.toml`。终端应使用相同 `CODEX_HOME`，独立文件形式适用于 Codex CLI 0.134.0 及以上。可复制原命令 `codex -p <名称>`，也可从模型候选复制 `codex -p <名称> -m <model>`；两种操作都不执行命令或包含 Key。
 2. 列表展示认证方式、设置状态和可确认的命名 Key。环境变量模式分别展示 Windows 用户范围与 Relay 进程状态，不能代表其他终端；Token 模式只展示配置状态。双字段并存时 `env_key` 优先，变量缺失不会回退到 Token。
 3. 未关联的 Profile 可打开「设置／更换 Key」，沿用当前认证方式输入新值，或选用同供应商已保存 Key。切换认证方式会重新准备编辑目标，点击保存才写入；能确定当前 Key 时可以直接沿用，旧值不返回前端。
 4. 已关联的 Profile 在卡片下方选择认证方式和档案 Key，然后「保存关联」。档案仍是 Key 来源；修改共享值会同步全部明确引用，每个入口保留自己的认证方式。单独改选当前关联不影响其他入口。
@@ -310,7 +310,7 @@ Codex Provider 配置的主要数据源。每个 Provider 的实际 `base_url` �
 
 ### `provider-preferences.json`
 
-位于 `%LOCALAPPDATA%\CodexRelay\provider-preferences.json`。版本 6 保存 CLI 认证方式、连接档案地址、全局/CLI 绑定、Provider 列表显示顺序，以及每个 Provider 有序的多个命名 Base URL、稳定条目 ID、可用模型、当前偏好模型、逐模型 `model_reasoning_effort` 和布尔 `fastEnabled`。旧版 `connections.modelGroups` 快照仍可读取并在一般事务中保留，但不会展示或应用；显式删除对应 Profile、连接档案或 Provider 时会清理相关引用。列表顺序和 Fast 都是 Relay 私有偏好，不会写入 `[model_providers.<id>]`；未记录或外部新增的 Provider 按 `config.toml` 顺序追加。该文件不保存第二份 URL 选择游标，当前选择由 `config.toml.base_url` 与命名列表匹配得到。模型目录随软件版本发布，不支持在线更新。版本 1/2/3/4/5 只读迁移，并仅在下一次成功用户事务后写出 v6；旧 CLI 绑定保持环境变量方式，不支持 v6 的旧版 Relay 可能无法读取此文件，降级前请保留备份。
+位于 `%LOCALAPPDATA%\CodexRelay\provider-preferences.json`。版本 7 保存 CLI 认证方式、连接档案地址、全局/CLI 绑定、CLI 模型候选、Provider 列表显示顺序，以及每个 Provider 有序的多个命名 Base URL、稳定条目 ID、可用模型、当前偏好模型、逐模型 `model_reasoning_effort` 和布尔 `fastEnabled`。CLI 候选不含凭据；同一档案地址和 Key 的 Profile 共用候选，未关联 Profile 的候选按 Profile 名称保存。旧版 `connections.modelGroups` 快照仍可读取并在一般事务中保留，但不会展示或应用；显式删除对应 Profile、连接档案或 Provider 时会清理相关引用。列表顺序和 Fast 都是 Relay 私有偏好，不会写入 `[model_providers.<id>]`；未记录或外部新增的 Provider 按 `config.toml` 顺序追加。该文件不保存第二份 URL 选择游标，当前选择由 `config.toml.base_url` 与命名列表匹配得到。Provider 模型目录随软件版本发布，不支持在线更新。版本 1–6 只读迁移，并仅在下一次成功用户事务后写出 v7；旧 CLI 绑定保持环境变量方式，不支持 v7 的旧版 Relay 可能无法读取此文件，降级前请保留备份。
 
 ### Provider Fast 偏好
 

@@ -7,7 +7,7 @@ use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use uuid::Uuid;
 
-const PROVIDER_PREFERENCE_VERSION: u32 = 6;
+const PROVIDER_PREFERENCE_VERSION: u32 = 7;
 const MAX_BASE_URL_ENTRY_NAME_LEN: usize = 100;
 const LEGACY_DEFAULT_ENTRY_ID: &str = "legacy-default";
 
@@ -477,6 +477,7 @@ pub fn parse_store(bytes: &[u8]) -> Result<LoadedProviderPreferenceStore, AppErr
         3 => parse_v3_store(bytes),
         4 => parse_v4_store(bytes),
         5 => parse_v5_store(bytes),
+        6 => parse_v6_store(bytes),
         PROVIDER_PREFERENCE_VERSION => {
             let mut store =
                 serde_json::from_slice::<ProviderPreferenceStore>(bytes).map_err(|error| {
@@ -510,6 +511,22 @@ fn parse_v4_store(bytes: &[u8]) -> Result<LoadedProviderPreferenceStore, AppErro
     })?;
     store.version = PROVIDER_PREFERENCE_VERSION;
     store.connections = Default::default();
+    normalize_historical_astra_efforts(&mut store);
+    Ok(LoadedProviderPreferenceStore {
+        store: normalize_store(store)?,
+        needs_upgrade: true,
+    })
+}
+
+fn parse_v6_store(bytes: &[u8]) -> Result<LoadedProviderPreferenceStore, AppError> {
+    let mut store: ProviderPreferenceStore = serde_json::from_slice(bytes).map_err(|_| {
+        AppError::new(
+            "INVALID_PROVIDER_PREFERENCES",
+            "无法解析 provider-preferences.json。",
+            "invalid v6 preferences",
+        )
+    })?;
+    store.version = PROVIDER_PREFERENCE_VERSION;
     normalize_historical_astra_efforts(&mut store);
     Ok(LoadedProviderPreferenceStore {
         store: normalize_store(store)?,
@@ -669,6 +686,7 @@ fn normalize_store(
     mut store: ProviderPreferenceStore,
 ) -> Result<ProviderPreferenceStore, AppError> {
     crate::services::connection_store::validate_metadata(&store.connections)?;
+    normalize_model_options(&mut store.connections)?;
     if store.version != PROVIDER_PREFERENCE_VERSION {
         return Err(AppError::new(
             "INVALID_PROVIDER_PREFERENCES",
@@ -707,6 +725,55 @@ fn normalize_store(
         }
     }
     Ok(store)
+}
+
+fn normalize_model_options(
+    connections: &mut crate::models::connection::ConnectionCatalog,
+) -> Result<(), AppError> {
+    use crate::models::connection::CliModelOptionsTarget;
+    let mut owners = BTreeSet::new();
+    for options in &connections.model_options {
+        if !owners.insert(&options.target) {
+            return Err(invalid_model_options("duplicate model options owner"));
+        }
+        if matches!(options.target, CliModelOptionsTarget::Profile { .. })
+            && !options.fetched_models.is_empty()
+        {
+            return Err(invalid_model_options(
+                "unlinked profile model options include fetched entries",
+            ));
+        }
+        validate_model_option_list(&options.manual_models)?;
+        validate_model_option_list(&options.fetched_models)?;
+    }
+    connections
+        .model_options
+        .sort_by(|left, right| left.target.cmp(&right.target));
+    Ok(())
+}
+
+fn validate_model_option_list(models: &[String]) -> Result<(), AppError> {
+    if models.len() > crate::models::connection::MAX_CLI_MODEL_OPTIONS {
+        return Err(invalid_model_options("too many model options"));
+    }
+    let mut seen = BTreeSet::new();
+    for model in models {
+        if !super::cli_profile_catalog::valid_model_id(model) {
+            return Err(invalid_model_options("invalid model id"));
+        }
+        if !seen.insert(model) {
+            return Err(invalid_model_options("duplicate model id"));
+        }
+    }
+    Ok(())
+}
+
+fn invalid_model_options(detail: &str) -> AppError {
+    AppError::new(
+        "INVALID_PROVIDER_PREFERENCES",
+        "provider-preferences.json 中的 CLI 模型候选无效。",
+        detail,
+    )
 }
 
 fn validate_provider_store_id(provider_id: &str) -> Result<(), AppError> {
@@ -949,7 +1016,7 @@ mod tests {
         let loaded = ProviderPreferenceService::new(path.clone())
             .load_versioned()
             .unwrap();
-        assert_eq!(loaded.store.version, 6);
+        assert_eq!(loaded.store.version, 7);
         assert!(loaded.needs_upgrade);
         let upgraded: serde_json::Value =
             serde_json::from_slice(&serialize_store(&loaded.store).unwrap()).unwrap();
@@ -991,7 +1058,7 @@ mod tests {
         assert_eq!(parsed.store, store);
         assert!(!parsed.needs_upgrade);
         let text = String::from_utf8(bytes).unwrap();
-        assert!(text.contains("\"version\": 6"));
+        assert!(text.contains("\"version\": 7"));
         assert!(text.contains("\"fastEnabled\": false"));
         assert!(text.ends_with('\n'));
     }
@@ -1016,7 +1083,7 @@ mod tests {
     }
 
     #[test]
-    fn legacy_v1_and_v2_upgrade_to_v5_with_fast_disabled() {
+    fn legacy_v1_and_v2_upgrade_to_v7_with_fast_disabled() {
         let sources: [&[u8]; 2] = [
             br#"{
   "version": 1,
@@ -1049,7 +1116,7 @@ mod tests {
 
             let migrated: serde_json::Value =
                 serde_json::from_slice(&serialize_store(&loaded.store).unwrap()).unwrap();
-            assert_eq!(migrated["version"], 6);
+            assert_eq!(migrated["version"], 7);
             assert_eq!(
                 migrated["providers"]["provider-a"]["modelPreference"]["fastEnabled"],
                 false
@@ -1058,7 +1125,7 @@ mod tests {
     }
 
     #[test]
-    fn v3_loads_as_pending_v5_upgrade_without_writing() {
+    fn v3_loads_as_pending_v7_upgrade_without_writing() {
         let v3 = br#"{
   "version": 3,
   "providers": {
@@ -1076,7 +1143,7 @@ mod tests {
 
         let loaded = parse_store(v3).unwrap();
 
-        assert_eq!(loaded.store.version, 6);
+        assert_eq!(loaded.store.version, 7);
         assert!(loaded.needs_upgrade);
     }
 
@@ -1096,7 +1163,7 @@ mod tests {
         assert!(loaded.needs_upgrade);
         let serialized: serde_json::Value =
             serde_json::from_slice(&serialize_store(&loaded.store).unwrap()).unwrap();
-        assert_eq!(serialized["version"], 6);
+        assert_eq!(serialized["version"], 7);
         assert_eq!(
             serialized["providerOrder"],
             serde_json::json!(["provider-a"])
@@ -1291,7 +1358,7 @@ mod tests {
         let loaded = parse_store(legacy).unwrap();
 
         assert!(loaded.needs_upgrade);
-        assert_eq!(loaded.store.version, 6);
+        assert_eq!(loaded.store.version, 7);
         let migrated = &loaded.store.providers["provider-a"];
         assert!(migrated.base_urls.is_empty());
         assert_eq!(
@@ -1324,11 +1391,107 @@ mod tests {
         assert!(!reparsed.needs_upgrade);
         assert_eq!(reparsed.store, store);
         let text = String::from_utf8(bytes).unwrap();
-        assert!(text.contains("\"version\": 6"));
+        assert!(text.contains("\"version\": 7"));
         assert!(text.contains("\"baseUrls\""));
         assert!(text.contains("\"modelPreference\""));
         assert!(text.contains("\"fastEnabled\": false"));
         assert!(text.ends_with('\n'));
+    }
+
+    #[test]
+    fn v6_preferences_migrate_read_only_to_v7_and_preserve_legacy_model_groups() {
+        let original = r#"{
+  "version": 6,
+  "providers": {},
+  "connections": {
+    "profiles": {
+      "conn": {
+        "name": "共享档案",
+        "baseUrls": [{"id": "legacy-default", "name": "主地址", "url": "https://models.example.test/v1"}],
+        "revision": 1
+      }
+    },
+    "globalBindings": {},
+    "cliBindings": {},
+    "modelGroups": {
+      "legacy-profile": {
+        "profileName": "legacy-profile",
+        "connectionId": "conn",
+        "baseUrlId": "legacy-default",
+        "keyIds": ["legacy-key"],
+        "models": ["legacy-model"],
+        "revision": 1,
+        "fetchedAt": "2026-12-11T00:00:00Z",
+        "initialModel": "legacy-model"
+      }
+    }
+  }
+}"#;
+        let loaded = parse_store(original.as_bytes()).unwrap();
+
+        assert!(loaded.needs_upgrade);
+        assert_eq!(loaded.store.version, 7);
+        assert_eq!(
+            loaded.store.connections.model_groups["legacy-profile"].models,
+            ["legacy-model"]
+        );
+        assert!(loaded.store.connections.model_options.is_empty());
+        let serialized = serialize_store(&loaded.store).unwrap();
+        let document: serde_json::Value = serde_json::from_slice(&serialized).unwrap();
+        assert_eq!(document["version"], 7);
+        assert_eq!(
+            document["connections"]["modelGroups"]["legacy-profile"]["models"][0],
+            "legacy-model"
+        );
+    }
+
+    #[test]
+    fn v7_preferences_round_trip_tuple_scoped_manual_and_fetched_model_options() {
+        let input = serde_json::json!({
+            "version": 7,
+            "providers": {},
+            "connections": {
+                "profiles": {
+                    "conn": {
+                        "name": "共享档案",
+                        "baseUrls": [{"id": "legacy-default", "name": "主地址", "url": "https://models.example.test/v1"}],
+                        "revision": 1
+                    }
+                },
+                "globalBindings": {},
+                "cliBindings": {},
+                "modelGroups": {},
+                "modelOptions": [{
+                    "target": {"kind": "connectionKey", "connectionId": "conn", "baseUrlId": "legacy-default", "apiKeyId": "key-id"},
+                    "manualModels": ["manual-model"],
+                    "fetchedModels": ["remote-model"],
+                    "fetchedAt": "2026-12-11T00:00:00Z"
+                }]
+            }
+        });
+        let bytes = serde_json::to_vec(&input).unwrap();
+        let loaded = parse_store(&bytes).unwrap();
+
+        assert!(!loaded.needs_upgrade);
+        assert_eq!(loaded.store.version, 7);
+        assert_eq!(loaded.store.connections.model_options.len(), 1);
+        let serialized = serialize_store(&loaded.store).unwrap();
+        let document: serde_json::Value = serde_json::from_slice(&serialized).unwrap();
+        assert_eq!(
+            document["connections"]["modelOptions"][0]["manualModels"][0],
+            "manual-model"
+        );
+        assert_eq!(
+            document["connections"]["modelOptions"][0]["fetchedModels"][0],
+            "remote-model"
+        );
+        assert!(!document.to_string().contains("\"apiKey\":"));
+
+        let mut malformed_target = input;
+        malformed_target["connections"]["modelOptions"][0]["target"]["connectionId"] =
+            serde_json::Value::String(String::new());
+        let error = parse_store(&serde_json::to_vec(&malformed_target).unwrap()).unwrap_err();
+        assert_eq!(error.code(), "INVALID_CONNECTION_REFERENCE");
     }
 
     #[test]
@@ -1354,7 +1517,7 @@ mod tests {
         assert!(loaded.needs_upgrade);
         assert_eq!(fs::read(&path).unwrap(), legacy);
 
-        let unknown = br#"{"version":7,"providers":{}}"#;
+        let unknown = br#"{"version":8,"providers":{}}"#;
         fs::write(&path, unknown).unwrap();
         let unknown_error = service.load_versioned().unwrap_err();
         assert_eq!(unknown_error.code(), "INVALID_PROVIDER_PREFERENCES");

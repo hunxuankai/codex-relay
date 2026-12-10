@@ -80,6 +80,8 @@ pub fn run() {
             commands::connection_commands::bind_cli_connection,
             commands::connection_commands::create_cli_profiles,
             commands::connection_commands::delete_cli_profile,
+            commands::connection_commands::update_cli_profile_model_options,
+            commands::connection_commands::fetch_cli_profile_models,
             commands::connection_commands::delete_connection_profile,
             commands::cli_profile_commands::list_cli_profiles,
             commands::cli_profile_commands::prepare_profile_key_edit,

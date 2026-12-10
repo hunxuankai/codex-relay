@@ -151,6 +151,64 @@ env_key = "FIXTURE_VENDOR_TOKEN"
     }
 
     #[tokio::test]
+    async fn cli_model_options_command_persists_without_exposing_or_mutating_secrets() {
+        let (_directory, state) = create_state();
+        let profile = state.paths.codex_home.join("manual.config.toml");
+        let config = "model_provider = 'provider-a'\n[model_providers.provider-a]\nbase_url = 'https://provider-a.example.test/v1'\nenv_key = 'OPENAI_API_KEY'\n";
+        fs::write(&profile, config).unwrap();
+        let result = connection_commands::update_cli_profile_model_options_inner(
+            &state,
+            crate::models::connection::UpdateCliProfileModelOptionsInput {
+                profile_name: "manual".into(),
+                model_id: "manual-model".into(),
+                action: crate::models::connection::CliModelOptionsAction::Add,
+                expected_files: state
+                    .provider_service
+                    .connection_service()
+                    .list()
+                    .unwrap()
+                    .fingerprints,
+            },
+        )
+        .await;
+        assert!(result.success);
+        let json = serde_json::to_string(&result).unwrap();
+        assert!(json.contains("manual-model"));
+        assert!(!json.contains("test-key-a-not-real"));
+        assert_eq!(fs::read_to_string(profile).unwrap(), config);
+    }
+
+    #[tokio::test]
+    async fn cli_model_fetch_command_requires_binding_without_leaking_profile_credentials() {
+        let (_directory, state) = create_state();
+        let profile = state.paths.codex_home.join("manual.config.toml");
+        let config = "model_provider = 'provider-a'\n[model_providers.provider-a]\nbase_url = 'https://provider-a.example.test/v1'\nexperimental_bearer_token = 'test-key-cli-fetch-not-real'\n";
+        fs::write(&profile, config).unwrap();
+        let result = connection_commands::fetch_cli_profile_models_inner(
+            &state,
+            crate::models::connection::FetchCliProfileModelsInput {
+                profile_name: "manual".into(),
+                use_proxy: false,
+                expected_files: state
+                    .provider_service
+                    .connection_service()
+                    .list()
+                    .unwrap()
+                    .fingerprints,
+            },
+        )
+        .await;
+        assert!(!result.success);
+        assert_eq!(
+            result.error.as_ref().unwrap().code,
+            "PROFILE_CONNECTION_REQUIRED"
+        );
+        let json = serde_json::to_string(&result).unwrap();
+        assert!(!json.contains("test-key-cli-fetch-not-real"));
+        assert_eq!(fs::read_to_string(profile).unwrap(), config);
+    }
+
+    #[tokio::test]
     async fn reorder_provider_command_returns_safe_success_and_order() {
         let (_directory, state) = create_state();
         let current = state.provider_service.list_providers().unwrap();

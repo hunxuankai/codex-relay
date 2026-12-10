@@ -1181,7 +1181,7 @@ wire_api = "responses"
         assert_eq!(
             validate_managed_file(
                 ManagedFileKind::Preferences,
-                br#"{"version":7,"providers":{}}"#,
+                br#"{"version":8,"providers":{}}"#,
             )
             .unwrap_err()
             .code(),
@@ -1255,6 +1255,41 @@ wire_api = "responses"
         assert!(!error.public_message().contains("原配置已恢复"));
         assert!(paths.app_data_dir.join("transaction.json").exists());
         assert_eq!(fs::read(&paths.config_file).unwrap(), CONFIG_B);
+    }
+
+    #[tokio::test]
+    async fn manual_model_save_rechecks_the_profile_after_acquiring_the_write_lock() {
+        use crate::models::connection::{CliModelOptionsAction, UpdateCliProfileModelOptionsInput};
+        use crate::services::provider_service::ProviderService;
+        let temp = tempfile::tempdir().unwrap();
+        let paths =
+            AppPaths::for_test(temp.path().join("codex"), temp.path().join("relay")).unwrap();
+        fs::create_dir_all(&paths.codex_home).unwrap();
+        let profile = paths.codex_home.join("one.config.toml");
+        fs::write(&profile, "model = 'original'").unwrap();
+        let providers = ProviderService::new(paths.clone(), "test");
+        let connections = providers.connection_service();
+        let input = UpdateCliProfileModelOptionsInput {
+            profile_name: "one".into(),
+            model_id: "manual-model".into(),
+            action: CliModelOptionsAction::Add,
+            expected_files: connections.list().unwrap().fingerprints,
+        };
+        let lock = providers.transaction_service.write_lock.lock().await;
+        let save = connections.update_cli_profile_model_options(input);
+        tokio::pin!(save);
+        tokio::select! {
+            biased;
+            _ = &mut save => panic!("model save must wait for the write lock"),
+            _ = std::future::ready(()) => {}
+        }
+        fs::write(&profile, "model = 'external'").unwrap();
+        drop(lock);
+        assert!(
+            save.await
+                .is_err_and(|error| error.code() == "EXTERNAL_MODIFICATION_CONFLICT")
+        );
+        assert!(!paths.provider_preferences_file.exists());
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

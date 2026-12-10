@@ -6,12 +6,15 @@ use crate::models::provider::{
 };
 use crate::services::connection_state::{ConnectionState, PersistTargets, persist};
 use crate::services::connection_store::invalid_connection;
-use crate::services::provider_preference_service::{NamedBaseUrl, normalize_named_base_urls};
+use crate::services::provider_preference_service::{
+    NamedBaseUrl, ProviderPreferenceService, normalize_named_base_urls,
+};
 use crate::services::provider_secret_service::{
     NamedApiKey, ProviderSecret, normalize_named_api_keys,
 };
 use crate::services::provider_service::ProviderService;
 use std::sync::Arc;
+use zeroize::Zeroizing;
 
 #[derive(Clone)]
 pub struct ConnectionService {
@@ -61,10 +64,40 @@ impl ConnectionService {
                 revision: profile.revision,
             })
             .collect();
+        let model_options = state
+            .preferences
+            .connections
+            .model_options
+            .iter()
+            .filter(|options| match &options.target {
+                CliModelOptionsTarget::ConnectionKey {
+                    connection_id,
+                    base_url_id,
+                    api_key_id,
+                } => {
+                    state
+                        .preferences
+                        .connections
+                        .profiles
+                        .get(connection_id)
+                        .is_some_and(|profile| {
+                            profile.base_urls.iter().any(|url| url.id == *base_url_id)
+                        })
+                        && state
+                            .secrets
+                            .connection_keys
+                            .get(connection_id)
+                            .is_some_and(|keys| keys.iter().any(|key| key.id == *api_key_id))
+                }
+                CliModelOptionsTarget::Profile { .. } => true,
+            })
+            .cloned()
+            .collect();
         Ok(ConnectionList {
             profiles,
             global_bindings: state.preferences.connections.global_bindings,
             cli_bindings: state.preferences.connections.cli_bindings,
+            model_options,
             fingerprints: state.fingerprints,
         })
     }
@@ -176,6 +209,16 @@ impl ConnectionService {
             })
             .collect::<Result<Vec<_>, AppError>>()?;
         let entries = normalize_named_base_urls(entries)?;
+        let changed_url_ids = current
+            .base_urls
+            .iter()
+            .filter(|old| {
+                !entries
+                    .iter()
+                    .any(|new| new.id == old.id && new.url == old.url)
+            })
+            .map(|entry| entry.id.clone())
+            .collect::<std::collections::BTreeSet<_>>();
         for binding in before
             .preferences
             .connections
@@ -188,6 +231,16 @@ impl ConnectionService {
                 return Err(in_use());
             }
         }
+        next.preferences.connections.model_options.retain(|options| {
+            !matches!(
+                &options.target,
+                CliModelOptionsTarget::ConnectionKey {
+                    connection_id,
+                    base_url_id,
+                    ..
+                } if connection_id == &input.connection_id && changed_url_ids.contains(base_url_id)
+            )
+        });
         let profile = next
             .preferences
             .connections
@@ -257,7 +310,26 @@ impl ConnectionService {
                 return Err(in_use());
             }
         }
+        let changed_key_ids = current
+            .iter()
+            .filter(|old| {
+                !entries
+                    .iter()
+                    .any(|new| new.id == old.id && new.api_key == old.api_key)
+            })
+            .map(|entry| entry.id.clone())
+            .collect::<std::collections::BTreeSet<_>>();
         let mut next = before.clone();
+        next.preferences.connections.model_options.retain(|options| {
+            !matches!(
+                &options.target,
+                CliModelOptionsTarget::ConnectionKey {
+                    connection_id,
+                    api_key_id,
+                    ..
+                } if connection_id == &input.connection_id && changed_key_ids.contains(api_key_id)
+            )
+        });
         if current
             .iter()
             .map(|key| (&key.id, &key.api_key))
@@ -399,6 +471,15 @@ impl ConnectionService {
         next.resolve(&binding)?;
         next.preferences
             .connections
+            .model_options
+            .retain(|options| {
+                !matches!(
+                    &options.target,
+                    CliModelOptionsTarget::Profile { profile_name } if profile_name == &input.target
+                )
+            });
+        next.preferences
+            .connections
             .cli_bindings
             .insert(input.target.clone(), binding);
         self.commit(&before, next, input.expected_files, &[input.target], None)
@@ -517,6 +598,15 @@ impl ConnectionService {
             next.resolve(&binding)?;
             next.preferences
                 .connections
+                .model_options
+                .retain(|options| {
+                    !matches!(
+                        &options.target,
+                        CliModelOptionsTarget::Profile { profile_name } if profile_name == &name
+                    )
+                });
+            next.preferences
+                .connections
                 .cli_bindings
                 .insert(name.clone(), binding);
             created_names.push(name);
@@ -531,6 +621,320 @@ impl ConnectionService {
             &explicit_models,
         )
         .await
+    }
+
+    pub async fn update_cli_profile_model_options(
+        &self,
+        input: UpdateCliProfileModelOptionsInput,
+    ) -> Result<ConnectionList, AppError> {
+        if !super::cli_profile_catalog::valid_profile_name(&input.profile_name) {
+            return Err(AppError::new(
+                "INVALID_CLI_PROFILE_NAME",
+                "Profile 名称格式无效。",
+                "invalid profile name for model options",
+            ));
+        }
+        if !super::cli_profile_catalog::valid_model_id(&input.model_id) {
+            return Err(invalid_model_candidate());
+        }
+        let before = ConnectionState::load(self.providers.paths())?;
+        if input.expected_files != before.fingerprints {
+            return Err(AppError::new(
+                "EXTERNAL_MODIFICATION_CONFLICT",
+                "配置或模型候选已变化，请刷新后重试。",
+                "model options baseline conflict",
+            ));
+        }
+        let paths = self.providers.paths();
+        let read_profile_hash = || {
+            Ok::<_, AppError>(
+                super::transaction_service::coordinated::read_profile(paths, &input.profile_name)?
+                    .as_deref()
+                    .map(super::connection_state::digest),
+            )
+        };
+        let expected_profile = read_profile_hash()?.ok_or_else(|| {
+            AppError::new(
+                "CLI_PROFILE_NOT_FOUND",
+                "未找到该 CLI Profile，请刷新列表后重试。",
+                "profile file missing while updating model options",
+            )
+        })?;
+        let target = if let Some(binding) = before
+            .preferences
+            .connections
+            .cli_bindings
+            .get(&input.profile_name)
+        {
+            let (_, key) = before.resolve(binding)?;
+            if input.action == CliModelOptionsAction::Add && input.model_id.contains(key) {
+                return Err(invalid_model_candidate());
+            }
+            CliModelOptionsTarget::ConnectionKey {
+                connection_id: binding.connection_id.clone(),
+                base_url_id: binding.base_url_id.clone(),
+                api_key_id: binding.api_key_id.clone(),
+            }
+        } else {
+            CliModelOptionsTarget::Profile {
+                profile_name: input.profile_name.clone(),
+            }
+        };
+        let mut model_options = before.preferences.connections.model_options;
+        let position = model_options
+            .iter()
+            .position(|options| options.target == target);
+        match input.action {
+            CliModelOptionsAction::Add => {
+                if let Some(index) = position {
+                    let options = &mut model_options[index];
+                    if !options.manual_models.contains(&input.model_id) {
+                        if options.manual_models.len() >= MAX_CLI_MODEL_OPTIONS {
+                            return Err(model_options_limit());
+                        }
+                        options.manual_models.push(input.model_id);
+                    }
+                } else {
+                    model_options.push(SavedCliModelOptions {
+                        target,
+                        manual_models: vec![input.model_id],
+                        fetched_models: Vec::new(),
+                        fetched_at: None,
+                    });
+                }
+            }
+            CliModelOptionsAction::Remove => {
+                if let Some(index) = position {
+                    let options = &mut model_options[index];
+                    options
+                        .manual_models
+                        .retain(|model| model != &input.model_id);
+                    if options.manual_models.is_empty() && options.fetched_models.is_empty() {
+                        model_options.remove(index);
+                    }
+                }
+            }
+        }
+        self.save_model_options(model_options, input.expected_files, || {
+            if read_profile_hash()?.as_ref() != Some(&expected_profile) {
+                return Err(connection_conflict());
+            }
+            Ok(())
+        })
+        .await
+    }
+
+    pub async fn fetch_cli_profile_models<G>(
+        &self,
+        input: FetchCliProfileModelsInput,
+        begin_application_write: impl FnOnce() -> Result<G, AppError>,
+    ) -> Result<ConnectionList, AppError>
+    where
+        G: Send,
+    {
+        if !super::cli_profile_catalog::valid_profile_name(&input.profile_name) {
+            return Err(AppError::new(
+                "INVALID_CLI_PROFILE_NAME",
+                "Profile 名称格式无效。",
+                "invalid profile name for model fetch",
+            ));
+        }
+        let before = ConnectionState::load(self.providers.paths())?;
+        if input.expected_files != before.fingerprints {
+            return Err(connection_conflict());
+        }
+        let binding = before
+            .preferences
+            .connections
+            .cli_bindings
+            .get(&input.profile_name)
+            .cloned()
+            .ok_or_else(profile_connection_required)?;
+        let (base_url, api_key) = before.resolve(&binding)?;
+        let catalog = super::cli_profile_catalog::CliProfileCatalog::read(self.providers.paths())?;
+        if !super::connection_state::binding_intact(
+            self.providers.paths(),
+            &*self.environment,
+            &input.profile_name,
+            &binding,
+            api_key,
+        )? {
+            return Err(connection_conflict());
+        }
+        let actual_url = profile_base_url(&catalog, &input.profile_name);
+        if actual_url != Some(base_url) {
+            return Err(connection_conflict());
+        }
+        let proxy = if input.use_proxy {
+            let settings =
+                super::settings_service::SettingsService::new(self.providers.paths().clone())
+                    .load_read_only()?;
+            if !settings.network_proxy.enabled || settings.network_proxy.url.is_empty() {
+                return Err(AppError::new(
+                    "MODEL_PROXY_DISABLED",
+                    "请先在设置中启用 Relay 网络代理。",
+                    "model proxy requested while Relay proxy is disabled",
+                ));
+            }
+            Some(settings.network_proxy.url)
+        } else {
+            None
+        };
+        let models = crate::infrastructure::model_http::fetch_models(
+            base_url,
+            api_key,
+            proxy.as_deref(),
+            super::cli_profile_catalog::valid_model_id,
+        )
+        .await
+        .map_err(model_fetch_error)?;
+
+        let current = ConnectionState::load(self.providers.paths())?;
+        if current.fingerprints != input.expected_files
+            || current
+                .preferences
+                .connections
+                .cli_bindings
+                .get(&input.profile_name)
+                != Some(&binding)
+        {
+            return Err(connection_conflict());
+        }
+        let (current_url, current_key) = current.resolve(&binding)?;
+        if current_url != base_url || current_key != api_key {
+            return Err(connection_conflict());
+        }
+        let current_catalog =
+            super::cli_profile_catalog::CliProfileCatalog::read(self.providers.paths())?;
+        if profile_base_url(&current_catalog, &input.profile_name) != Some(base_url)
+            || !super::connection_state::binding_intact(
+                self.providers.paths(),
+                &*self.environment,
+                &input.profile_name,
+                &binding,
+                current_key,
+            )?
+        {
+            return Err(connection_conflict());
+        }
+        let revision = current
+            .preferences
+            .connections
+            .profiles
+            .get(&binding.connection_id)
+            .ok_or_else(invalid_connection)?
+            .revision;
+        let before_revision = before
+            .preferences
+            .connections
+            .profiles
+            .get(&binding.connection_id)
+            .ok_or_else(invalid_connection)?
+            .revision;
+        if revision != before_revision {
+            return Err(connection_conflict());
+        }
+
+        let target = CliModelOptionsTarget::ConnectionKey {
+            connection_id: binding.connection_id.clone(),
+            base_url_id: binding.base_url_id.clone(),
+            api_key_id: binding.api_key_id.clone(),
+        };
+        let mut model_options = current.preferences.connections.model_options;
+        if let Some(options) = model_options
+            .iter_mut()
+            .find(|options| options.target == target)
+        {
+            options.fetched_models = models;
+            options.fetched_at = Some(chrono::Utc::now().to_rfc3339());
+        } else {
+            model_options.push(SavedCliModelOptions {
+                target,
+                manual_models: Vec::new(),
+                fetched_models: models,
+                fetched_at: Some(chrono::Utc::now().to_rfc3339()),
+            });
+        }
+        let _application_write = begin_application_write()?;
+        let expected_files = input.expected_files;
+        let paths = self.providers.paths().clone();
+        let environment = self.environment.clone();
+        let profile_name = input.profile_name;
+        let expected_binding = binding.clone();
+        let expected_url = base_url.to_owned();
+        let expected_key = Zeroizing::new(api_key.to_owned());
+        self.save_model_options(model_options, expected_files.clone(), move || {
+            let latest = ConnectionState::load(&paths)?;
+            if latest.fingerprints != expected_files
+                || latest
+                    .preferences
+                    .connections
+                    .cli_bindings
+                    .get(&profile_name)
+                    != Some(&expected_binding)
+            {
+                return Err(connection_conflict());
+            }
+            let (url, key) = latest.resolve(&expected_binding)?;
+            let catalog = super::cli_profile_catalog::CliProfileCatalog::read(&paths)?;
+            if url != expected_url
+                || key != expected_key.as_str()
+                || profile_base_url(&catalog, &profile_name) != Some(expected_url.as_str())
+                || !super::connection_state::binding_intact(
+                    &paths,
+                    &*environment,
+                    &profile_name,
+                    &expected_binding,
+                    key,
+                )?
+            {
+                return Err(connection_conflict());
+            }
+            Ok(())
+        })
+        .await
+    }
+
+    async fn save_model_options<P>(
+        &self,
+        model_options: Vec<SavedCliModelOptions>,
+        expected_files: crate::infrastructure::file_fingerprint::FileSetFingerprint,
+        preflight: P,
+    ) -> Result<ConnectionList, AppError>
+    where
+        P: Fn() -> Result<(), AppError> + Send + Sync,
+    {
+        // 旧 Provider 的连接和 Key 在内存中成对投影；仅写回磁盘偏好中的候选。
+        let mut preferences = ProviderPreferenceService::new(
+            self.providers.paths().provider_preferences_file.clone(),
+        )
+        .load()?;
+        preferences.connections.model_options = model_options;
+        let bytes = crate::services::provider_preference_service::serialize_store(&preferences)?;
+        self.providers
+            .transaction_service
+            .execute_coordinated_with_preflight(
+                super::transaction_service::coordinated::CoordinatedRequest {
+                    files: super::transaction_service::TransactionRequest {
+                        operation: crate::models::transaction::TransactionOperation::UpdateProvider,
+                        provider_id: None,
+                        expected_files: Some(expected_files),
+                        changes: super::transaction_service::FileChanges {
+                            config: super::transaction_service::FileChange::Unchanged,
+                            auth: super::transaction_service::FileChange::Unchanged,
+                            providers: super::transaction_service::FileChange::Unchanged,
+                            preferences: super::transaction_service::FileChange::Write(bytes),
+                        },
+                    },
+                    profiles: Vec::new(),
+                    environment: Vec::new(),
+                },
+                None,
+                preflight,
+                |_| Ok(()),
+            )
+            .await?;
+        self.list()
     }
 
     pub async fn delete_cli_profile(
@@ -567,6 +971,14 @@ impl ConnectionService {
             .connections
             .model_groups
             .contains_key(profile_name);
+        let had_profile_options = before.preferences.connections.model_options.iter().any(
+            |options| {
+                matches!(
+                    &options.target,
+                    CliModelOptionsTarget::Profile { profile_name: owner } if owner == profile_name
+                )
+            },
+        );
         if original.is_none() && !had_binding && !had_group {
             return Err(AppError::new(
                 "CLI_PROFILE_NOT_FOUND",
@@ -584,8 +996,17 @@ impl ConnectionService {
             .connections
             .model_groups
             .remove(profile_name);
+        next.preferences
+            .connections
+            .model_options
+            .retain(|options| {
+                !matches!(
+                    &options.target,
+                    CliModelOptionsTarget::Profile { profile_name: owner } if owner == profile_name
+                )
+            });
 
-        let changes = if had_binding || had_group {
+        let changes = if had_binding || had_group || original.is_some() || had_profile_options {
             for id in next.preferences.connections.global_bindings.keys() {
                 next.secrets.providers.remove(id);
                 if let Some(private) = next.preferences.providers.get_mut(id) {
@@ -690,8 +1111,7 @@ impl ConnectionService {
             .ok_or_else(invalid_connection)?;
         next.preferences
             .connections
-            .model_groups
-            .retain(|_, group| group.connection_id != connection_id);
+            .remove_connection_models(connection_id);
         next.secrets.connection_keys.remove(connection_id);
         self.commit(&before, next, expected, &[], None).await
     }
@@ -771,6 +1191,120 @@ fn duplicate_name() -> AppError {
         "duplicate connection name",
     )
 }
+fn profile_base_url<'a>(
+    catalog: &'a super::cli_profile_catalog::CliProfileCatalog,
+    name: &str,
+) -> Option<&'a str> {
+    catalog
+        .profiles
+        .iter()
+        .find(|profile| profile.name == name)?
+        .effective_provider
+        .as_ref()?
+        .as_table_like()?
+        .get("base_url")?
+        .as_str()
+}
+
+fn profile_connection_required() -> AppError {
+    AppError::new(
+        "PROFILE_CONNECTION_REQUIRED",
+        "请先为此 Profile 关联连接档案，再获取模型列表。",
+        "model fetch requires a CLI profile connection binding",
+    )
+}
+
+fn connection_conflict() -> AppError {
+    AppError::new(
+        "EXTERNAL_MODIFICATION_CONFLICT",
+        "Profile 或连接信息已变化，请刷新后重试。",
+        "model options source changed before persistence",
+    )
+}
+
+fn model_fetch_error(error: crate::infrastructure::model_http::ModelFetchError) -> AppError {
+    use crate::infrastructure::model_http::ModelFetchError;
+    let (code, message, detail) = match error {
+        ModelFetchError::InvalidEndpoint => (
+            "MODEL_LIST_INVALID_ENDPOINT",
+            "连接档案地址不适用于模型列表请求。",
+            "invalid model endpoint",
+        ),
+        ModelFetchError::RequestBuild => (
+            "MODEL_LIST_REQUEST_FAILED",
+            "无法准备模型列表请求。",
+            "model request construction failed",
+        ),
+        ModelFetchError::Network => (
+            "MODEL_LIST_NETWORK_FAILED",
+            "无法连接模型列表地址，请检查网络后重试。",
+            "model list network error",
+        ),
+        ModelFetchError::Timeout => (
+            "MODEL_LIST_TIMEOUT",
+            "获取模型列表超时，请稍后重试或手动添加模型。",
+            "model list request timed out",
+        ),
+        ModelFetchError::Auth => (
+            "MODEL_LIST_AUTH_FAILED",
+            "此 Key 无法读取模型列表，请手动添加模型。",
+            "model list authorization failed",
+        ),
+        ModelFetchError::EndpointMissing => (
+            "MODEL_LIST_UNSUPPORTED",
+            "此地址不提供模型列表，请手动添加模型。",
+            "model list endpoint is unsupported",
+        ),
+        ModelFetchError::RateLimited => (
+            "MODEL_LIST_RATE_LIMITED",
+            "模型列表请求过于频繁，请稍后重试。",
+            "model list request was rate limited",
+        ),
+        ModelFetchError::Redirect => (
+            "MODEL_LIST_REDIRECT_REJECTED",
+            "模型列表地址返回了不受支持的重定向。",
+            "model list redirect rejected",
+        ),
+        ModelFetchError::Http => (
+            "MODEL_LIST_HTTP_FAILED",
+            "模型列表服务返回失败状态，请手动添加模型。",
+            "model list HTTP status failed",
+        ),
+        ModelFetchError::ResponseTooLarge => (
+            "MODEL_LIST_RESPONSE_TOO_LARGE",
+            "模型列表响应过大，未保存结果。",
+            "model list response exceeded size limit",
+        ),
+        ModelFetchError::ResponseInvalid => (
+            "MODEL_LIST_RESPONSE_INVALID",
+            "模型列表响应格式无法识别，未保存结果。",
+            "model list response shape invalid",
+        ),
+        ModelFetchError::InvalidModelId => (
+            "MODEL_LIST_MODEL_ID_INVALID",
+            "返回的模型标识不安全，未保存结果。",
+            "model list contained an invalid or sensitive model id",
+        ),
+    };
+    AppError::new(code, message, detail)
+}
+
+fn invalid_model_candidate() -> AppError {
+    AppError::new(
+        "INVALID_MODEL_ID",
+        "模型标识无效或包含敏感内容，请检查后重试。",
+        "invalid cli model candidate",
+    )
+}
+
+fn model_options_limit() -> AppError {
+    AppError::new(
+        "CLI_MODEL_OPTIONS_LIMIT",
+        "该来源的手动模型候选已达到上限。",
+        "manual model options limit reached",
+    )
+}
+
 fn in_use() -> AppError {
     AppError::new(
         "CONNECTION_ENTRY_IN_USE",

@@ -4,7 +4,7 @@ use crate::infrastructure::user_environment::{
 };
 use crate::models::cli_profile::ProfileAuthMode;
 use crate::models::connection::*;
-use crate::models::provider::ProviderApiKeyDraft;
+use crate::models::provider::{ProviderApiKeyDraft, ProviderBaseUrlDraft};
 use crate::services::provider_service::ProviderService;
 use std::fs;
 use std::sync::Arc;
@@ -811,6 +811,628 @@ async fn shared_key_save_updates_two_profiles_and_global_auth_without_changing_o
                 == UserValue::text("test-key-new-not-real")
         );
     }
+}
+
+#[tokio::test]
+async fn listing_model_options_ignores_stale_connection_url_and_key_without_writing() {
+    let (_root, service, _environment, profile) = restore_fixture().await;
+    let path = &service.providers.paths().provider_preferences_file;
+    let mut preferences: serde_json::Value =
+        serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+    let ids = (
+        &profile.id,
+        &profile.base_urls[0].id,
+        &profile.api_keys[0].id,
+    );
+    let missing_id = uuid::Uuid::new_v4().to_string();
+    let owners = [
+        (ids.0, ids.1, ids.2),
+        (&missing_id, ids.1, ids.2),
+        (ids.0, &missing_id, ids.2),
+        (ids.0, ids.1, &missing_id),
+    ];
+    preferences["connections"]["modelOptions"] = owners.iter().map(|(connection, url, key)| {
+        serde_json::json!({
+            "target": { "kind": "connectionKey", "connectionId": connection, "baseUrlId": url, "apiKeyId": key },
+            "manualModels": ["saved-model"], "fetchedModels": []
+        })
+    }).collect();
+    let bytes = serde_json::to_vec(&preferences).unwrap();
+    fs::write(path, &bytes).unwrap();
+
+    let listed = service.list().unwrap();
+    assert_eq!(listed.profiles.len(), 1);
+    assert_eq!(listed.model_options.len(), 1);
+    assert_eq!(
+        listed.model_options[0].target,
+        CliModelOptionsTarget::ConnectionKey {
+            connection_id: ids.0.clone(),
+            base_url_id: ids.1.clone(),
+            api_key_id: ids.2.clone(),
+        }
+    );
+    assert!(fs::read(path).unwrap() == bytes);
+}
+
+#[tokio::test]
+async fn manual_model_options_preserve_legacy_provider_key_projection() {
+    let root = tempfile::tempdir().unwrap();
+    let paths = AppPaths::for_test(root.path().join("codex"), root.path().join("relay")).unwrap();
+    fs::create_dir_all(&paths.codex_home).unwrap();
+    fs::create_dir_all(&paths.app_data_dir).unwrap();
+    fs::write(&paths.config_file, "[model_providers.legacy]\nname = 'Legacy'\nbase_url = 'https://legacy.test/v1'\nwire_api = 'responses'\n").unwrap();
+    let secrets = br#"{"version":1,"providers":{"legacy":{"apiKey":"test-key-legacy-not-real"}}}"#;
+    fs::write(&paths.providers_file, secrets).unwrap();
+    fs::write(paths.codex_home.join("one.config.toml"), "# unlinked\n").unwrap();
+    let service = ProviderService::new(paths.clone(), "test").connection_service();
+    let before = service.list().unwrap();
+    assert_eq!(before.profiles[0].api_keys.len(), 1);
+
+    let after = service
+        .update_cli_profile_model_options(UpdateCliProfileModelOptionsInput {
+            profile_name: "one".into(),
+            action: CliModelOptionsAction::Add,
+            model_id: "manual-model".into(),
+            expected_files: before.fingerprints,
+        })
+        .await
+        .unwrap();
+
+    assert_eq!(after.profiles[0].api_keys, before.profiles[0].api_keys);
+    assert_eq!(after.global_bindings, before.global_bindings);
+    assert_eq!(after.model_options[0].manual_models, ["manual-model"]);
+    assert!(fs::read(&paths.providers_file).unwrap() == secrets);
+}
+
+#[tokio::test]
+async fn manual_model_options_are_shared_by_the_same_connection_url_and_key() {
+    let (_root, service, _environment, profile) = restore_fixture().await;
+    fs::write(
+        service.providers.paths().codex_home.join("two.config.toml"),
+        "# second\n",
+    )
+    .unwrap();
+    for name in ["one", "two"] {
+        service
+            .bind_cli(BindConnectionInput {
+                auth_mode: Some(ProfileAuthMode::BearerToken),
+                target: name.into(),
+                connection_id: profile.id.clone(),
+                base_url_id: profile.base_urls[0].id.clone(),
+                api_key_id: profile.api_keys[0].id.clone(),
+                expected_files: service.list().unwrap().fingerprints,
+            })
+            .await
+            .unwrap();
+    }
+
+    let first = service
+        .update_cli_profile_model_options(UpdateCliProfileModelOptionsInput {
+            profile_name: "one".into(),
+            model_id: "manual-model-one".into(),
+            action: CliModelOptionsAction::Add,
+            expected_files: service.list().unwrap().fingerprints,
+        })
+        .await
+        .unwrap();
+    assert_eq!(first.model_options.len(), 1);
+    assert_eq!(first.model_options[0].manual_models, ["manual-model-one"]);
+    assert_eq!(first.model_options[0].fetched_models, Vec::<String>::new());
+
+    let rejected = service
+        .update_cli_profile_model_options(UpdateCliProfileModelOptionsInput {
+            profile_name: "one".into(),
+            model_id: "prefix-test-key-restore-not-real".into(),
+            action: CliModelOptionsAction::Add,
+            expected_files: first.fingerprints.clone(),
+        })
+        .await;
+    assert!(rejected.is_err_and(|error| error.code() == "INVALID_MODEL_ID"));
+    assert_eq!(service.list().unwrap().fingerprints, first.fingerprints);
+
+    let second = service
+        .update_cli_profile_model_options(UpdateCliProfileModelOptionsInput {
+            profile_name: "two".into(),
+            model_id: "manual-model-two".into(),
+            action: CliModelOptionsAction::Add,
+            expected_files: first.fingerprints,
+        })
+        .await
+        .unwrap();
+    assert_eq!(second.model_options.len(), 1);
+    assert_eq!(
+        second.model_options[0].manual_models,
+        ["manual-model-one", "manual-model-two"]
+    );
+    assert!(
+        fs::read_to_string(service.providers.paths().codex_home.join("one.config.toml"))
+            .unwrap()
+            .contains("experimental_bearer_token")
+    );
+
+    let unlinked = "unlinked";
+    fs::write(
+        service.providers.paths().codex_home.join("unlinked.config.toml"),
+        "model_provider = 'unmanaged'\n[model_providers.unmanaged]\nbase_url = 'https://unlinked.test/v1'\nenv_key = 'UNLINKED_API_KEY'\n",
+    )
+    .unwrap();
+    let manual = service
+        .update_cli_profile_model_options(UpdateCliProfileModelOptionsInput {
+            profile_name: unlinked.into(),
+            model_id: "manual-unlinked-model".into(),
+            action: CliModelOptionsAction::Add,
+            expected_files: service.list().unwrap().fingerprints,
+        })
+        .await
+        .unwrap();
+    assert_eq!(manual.model_options.len(), 2);
+    assert!(manual.model_options.iter().any(|options| {
+        options.target
+            == CliModelOptionsTarget::Profile {
+                profile_name: unlinked.into(),
+            }
+            && options.manual_models == ["manual-unlinked-model"]
+            && options.fetched_models.is_empty()
+    }));
+}
+
+#[tokio::test]
+async fn fetches_models_only_for_a_bound_profile_and_persists_results_for_its_tuple() {
+    let (_root, service, _environment, profile) = restore_fixture().await;
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let server = std::thread::spawn(move || {
+        use std::io::{Read, Write};
+        let (mut stream, _) = listener.accept().unwrap();
+        stream
+            .set_read_timeout(Some(std::time::Duration::from_secs(5)))
+            .unwrap();
+        let mut request = Vec::new();
+        let mut buffer = [0; 1024];
+        loop {
+            let count = stream.read(&mut buffer).unwrap();
+            request.extend_from_slice(&buffer[..count]);
+            if request.windows(4).any(|window| window == b"\r\n\r\n") {
+                break;
+            }
+        }
+        let body = r#"{"data":[{"id":"model-b"},{"id":"model-a"}]}"#;
+        write!(
+            stream,
+            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+            body.len(),
+            body
+        )
+        .unwrap();
+        String::from_utf8_lossy(&request).into_owned()
+    });
+    let base_url = format!("http://{address}/gateway/v1");
+    let connection = service
+        .save_urls(SaveConnectionUrlsInput {
+            connection_id: profile.id.clone(),
+            name: profile.name.clone(),
+            entries: vec![ProviderBaseUrlDraft {
+                id: Some(profile.base_urls[0].id.clone()),
+                name: "primary".into(),
+                url: base_url,
+            }],
+            expected_files: service.list().unwrap().fingerprints,
+        })
+        .await
+        .unwrap();
+    let error = service
+        .fetch_cli_profile_models(
+            FetchCliProfileModelsInput {
+                profile_name: "one".into(),
+                use_proxy: false,
+                expected_files: connection.fingerprints,
+            },
+            || Ok(()),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(error.code(), "PROFILE_CONNECTION_REQUIRED");
+
+    service
+        .bind_cli(BindConnectionInput {
+            auth_mode: Some(ProfileAuthMode::BearerToken),
+            target: "one".into(),
+            connection_id: profile.id.clone(),
+            base_url_id: profile.base_urls[0].id.clone(),
+            api_key_id: profile.api_keys[0].id.clone(),
+            expected_files: service.list().unwrap().fingerprints,
+        })
+        .await
+        .unwrap();
+    let profile_path = service.providers.paths().codex_home.join("one.config.toml");
+    let profile_before = fs::read(&profile_path).unwrap();
+    let bound = service.list().unwrap();
+    let manual = service
+        .update_cli_profile_model_options(UpdateCliProfileModelOptionsInput {
+            profile_name: "one".into(),
+            model_id: "manual-model".into(),
+            action: CliModelOptionsAction::Add,
+            expected_files: bound.fingerprints,
+        })
+        .await
+        .unwrap();
+    let fetched = service
+        .fetch_cli_profile_models(
+            FetchCliProfileModelsInput {
+                profile_name: "one".into(),
+                use_proxy: false,
+                expected_files: manual.fingerprints,
+            },
+            || Ok(()),
+        )
+        .await
+        .unwrap();
+    assert_eq!(fetched.model_options.len(), 1);
+    assert_eq!(fetched.model_options[0].manual_models, ["manual-model"]);
+    assert_eq!(
+        fetched.model_options[0].fetched_models,
+        ["model-a", "model-b"]
+    );
+    let request = server.join().unwrap();
+    assert!(request.starts_with("GET /gateway/v1/models HTTP/1.1"));
+    assert!(
+        request
+            .to_ascii_lowercase()
+            .contains("authorization: bearer test-key-restore-not-real")
+    );
+    assert_eq!(fs::read(profile_path).unwrap(), profile_before);
+    assert!(
+        !serde_json::to_string(&fetched)
+            .unwrap()
+            .contains("test-key-restore-not-real")
+    );
+}
+
+#[tokio::test]
+async fn changed_profile_during_models_request_rejects_response_without_overwriting_it() {
+    let (_root, service, _environment, profile) = restore_fixture().await;
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let (request_seen, request_ready) = std::sync::mpsc::channel::<Result<(), String>>();
+    let (release_response, response_released) = std::sync::mpsc::channel();
+    let server = std::thread::spawn(move || {
+        use std::io::{Read, Write};
+        let (mut stream, _) = listener.accept().unwrap();
+        stream
+            .set_read_timeout(Some(std::time::Duration::from_secs(5)))
+            .unwrap();
+        let mut request = Vec::new();
+        let mut buffer = [0; 1024];
+        loop {
+            let count = match stream.read(&mut buffer) {
+                Ok(count) if count > 0 => count,
+                Ok(_) => panic!("mock client closed before sending request headers"),
+                Err(error) => {
+                    let _ = request_seen.send(Err(error.to_string()));
+                    return;
+                }
+            };
+            request.extend_from_slice(&buffer[..count]);
+            if request.windows(4).any(|window| window == b"\r\n\r\n") {
+                break;
+            }
+        }
+        request_seen.send(Ok(())).unwrap();
+        response_released.recv().unwrap();
+        let body = r#"{"data":[{"id":"stale-model"}]}"#;
+        write!(
+            stream,
+            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+            body.len(),
+            body
+        )
+        .unwrap();
+    });
+    let connected = service
+        .save_urls(SaveConnectionUrlsInput {
+            connection_id: profile.id.clone(),
+            name: profile.name.clone(),
+            entries: vec![ProviderBaseUrlDraft {
+                id: Some(profile.base_urls[0].id.clone()),
+                name: "primary".into(),
+                url: format!("http://{address}/v1"),
+            }],
+            expected_files: service.list().unwrap().fingerprints,
+        })
+        .await
+        .unwrap();
+    service
+        .bind_cli(BindConnectionInput {
+            auth_mode: Some(ProfileAuthMode::BearerToken),
+            target: "one".into(),
+            connection_id: profile.id,
+            base_url_id: profile.base_urls[0].id.clone(),
+            api_key_id: profile.api_keys[0].id.clone(),
+            expected_files: connected.fingerprints,
+        })
+        .await
+        .unwrap();
+    let baseline = service.list().unwrap();
+    let profile_path = service.providers.paths().codex_home.join("one.config.toml");
+    let before = fs::read_to_string(&profile_path).unwrap();
+    let fetch_service = service.clone();
+    let fetch = tokio::spawn(async move {
+        fetch_service
+            .fetch_cli_profile_models(
+                FetchCliProfileModelsInput {
+                    profile_name: "one".into(),
+                    use_proxy: false,
+                    expected_files: baseline.fingerprints,
+                },
+                || Ok(()),
+            )
+            .await
+    });
+    let request_event = tokio::task::spawn_blocking(move || {
+        request_ready.recv_timeout(std::time::Duration::from_secs(10))
+    })
+    .await
+    .unwrap();
+    match request_event {
+        Ok(Ok(())) => (),
+        Ok(Err(server_error)) => panic!("mock server failed reading request: {server_error}"),
+        Err(wait_error) => {
+            let error = fetch.await.unwrap().unwrap_err();
+            panic!(
+                "fetch stopped before the mock request ({wait_error}): {}",
+                error.code()
+            );
+        }
+    }
+    fs::write(&profile_path, format!("{before}\nmodel = 'raced-model'\n")).unwrap();
+    release_response.send(()).unwrap();
+    let error = fetch.await.unwrap().unwrap_err();
+    assert_eq!(error.code(), "EXTERNAL_MODIFICATION_CONFLICT");
+    assert!(
+        fs::read_to_string(&profile_path)
+            .unwrap()
+            .contains("raced-model")
+    );
+    assert!(service.list().unwrap().model_options.is_empty());
+    server.join().unwrap();
+}
+
+#[tokio::test]
+async fn model_options_clear_for_changed_url_or_key_values_but_survive_renames() {
+    let (_root, service, _environment, profile) = restore_fixture().await;
+    fs::write(
+        service.providers.paths().codex_home.join("two.config.toml"),
+        "# second\n",
+    )
+    .unwrap();
+    let urls = service
+        .save_urls(SaveConnectionUrlsInput {
+            connection_id: profile.id.clone(),
+            name: profile.name.clone(),
+            entries: vec![
+                ProviderBaseUrlDraft {
+                    id: Some(profile.base_urls[0].id.clone()),
+                    name: "primary".into(),
+                    url: "https://shared.test/v1".into(),
+                },
+                ProviderBaseUrlDraft {
+                    id: None,
+                    name: "secondary".into(),
+                    url: "https://secondary.test/v1".into(),
+                },
+            ],
+            expected_files: service.list().unwrap().fingerprints,
+        })
+        .await
+        .unwrap();
+    let secondary_url = urls.profiles[0].base_urls[1].id.clone();
+    let keys = service
+        .save_keys(SaveConnectionKeysInput {
+            connection_id: profile.id.clone(),
+            entries: vec![
+                ProviderApiKeyDraft {
+                    id: Some(profile.api_keys[0].id.clone()),
+                    name: "main".into(),
+                    api_key: "test-key-restore-not-real".into(),
+                },
+                ProviderApiKeyDraft {
+                    id: None,
+                    name: "secondary".into(),
+                    api_key: "test-key-secondary-not-real".into(),
+                },
+            ],
+            expected_files: urls.fingerprints,
+        })
+        .await
+        .unwrap();
+    let secondary_key = keys.profiles[0].api_keys[1].id.clone();
+    for (name, url_id, key_id) in [
+        (
+            "one",
+            profile.base_urls[0].id.clone(),
+            profile.api_keys[0].id.clone(),
+        ),
+        ("two", secondary_url.clone(), secondary_key.clone()),
+    ] {
+        service
+            .bind_cli(BindConnectionInput {
+                auth_mode: Some(ProfileAuthMode::BearerToken),
+                target: name.into(),
+                connection_id: profile.id.clone(),
+                base_url_id: url_id,
+                api_key_id: key_id,
+                expected_files: service.list().unwrap().fingerprints,
+            })
+            .await
+            .unwrap();
+        service
+            .update_cli_profile_model_options(UpdateCliProfileModelOptionsInput {
+                profile_name: name.into(),
+                model_id: format!("model-{name}"),
+                action: CliModelOptionsAction::Add,
+                expected_files: service.list().unwrap().fingerprints,
+            })
+            .await
+            .unwrap();
+    }
+
+    let renamed = service
+        .save_keys(SaveConnectionKeysInput {
+            connection_id: profile.id.clone(),
+            entries: vec![
+                ProviderApiKeyDraft {
+                    id: Some(profile.api_keys[0].id.clone()),
+                    name: "renamed-main".into(),
+                    api_key: "test-key-restore-not-real".into(),
+                },
+                ProviderApiKeyDraft {
+                    id: Some(secondary_key.clone()),
+                    name: "secondary".into(),
+                    api_key: "test-key-secondary-not-real".into(),
+                },
+            ],
+            expected_files: service.list().unwrap().fingerprints,
+        })
+        .await
+        .unwrap();
+    assert_eq!(renamed.model_options.len(), 2);
+
+    let changed_key = service
+        .save_keys(SaveConnectionKeysInput {
+            connection_id: profile.id.clone(),
+            entries: vec![
+                ProviderApiKeyDraft {
+                    id: Some(profile.api_keys[0].id.clone()),
+                    name: "renamed-main".into(),
+                    api_key: "test-key-primary-changed-not-real".into(),
+                },
+                ProviderApiKeyDraft {
+                    id: Some(secondary_key.clone()),
+                    name: "secondary".into(),
+                    api_key: "test-key-secondary-not-real".into(),
+                },
+            ],
+            expected_files: renamed.fingerprints,
+        })
+        .await
+        .unwrap();
+    assert_eq!(changed_key.model_options.len(), 1);
+    assert!(matches!(
+        changed_key.model_options[0].target,
+        CliModelOptionsTarget::ConnectionKey { ref api_key_id, .. } if api_key_id == &secondary_key
+    ));
+
+    let refilled = service
+        .update_cli_profile_model_options(UpdateCliProfileModelOptionsInput {
+            profile_name: "one".into(),
+            model_id: "model-one".into(),
+            action: CliModelOptionsAction::Add,
+            expected_files: changed_key.fingerprints,
+        })
+        .await
+        .unwrap();
+    let changed_url = service
+        .save_urls(SaveConnectionUrlsInput {
+            connection_id: profile.id.clone(),
+            name: profile.name.clone(),
+            entries: vec![
+                ProviderBaseUrlDraft {
+                    id: Some(profile.base_urls[0].id.clone()),
+                    name: "primary".into(),
+                    url: "https://shared.test/v1".into(),
+                },
+                ProviderBaseUrlDraft {
+                    id: Some(secondary_url.clone()),
+                    name: "secondary".into(),
+                    url: "https://secondary-updated.test/v1".into(),
+                },
+            ],
+            expected_files: refilled.fingerprints,
+        })
+        .await
+        .unwrap();
+    assert_eq!(changed_url.model_options.len(), 1);
+    assert!(matches!(
+        changed_url.model_options[0].target,
+        CliModelOptionsTarget::ConnectionKey { ref api_key_id, ref base_url_id, .. }
+            if api_key_id == &profile.api_keys[0].id && base_url_id == &profile.base_urls[0].id
+    ));
+}
+
+#[tokio::test]
+async fn model_options_cleanup_follows_profile_binding_and_connection_lifecycle() {
+    let (_root, service, _environment, profile) = restore_fixture().await;
+    fs::write(
+        service.providers.paths().codex_home.join("unlinked.config.toml"),
+        "model_provider = 'unmanaged'\n[model_providers.unmanaged]\nbase_url = 'https://unlinked.test/v1'\nenv_key = 'UNLINKED_API_KEY'\n",
+    )
+    .unwrap();
+    let unlinked = service
+        .update_cli_profile_model_options(UpdateCliProfileModelOptionsInput {
+            profile_name: "unlinked".into(),
+            model_id: "unlinked-model".into(),
+            action: CliModelOptionsAction::Add,
+            expected_files: service.list().unwrap().fingerprints,
+        })
+        .await
+        .unwrap();
+    assert!(unlinked.model_options.iter().any(|options| {
+        options.target
+            == CliModelOptionsTarget::Profile {
+                profile_name: "unlinked".into(),
+            }
+    }));
+
+    let linked = service
+        .bind_cli(BindConnectionInput {
+            auth_mode: Some(ProfileAuthMode::BearerToken),
+            target: "unlinked".into(),
+            connection_id: profile.id.clone(),
+            base_url_id: profile.base_urls[0].id.clone(),
+            api_key_id: profile.api_keys[0].id.clone(),
+            expected_files: unlinked.fingerprints,
+        })
+        .await
+        .unwrap();
+    assert!(!linked.model_options.iter().any(|options| {
+        options.target
+            == CliModelOptionsTarget::Profile {
+                profile_name: "unlinked".into(),
+            }
+    }));
+
+    let mut state =
+        super::connection_state::ConnectionState::load(service.providers.paths()).unwrap();
+    state
+        .preferences
+        .connections
+        .model_options
+        .push(SavedCliModelOptions {
+            target: CliModelOptionsTarget::ConnectionKey {
+                connection_id: profile.id.clone(),
+                base_url_id: profile.base_urls[0].id.clone(),
+                api_key_id: profile.api_keys[0].id.clone(),
+            },
+            manual_models: vec!["connection-model".into()],
+            fetched_models: Vec::new(),
+            fetched_at: None,
+        });
+    fs::write(
+        &service.providers.paths().provider_preferences_file,
+        super::provider_preference_service::serialize_store(&state.preferences).unwrap(),
+    )
+    .unwrap();
+    service
+        .delete_cli_profile("unlinked", service.list().unwrap().fingerprints)
+        .await
+        .unwrap();
+    service
+        .delete(&profile.id, service.list().unwrap().fingerprints)
+        .await
+        .unwrap();
+    let deleted =
+        super::connection_state::ConnectionState::load(service.providers.paths()).unwrap();
+    assert!(deleted.preferences.connections.model_options.is_empty());
 }
 
 #[tokio::test]

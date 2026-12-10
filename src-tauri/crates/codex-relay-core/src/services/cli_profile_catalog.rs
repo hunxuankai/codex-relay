@@ -1,7 +1,7 @@
 use crate::error::AppError;
 use crate::infrastructure::path_service::AppPaths;
 use crate::infrastructure::safe_log::redact;
-use crate::models::cli_profile::{ProfileAuthMode, ProfileProblem};
+use crate::models::cli_profile::{ProfileAuthMode, ProfileModelSource, ProfileProblem};
 use sha2::{Digest, Sha256};
 use std::fs::{self, Metadata, OpenOptions};
 use std::io::{self, Read};
@@ -16,6 +16,8 @@ const MAX_CONFIG_BYTES: u64 = 2 * 1024 * 1024;
 pub(super) struct ProfileConfig {
     pub name: String,
     pub command: Option<String>,
+    pub model: Option<String>,
+    pub model_source: ProfileModelSource,
     pub provider_id: Option<String>,
     pub provider_defined_in_base: bool,
     pub host: Option<String>,
@@ -75,9 +77,13 @@ impl CliProfileCatalog {
                 }
             });
             let display_name = redact(name);
-            let profile = match (&base, &document, &command) {
-                (Some(base), Some(document), Some(_)) => {
-                    resolve_profile(display_name, command, base, Some(document))
+            let profile = match (&base, &document) {
+                (Some(base), Some(document)) => {
+                    let mut profile = resolve_profile(display_name, command, base, Some(document));
+                    if profile.command.is_none() {
+                        profile.problem = Some(ProfileProblem::InvalidConfiguration);
+                    }
+                    profile
                 }
                 _ => {
                     ProfileConfig::new(display_name, command, ProfileProblem::InvalidConfiguration)
@@ -99,6 +105,8 @@ impl ProfileConfig {
         Self {
             name,
             command,
+            model: None,
+            model_source: ProfileModelSource::Unavailable,
             provider_id: None,
             provider_defined_in_base: false,
             host: None,
@@ -272,6 +280,26 @@ impl<'document> Layers<'document> {
     }
 }
 
+fn resolve_model(settings: &Layers<'_>) -> (Option<String>, ProfileModelSource) {
+    let Some((item, inherited)) = settings.get("model") else {
+        return (None, ProfileModelSource::Unset);
+    };
+    let Some(model) = item.as_str().filter(|model| !model.trim().is_empty()) else {
+        return (None, ProfileModelSource::Unavailable);
+    };
+    if redact(model) != model {
+        return (None, ProfileModelSource::Unavailable);
+    }
+    (
+        Some(model.to_owned()),
+        if inherited {
+            ProfileModelSource::Default
+        } else {
+            ProfileModelSource::Profile
+        },
+    )
+}
+
 pub(super) fn resolve_profile(
     name: String,
     command: Option<String>,
@@ -283,6 +311,7 @@ pub(super) fn resolve_profile(
         profile: profile.map(|document| document.as_table() as &dyn TableLike),
         base: Some(base.as_table()),
     };
+    (output.model, output.model_source) = resolve_model(&settings);
     let Some((provider_id, provider_inherited)) = settings.value("model_provider") else {
         return output;
     };
@@ -461,13 +490,44 @@ env_key = "INDEPENDENT_API_KEY"
         assert_eq!(inherited.command.as_deref(), Some("codex -p agentrouter"));
         assert!(inherited.inherits_default);
         assert_eq!(inherited.problem, None);
+        assert_eq!(inherited.model.as_deref(), Some("shared-model"));
+        assert_eq!(inherited.model_source, ProfileModelSource::Default);
         let independent = &catalog.profiles[1];
         assert_eq!(independent.name, "qiandao");
         assert_eq!(independent.host.as_deref(), Some("other.test"));
+        assert_eq!(independent.model.as_deref(), Some("other-model"));
+        assert_eq!(independent.model_source, ProfileModelSource::Profile);
         assert!(!independent.inherits_default);
         assert_eq!(fs::read(profile_file).unwrap(), custom);
         assert_eq!(fs::read(paths.config_file).unwrap(), base);
         assert!(!paths.app_data_dir.exists());
+    }
+
+    #[test]
+    fn resolves_profile_model_without_provider_and_distinguishes_unset_from_redacted() {
+        let base: DocumentMut = "model = 'shared-model'".parse().unwrap();
+        let explicit: DocumentMut = r#"model = "profile-model""#.parse().unwrap();
+        let profile_model = resolve_profile(
+            "unlinked".into(),
+            Some("codex -p unlinked".into()),
+            &base,
+            Some(&explicit),
+        );
+        assert_eq!(profile_model.model.as_deref(), Some("profile-model"));
+        assert_eq!(profile_model.model_source, ProfileModelSource::Profile);
+        assert_eq!(profile_model.problem, Some(ProfileProblem::MissingProvider));
+
+        let empty = DocumentMut::new();
+        let unset = resolve_profile("unset".into(), None, &empty, Some(&empty));
+        assert_eq!(unset.model, None);
+        assert_eq!(unset.model_source, ProfileModelSource::Unset);
+
+        let sensitive: DocumentMut = r#"model = "Authorization = test-key-profile-model-not-real""#
+            .parse()
+            .unwrap();
+        let unavailable = resolve_profile("sensitive".into(), None, &empty, Some(&sensitive));
+        assert_eq!(unavailable.model, None);
+        assert_eq!(unavailable.model_source, ProfileModelSource::Unavailable);
     }
 
     #[test]

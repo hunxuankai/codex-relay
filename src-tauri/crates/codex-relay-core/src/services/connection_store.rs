@@ -1,5 +1,5 @@
 use crate::error::AppError;
-use crate::models::connection::{ConnectionBinding, ConnectionMetadata};
+use crate::models::connection::{CliModelOptionsTarget, ConnectionBinding, ConnectionMetadata};
 use crate::services::config_service::ProviderConfig;
 use crate::services::provider_preference_service::{NamedBaseUrl, ProviderPreferenceStore};
 use crate::services::provider_secret_service::{ProviderSecret, ProviderSecretStore};
@@ -136,6 +136,29 @@ pub(super) fn validate_metadata(
             crate::services::provider_preference_service::normalize_named_base_urls(
                 profile.base_urls.clone(),
             )?;
+        }
+    }
+    for options in &catalog.model_options {
+        match &options.target {
+            CliModelOptionsTarget::ConnectionKey {
+                connection_id,
+                base_url_id,
+                api_key_id,
+            } => {
+                if !super::config_service::validate_provider_id(connection_id)
+                    .is_ok_and(|id| id == *connection_id)
+                    || [base_url_id, api_key_id].into_iter().any(|id| {
+                        id.is_empty() || id.len() > 240 || id.chars().any(char::is_control)
+                    })
+                {
+                    return Err(invalid_connection());
+                }
+            }
+            CliModelOptionsTarget::Profile { profile_name } => {
+                if !super::cli_profile_catalog::valid_profile_name(profile_name) {
+                    return Err(invalid_connection());
+                }
+            }
         }
     }
     for binding in catalog

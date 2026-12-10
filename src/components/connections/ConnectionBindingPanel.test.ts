@@ -25,6 +25,7 @@ const catalog: ConnectionList = {
   }],
   globalBindings: {},
   cliBindings: { one: binding },
+  modelOptions: [],
   fingerprints: { config: missing, auth: missing, providers: missing, preferences: missing },
 }
 const wrappers: Array<{ unmount(): void }> = []
