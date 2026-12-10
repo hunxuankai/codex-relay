@@ -11,6 +11,7 @@ import ConnectionBindingPanel from '../components/connections/ConnectionBindingP
 import { useCliProfiles } from '../composables/useCliProfiles'
 import { useConnections } from '../composables/useConnections'
 import * as relay from '../services/tauri'
+import type { CliProfile, CliProfileGroup } from '../types/cliProfile'
 import type { CreateCliProfileEntry } from '../types/connection'
 
 const props = withDefaults(
@@ -56,6 +57,53 @@ let localSuccessId = 0
 
 const totalBusy = computed(() => busy.value || connections.busy.value)
 const existingProfileNames = computed(() => inventory.value?.profiles.map((item) => item.name) ?? [])
+const profileGroups = computed<CliProfileGroup[]>(() => {
+  const profiles = inventory.value?.profiles ?? []
+  const catalog = connections.catalog.value
+  if (!catalog) {
+    return profiles.length
+      ? [{
+          id: 'associations-unavailable',
+          name: connections.loading.value ? '正在读取连接关联' : '连接关联暂不可用',
+          kind: 'unavailable',
+          profiles,
+        }]
+      : []
+  }
+
+  const connectionProfiles = new Map<string, CliProfile[]>()
+  const connectionIds = new Set(catalog.profiles.map((connection) => connection.id))
+  const unavailableProfiles: CliProfile[] = []
+  const unlinkedProfiles: CliProfile[] = []
+  for (const profile of profiles) {
+    const binding = catalog.cliBindings[profile.name]
+    if (!binding) {
+      unlinkedProfiles.push(profile)
+      continue
+    }
+    if (!connectionIds.has(binding.connectionId)) {
+      unavailableProfiles.push(profile)
+      continue
+    }
+    const grouped = connectionProfiles.get(binding.connectionId) ?? []
+    grouped.push(profile)
+    connectionProfiles.set(binding.connectionId, grouped)
+  }
+
+  const groups: CliProfileGroup[] = catalog.profiles.flatMap((connection) => {
+    const members = connectionProfiles.get(connection.id)
+    return members?.length
+      ? [{ id: `connection:${connection.id}`, name: connection.name, kind: 'connection' as const, profiles: members }]
+      : []
+  })
+  if (unavailableProfiles.length) {
+    groups.push({ id: 'unavailable', name: '连接档案不可用', kind: 'unavailable', profiles: unavailableProfiles })
+  }
+  if (unlinkedProfiles.length) {
+    groups.push({ id: 'unlinked', name: '未关联连接档案', kind: 'unlinked', profiles: unlinkedProfiles })
+  }
+  return groups
+})
 const displayedSuccess = computed(() => {
   if (localSuccess.value && (!success.value || localSuccess.value.id >= success.value.id)) {
     return localSuccess.value
@@ -202,8 +250,8 @@ onMounted(refreshAll)
       </p>
 
       <CliProfileList
-        v-if="inventory?.profiles.length"
-        :profiles="inventory.profiles"
+        v-if="profileGroups.length"
+        :groups="profileGroups"
         :edit-blocked="totalBusy || Boolean(readError)"
         @copy="copy"
         @edit="prepare"
@@ -213,6 +261,7 @@ onMounted(refreshAll)
           <ConnectionBindingPanel
             :target="profile.name"
             :auth-mode="profile.keyStatus?.authMode"
+            compact
             :connections="connections"
             kind="cli"
             :disabled="totalBusy"

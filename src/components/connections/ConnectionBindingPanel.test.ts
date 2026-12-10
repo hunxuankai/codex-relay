@@ -29,7 +29,7 @@ const catalog: ConnectionList = {
 }
 const wrappers: Array<{ unmount(): void }> = []
 function mountPanel(
-  props: Partial<{ target: string; kind: 'cli' | 'global'; authMode: ProfileAuthMode }> = {},
+  props: Partial<{ target: string; kind: 'cli' | 'global'; authMode: ProfileAuthMode; compact: boolean }> = {},
   attachToBody = false,
 ) {
   const wrapper = mount(ConnectionBindingPanel, {
@@ -74,6 +74,15 @@ describe('连接档案关联摘要与弹窗', () => {
     expect(wrapper.findAllComponents(ElSelect).length).toBeGreaterThanOrEqual(4)
   })
 
+  it('紧凑关联摘要保留地址、Key 和认证方式，不重复连接档案名称', async () => {
+    const wrapper = mountPanel({ compact: true })
+    await flushPromises()
+    expect(wrapper.text()).toContain('主地址')
+    expect(wrapper.text()).toContain('主用')
+    expect(wrapper.text()).toContain('环境变量')
+    expect(wrapper.text()).not.toContain('共享档案')
+    expect(wrapper.text()).toContain('修改关联')
+  })
   it('未关联时展示未关联状态与关联档案入口', async () => {
     client.listConnectionProfiles.mockResolvedValue({ ...catalog, cliBindings: {} })
     const wrapper = mountPanel()
@@ -83,6 +92,25 @@ describe('连接档案关联摘要与弹窗', () => {
     expect(wrapper.text()).toContain('关联档案')
   })
 
+  it('原关联连接档案已不存在时说明关联失效并提供重新关联入口', async () => {
+    client.listConnectionProfiles.mockResolvedValue({
+      ...catalog,
+      cliBindings: { one: { ...binding, connectionId: 'removed-connection' } },
+    })
+    const wrapper = mountPanel({ compact: true })
+    await flushPromises()
+    expect(wrapper.text()).toContain('关联档案不可用')
+    expect(wrapper.text()).not.toContain('未关联')
+    expect(wrapper.find('[aria-label="重新关联 one 的连接档案"]').exists()).toBe(true)
+  })
+  it('读取连接目录失败时提示重试，不误报关联失效', async () => {
+    client.listConnectionProfiles.mockRejectedValue(new Error('catalog unavailable'))
+    const wrapper = mountPanel({ compact: true })
+    await flushPromises()
+    expect(wrapper.text()).toContain('关联信息读取失败')
+    expect(wrapper.text()).not.toContain('关联档案不可用')
+    expect(wrapper.find('[aria-label="重试读取 one 的连接档案"]').exists()).toBe(true)
+  })
   it.each([
     { actual: 'bearerToken', stored: 'envKey', help: 'Token 以明文写入当前 Profile' },
     { actual: 'envKey', stored: 'bearerToken', help: 'Key 写入当前 Profile 的专用用户环境变量' },

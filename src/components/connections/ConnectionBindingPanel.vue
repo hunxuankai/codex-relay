@@ -14,6 +14,7 @@ const props = defineProps<{
   kind: 'global' | 'cli'
   disabled?: boolean
   authMode?: ProfileAuthMode
+  compact?: boolean
   connections?: ConnectionsController
 }>()
 const emit = defineEmits<{ saved: [] }>()
@@ -38,6 +39,17 @@ const savedBinding = computed(() => {
     : catalog?.cliBindings[props.target]
 })
 
+const associationStatus = computed<'linked' | 'unlinked' | 'loading' | 'error' | 'unavailable'>(() => {
+  const catalog = state.catalog.value
+  if (!catalog) {
+    if (state.loading.value) return 'loading'
+    return state.error.value ? 'error' : 'unavailable'
+  }
+  const binding = savedBinding.value
+  if (!binding) return 'unlinked'
+  return catalog.profiles.some((profile) => profile.id === binding.connectionId) ? 'linked' : 'unavailable'
+})
+
 const effectiveSavedAuthMode = computed<ProfileAuthMode>(
   () => props.authMode ?? savedBinding.value?.authMode ?? 'bearerToken',
 )
@@ -55,6 +67,25 @@ const savedSummary = computed(() => {
     urlName: url?.name ?? '未匹配地址',
     keyName: key?.name ?? '未匹配 Key',
     authModeLabel: effectiveSavedAuthMode.value === 'envKey' ? '环境变量' : '配置内 Token',
+  }
+})
+
+const associationSummaryText = computed(() => {
+  switch (associationStatus.value) {
+    case 'loading': return '正在读取关联…'
+    case 'error': return props.compact ? '关联信息读取失败' : '读取关联信息失败，请重试'
+    case 'unavailable': return props.compact ? '关联档案不可用' : '关联的连接档案不可用'
+    default: return props.compact ? '未关联' : '暂未关联连接档案'
+  }
+})
+
+const associationAction = computed(() => {
+  if (savedSummary.value) return { verb: '修改', label: '修改关联' }
+  switch (associationStatus.value) {
+    case 'loading': return { verb: '关联', label: '读取中' }
+    case 'error': return { verb: '重试读取', label: '重试读取' }
+    case 'unavailable': return { verb: '重新关联', label: '重新关联' }
+    default: return { verb: '关联', label: '关联档案' }
   }
 })
 
@@ -179,19 +210,26 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <section class="binding-panel" :aria-label="`${target} 的连接档案关联`">
+  <section
+    class="binding-panel"
+    :class="{ 'binding-panel--compact': compact }"
+    :aria-label="`${target} 的连接档案关联`"
+  >
     <div class="binding-summary">
-      <div class="binding-summary-head">
+      <div v-if="!compact" class="binding-summary-head">
         <h3>
           <AppIcon name="link" :size="14" />
           <span>连接档案</span>
         </h3>
         <ElTag v-if="savedSummary" type="success" effect="plain" size="small" round>已关联</ElTag>
+        <ElTag v-else-if="associationStatus === 'unavailable'" type="warning" effect="plain" size="small" round>关联失效</ElTag>
+        <ElTag v-else-if="associationStatus === 'loading'" type="info" effect="plain" size="small" round>读取中</ElTag>
+        <ElTag v-else-if="associationStatus === 'error'" type="danger" effect="plain" size="small" round>读取失败</ElTag>
         <ElTag v-else type="info" effect="plain" size="small" round>未关联</ElTag>
       </div>
       <p v-if="savedSummary" class="binding-summary-text">
-        <span>{{ savedSummary.profileName }}</span>
-        <span class="sep">/</span>
+        <span v-if="!compact">{{ savedSummary.profileName }}</span>
+        <span v-if="!compact" class="sep">/</span>
         <span>{{ savedSummary.urlName }}</span>
         <span class="sep">/</span>
         <span>{{ savedSummary.keyName }}</span>
@@ -200,17 +238,17 @@ onBeforeUnmount(() => {
           <span>{{ savedSummary.authModeLabel }}</span>
         </template>
       </p>
-      <p v-else class="binding-summary-empty">暂未关联连接档案</p>
+      <p v-else class="binding-summary-empty">{{ associationSummaryText }}</p>
     </div>
 
     <ElButton
       native-type="button"
       size="small"
-      :aria-label="`${savedSummary ? '修改' : '关联'} ${target} 的连接档案`"
-      :disabled="disabled || state.busy.value"
+      :aria-label="`${associationAction.verb} ${target} 的连接档案`"
+      :disabled="disabled || state.busy.value || associationStatus === 'loading'"
       @click="openDialog"
     >
-      {{ savedSummary ? '修改关联' : '关联档案' }}
+      {{ associationAction.label }}
     </ElButton>
 
     <ElDialog
@@ -346,6 +384,14 @@ onBeforeUnmount(() => {
   padding: 0.6rem 0.8rem;
   background: var(--surface);
   min-width: 0;
+}
+
+.binding-panel--compact {
+  align-items: center;
+  border: 0;
+  border-radius: 0;
+  padding: 0;
+  background: transparent;
 }
 
 .binding-summary {

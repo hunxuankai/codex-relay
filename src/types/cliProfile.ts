@@ -48,6 +48,13 @@ export interface CliProfileList {
   pendingWrite: boolean
 }
 
+export interface CliProfileGroup {
+  id: string
+  name: string
+  kind: 'connection' | 'unlinked' | 'unavailable'
+  profiles: readonly CliProfile[]
+}
+
 export interface ProfileKeyEdit {
   authMode: ProfileAuthMode
   currentAuthMode: ProfileAuthMode

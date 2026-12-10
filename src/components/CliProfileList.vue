@@ -2,7 +2,7 @@
 import { onBeforeUnmount, shallowRef } from 'vue'
 import { ElButton, ElCard, ElTag } from 'element-plus'
 import type {
-  CliProfile,
+  CliProfileGroup,
   KeyRestriction,
   ProfileAuthMode,
   ProfileProblem,
@@ -11,7 +11,7 @@ import type {
 import AppIcon from './AppIcon.vue'
 
 defineProps<{
-  profiles: readonly CliProfile[]
+  groups: readonly CliProfileGroup[]
   editBlocked: boolean
 }>()
 
@@ -61,153 +61,172 @@ const restrictionText: Record<KeyRestriction, string> = {
 </script>
 
 <template>
-  <ul class="profile-list" aria-label="CLI Profile 列表">
-    <li v-for="(profile, index) in profiles" :key="profile.command ?? `${profile.name}:${index}`">
-      <ElCard class="profile-card" shadow="never">
-        <header class="profile-card-header">
-          <div class="profile-identity">
-            <h2>{{ profile.name || '未命名 Profile' }}</h2>
-            <ElTag v-if="profile.inheritsDefault" type="info" effect="plain" size="small">继承默认配置</ElTag>
-            <ElTag v-if="profile.problem" type="danger" effect="plain" size="small">配置异常</ElTag>
-            <span v-if="profile.providerId" class="profile-route mono">
-              {{ profile.providerId }}<template v-if="profile.host"> · {{ profile.host }}</template>
-            </span>
-          </div>
-
-          <div v-if="profile.command" class="command-bar">
-            <code class="profile-command">{{ profile.command }}</code>
-            <ElButton
-              native-type="button"
-              type="primary"
-              plain
-              size="small"
-              :aria-label="`复制 ${profile.name} 的启动命令`"
-              @click="handleCopy(profile.command, 'command', `cmd-${profile.name}`)"
-            >
-              <span class="btn-inner">
-                <AppIcon :name="copiedKey === `cmd-${profile.name}` ? 'check' : 'copy'" :size="13" />
-                <span>{{ copiedKey === `cmd-${profile.name}` ? '已复制' : '复制启动命令' }}</span>
-              </span>
-            </ElButton>
-          </div>
+  <ul class="profile-groups" aria-label="CLI Profile 分组列表">
+    <li v-for="group in groups" :key="group.id" class="profile-group-item">
+      <ElCard
+        class="profile-group-card"
+        shadow="never"
+        :aria-label="`连接档案分组：${group.name}`"
+      >
+        <header class="profile-group-header">
+          <h2>{{ group.name }}</h2>
+          <ElTag :type="group.kind === 'unavailable' ? 'warning' : 'info'" effect="plain" size="small">
+            {{ group.profiles.length }} 个入口
+          </ElTag>
         </header>
-
-        <p v-if="profile.problem" class="profile-problem" role="note">{{ problemText[profile.problem] }}</p>
-
-        <template v-else-if="profile.keyStatus?.authMode === 'bearerToken'">
-          <div class="profile-credentials">
-            <ElTag effect="plain" size="small" type="primary">配置内 Token</ElTag>
-            <ElTag :type="profile.keyStatus.presence === 'set' ? 'success' : 'warning'" effect="plain" size="small">
-              {{ presence[profile.keyStatus.presence] }}
-            </ElTag>
-            <span class="effect-hint">原终端重启 Codex 即可生效</span>
-            <span v-if="profile.keyStatus.inherited" class="meta-chip">认证继承默认配置</span>
-          </div>
-          <p v-if="profile.keyStatus.presence === 'set'" class="profile-note">
-            当前 Key（配置内 Token）：<strong>{{ profile.keyStatus.matchedKeyName ?? '未能匹配已保存的 Key' }}</strong>
-          </p>
-          <p v-if="profile.keyStatus.restriction" class="profile-note">
-            {{ restrictionText[profile.keyStatus.restriction] }}
-          </p>
-        </template>
-
-        <template v-else-if="profile.variable && profile.keyStatus">
-          <div class="profile-credentials">
-            <ElTag effect="plain" size="small" type="info">环境变量</ElTag>
-            <code class="var-code">{{ profile.variable }}</code>
-            <ElTag :type="profile.keyStatus.user === 'set' ? 'success' : 'warning'" effect="plain" size="small">
-              Windows 用户变量：{{ presence[profile.keyStatus.user ?? profile.keyStatus.presence] }}
-            </ElTag>
-            <span
-              v-if="profile.keyStatus.user === 'notDetected' && profile.keyStatus.relayProcess === 'set' && profile.keyStatus.restriction !== 'systemVariable'"
-              class="meta-chip"
-            >
-              仅当前 Relay 进程可见
-            </span>
-            <span v-else class="meta-chip">
-              Relay 进程：{{ profile.keyStatus.relayProcess === 'set' ? '可见' : presence[profile.keyStatus.relayProcess ?? 'unavailable'] }}
-            </span>
-            <span class="effect-hint">修改后需刷新终端环境</span>
-          </div>
-          <p v-if="profile.keyStatus.user === 'set'" class="profile-note">
-            当前 Key（Windows 用户变量）：<strong>{{ profile.keyStatus.matchedUserKeyName ?? '未能匹配已保存的 Key' }}</strong>
-          </p>
-          <p v-if="profile.keyStatus.shadowedToken" class="profile-warning" role="note">
-            同时存在直接 Token，但 env_key 优先；变量缺失时不会回退 Token。
-          </p>
-          <p v-if="profile.keyStatus.restriction" class="profile-note">
-            {{ restrictionText[profile.keyStatus.restriction] }}<template v-if="profile.keyStatus.restriction === 'sharedVariable'">{{ profile.keyStatus.sharedWith.join('、') }}。编辑时将只为当前 Profile 建立独立认证。</template>
-          </p>
-        </template>
-
-        <div class="profile-actions">
-          <template v-if="profile.keyStatus">
-            <ElButton
-              v-if="profile.keyStatus.authMode === 'bearerToken' && !profile.keyStatus.restriction"
-              native-type="button"
-              size="small"
-              :disabled="editBlocked"
-              :title="editBlocked ? '当前有操作进行中或扫描出错，暂时无法编辑' : undefined"
-              :aria-label="`${profile.keyStatus.presence === 'set' ? '更换' : '设置'} ${profile.name} 的 Key`"
-              @click="emit('edit', profile.name)"
-            >
-              {{ profile.keyStatus.presence === 'set' ? '更换 Key' : '设置 Key' }}
-            </ElButton>
-            <ElButton
-              v-if="profile.variable && profile.keyStatus.restriction"
-              native-type="button"
-              size="small"
-              :aria-label="`复制 ${profile.name} 的变量名`"
-              @click="handleCopy(profile.variable, 'variable', `var-${profile.name}`)"
-            >
-              {{ copiedKey === `var-${profile.name}` ? '已复制变量名' : '复制变量名' }}
-            </ElButton>
-            <ElButton
-              v-if="profile.variable && (!profile.keyStatus.restriction || profile.keyStatus.restriction === 'sharedVariable')"
-              native-type="button"
-              size="small"
-              :disabled="editBlocked"
-              :aria-disabled="editBlocked"
-              :title="editBlocked ? '当前有操作进行中或扫描出错，暂时无法编辑' : undefined"
-              :aria-label="`${profile.keyStatus.user === 'set' ? '更换' : '设置'} ${profile.name} 的 Key`"
-              @click="!editBlocked && emit('edit', profile.name)"
-            >
-              {{ profile.keyStatus.user === 'set' ? '更换 Key' : '设置 Key' }}
-            </ElButton>
-            <ElButton
-              v-if="profile.keyStatus.authMode === 'envKey' && profile.keyStatus.restriction && !['connectionManaged', 'sharedVariable'].includes(profile.keyStatus.restriction)"
-              native-type="button"
-              size="small"
-              :disabled="editBlocked"
-              :aria-label="`将 ${profile.name} 改用配置内 Token`"
-              @click="emit('edit', profile.name, 'bearerToken')"
-            >
-              改用配置内 Token
-            </ElButton>
-          </template>
-          <ElButton
-            v-if="profile.name"
-            class="delete-profile-btn"
-            native-type="button"
-            type="danger"
-            plain
-            size="small"
-            :disabled="editBlocked"
-            :aria-label="`删除 Profile ${profile.name}`"
-            @click="emit('delete', profile.name)"
+        <ul class="profile-list" :aria-label="`${group.name} 下的 CLI Profiles`">
+          <li
+            v-for="(profile, index) in group.profiles"
+            :key="profile.command ?? `${profile.name}:${index}`"
           >
-            删除
-          </ElButton>
-        </div>
+            <article class="profile-card" :aria-label="`CLI Profile ${profile.name || '未命名 Profile'}`">
+              <header class="profile-card-header">
+                <div class="profile-identity">
+                  <h2>{{ profile.name || '未命名 Profile' }}</h2>
+                  <ElTag v-if="profile.inheritsDefault" type="info" effect="plain" size="small">继承默认配置</ElTag>
+                  <ElTag v-if="profile.problem" type="danger" effect="plain" size="small">配置异常</ElTag>
+                  <span v-if="profile.providerId" class="profile-route mono">
+                    {{ profile.providerId }}<template v-if="profile.host"> · {{ profile.host }}</template>
+                  </span>
+                </div>
 
-        <slot name="connection" :profile="profile" />
+                <div v-if="profile.command" class="command-bar">
+                  <code class="profile-command">{{ profile.command }}</code>
+                  <ElButton
+                    native-type="button"
+                    type="primary"
+                    plain
+                    size="small"
+                    :aria-label="`复制 ${profile.name} 的启动命令`"
+                    @click="handleCopy(profile.command, 'command', `cmd-${profile.name}`)"
+                  >
+                    <span class="btn-inner">
+                      <AppIcon :name="copiedKey === `cmd-${profile.name}` ? 'check' : 'copy'" :size="13" />
+                      <span>{{ copiedKey === `cmd-${profile.name}` ? '已复制' : '复制启动命令' }}</span>
+                    </span>
+                  </ElButton>
+                </div>
+              </header>
+
+              <p v-if="profile.problem" class="profile-problem" role="note">{{ problemText[profile.problem] }}</p>
+
+              <template v-else-if="profile.keyStatus?.authMode === 'bearerToken'">
+                <div class="profile-credentials">
+                  <ElTag effect="plain" size="small" type="primary">配置内 Token</ElTag>
+                  <ElTag :type="profile.keyStatus.presence === 'set' ? 'success' : 'warning'" effect="plain" size="small">
+                    {{ presence[profile.keyStatus.presence] }}
+                  </ElTag>
+                  <span class="effect-hint">原终端重启 Codex 即可生效</span>
+                  <span v-if="profile.keyStatus.inherited" class="meta-chip">认证继承默认配置</span>
+                </div>
+                <p v-if="profile.keyStatus.presence === 'set'" class="profile-note">
+                  当前 Key（配置内 Token）：<strong>{{ profile.keyStatus.matchedKeyName ?? '未能匹配已保存的 Key' }}</strong>
+                </p>
+                <p v-if="profile.keyStatus.restriction" class="profile-note">
+                  {{ restrictionText[profile.keyStatus.restriction] }}
+                </p>
+              </template>
+
+              <template v-else-if="profile.variable && profile.keyStatus">
+                <div class="profile-credentials">
+                  <ElTag effect="plain" size="small" type="info">环境变量</ElTag>
+                  <code class="var-code">{{ profile.variable }}</code>
+                  <ElTag :type="profile.keyStatus.user === 'set' ? 'success' : 'warning'" effect="plain" size="small">
+                    Windows 用户变量：{{ presence[profile.keyStatus.user ?? profile.keyStatus.presence] }}
+                  </ElTag>
+                  <span
+                    v-if="profile.keyStatus.user === 'notDetected' && profile.keyStatus.relayProcess === 'set' && profile.keyStatus.restriction !== 'systemVariable'"
+                    class="meta-chip"
+                  >
+                    仅当前 Relay 进程可见
+                  </span>
+                  <span v-else class="meta-chip">
+                    Relay 进程：{{ profile.keyStatus.relayProcess === 'set' ? '可见' : presence[profile.keyStatus.relayProcess ?? 'unavailable'] }}
+                  </span>
+                  <span class="effect-hint">修改后需刷新终端环境</span>
+                </div>
+                <p v-if="profile.keyStatus.user === 'set'" class="profile-note">
+                  当前 Key（Windows 用户变量）：<strong>{{ profile.keyStatus.matchedUserKeyName ?? '未能匹配已保存的 Key' }}</strong>
+                </p>
+                <p v-if="profile.keyStatus.shadowedToken" class="profile-warning" role="note">
+                  同时存在直接 Token，但 env_key 优先；变量缺失时不会回退 Token。
+                </p>
+                <p v-if="profile.keyStatus.restriction" class="profile-note">
+                  {{ restrictionText[profile.keyStatus.restriction] }}<template v-if="profile.keyStatus.restriction === 'sharedVariable'">{{ profile.keyStatus.sharedWith.join('、') }}。编辑时将只为当前 Profile 建立独立认证。</template>
+                </p>
+              </template>
+
+              <div class="profile-actions">
+                <template v-if="profile.keyStatus">
+                  <ElButton
+                    v-if="profile.keyStatus.authMode === 'bearerToken' && !profile.keyStatus.restriction"
+                    native-type="button"
+                    size="small"
+                    :disabled="editBlocked"
+                    :title="editBlocked ? '当前有操作进行中或扫描出错，暂时无法编辑' : undefined"
+                    :aria-label="`${profile.keyStatus.presence === 'set' ? '更换' : '设置'} ${profile.name} 的 Key`"
+                    @click="emit('edit', profile.name)"
+                  >
+                    {{ profile.keyStatus.presence === 'set' ? '更换 Key' : '设置 Key' }}
+                  </ElButton>
+                  <ElButton
+                    v-if="profile.variable && profile.keyStatus.restriction"
+                    native-type="button"
+                    size="small"
+                    :aria-label="`复制 ${profile.name} 的变量名`"
+                    @click="handleCopy(profile.variable, 'variable', `var-${profile.name}`)"
+                  >
+                    {{ copiedKey === `var-${profile.name}` ? '已复制变量名' : '复制变量名' }}
+                  </ElButton>
+                  <ElButton
+                    v-if="profile.variable && (!profile.keyStatus.restriction || profile.keyStatus.restriction === 'sharedVariable')"
+                    native-type="button"
+                    size="small"
+                    :disabled="editBlocked"
+                    :aria-disabled="editBlocked"
+                    :title="editBlocked ? '当前有操作进行中或扫描出错，暂时无法编辑' : undefined"
+                    :aria-label="`${profile.keyStatus.user === 'set' ? '更换' : '设置'} ${profile.name} 的 Key`"
+                    @click="!editBlocked && emit('edit', profile.name)"
+                  >
+                    {{ profile.keyStatus.user === 'set' ? '更换 Key' : '设置 Key' }}
+                  </ElButton>
+                  <ElButton
+                    v-if="profile.keyStatus.authMode === 'envKey' && profile.keyStatus.restriction && !['connectionManaged', 'sharedVariable'].includes(profile.keyStatus.restriction)"
+                    native-type="button"
+                    size="small"
+                    :disabled="editBlocked"
+                    :aria-label="`将 ${profile.name} 改用配置内 Token`"
+                    @click="emit('edit', profile.name, 'bearerToken')"
+                  >
+                    改用配置内 Token
+                  </ElButton>
+                </template>
+                <ElButton
+                  v-if="profile.name"
+                  class="delete-profile-btn"
+                  native-type="button"
+                  type="danger"
+                  plain
+                  size="small"
+                  :disabled="editBlocked"
+                  :aria-label="`删除 Profile ${profile.name}`"
+                  @click="emit('delete', profile.name)"
+                >
+                  删除
+                </ElButton>
+              </div>
+
+              <slot name="connection" :profile="profile" />
+            </article>
+          </li>
+        </ul>
       </ElCard>
     </li>
   </ul>
 </template>
 
 <style scoped>
-.profile-list {
+.profile-groups {
   display: grid;
   gap: 0.7rem;
   margin: 0;
@@ -215,14 +234,55 @@ const restrictionText: Record<KeyRestriction, string> = {
   list-style: none;
 }
 
+.profile-group-item,
 .profile-list > li {
   min-width: 0;
 }
 
-.profile-card :deep(.el-card__body) {
+.profile-group-card :deep(.el-card__body) {
+  display: grid;
+  gap: 0;
+  padding: 0.85rem 0.95rem;
+}
+
+.profile-group-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.35rem 0.55rem;
+  min-width: 0;
+  padding-bottom: 0.55rem;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.profile-group-header h2 {
+  margin: 0;
+  font-size: 0.98rem;
+  font-weight: 700;
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+
+.profile-list {
+  display: grid;
+  gap: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.profile-card {
   display: grid;
   gap: 0.55rem;
-  padding: 0.85rem 0.95rem;
+  min-width: 0;
+  padding: 0.65rem 0;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.profile-list > li:last-child .profile-card {
+  padding-bottom: 0;
+  border-bottom: 0;
 }
 
 .profile-card-header,

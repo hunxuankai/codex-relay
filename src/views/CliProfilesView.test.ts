@@ -82,7 +82,7 @@ describe('CLI Profiles', () => {
     commands.saveProfileKey.mockResolvedValue({ authMode: 'bearerToken', windowsNotified: false })
     const wrapper = mount(CliProfilesView)
     await flushPromises()
-    const card = wrapper.get('[aria-label="CLI Profile 列表"] > li')
+    const card = wrapper.get('[aria-label="CLI Profile agentrouter"]')
     expect(card.text()).toContain('配置内 Token')
     expect(card.text()).toContain('直接主用')
     expect(card.text()).not.toContain('Windows 用户变量')
@@ -133,7 +133,7 @@ describe('CLI Profiles', () => {
     })
     const wrapper = mount(CliProfilesView)
     await flushPromises()
-    const card = wrapper.get('[aria-label="CLI Profile 列表"] > li:nth-child(1)')
+    const card = wrapper.get('[aria-label="CLI Profile agentrouter"]')
     expect(card.text()).toContain('Key 由连接档案管理，请在下方点击“修改关联”切换 Key 并保存。')
     expect(card.find('[aria-label="设置 agentrouter 的 Key"]').exists()).toBe(false)
     expect(card.find('[aria-label="更换 agentrouter 的 Key"]').exists()).toBe(false)
@@ -166,10 +166,12 @@ describe('CLI Profiles', () => {
     } satisfies CliProfileList)
     const wrapper = mount(CliProfilesView)
     await flushPromises()
-    const card = wrapper.get('[aria-label="CLI Profile 列表"] > li')
+    const card = wrapper.get('[aria-label="CLI Profile agentrouter"]')
     expect(card.text()).toContain('当前 Key（配置内 Token）：主用')
     const panel = wrapper.getComponent(ConnectionBindingPanel)
-    expect(panel.text()).toContain('共享档案')
+    expect(wrapper.get('[aria-label="连接档案分组：共享档案"]').text()).toContain('共享档案')
+    expect(panel.text()).toContain('主地址')
+    expect(panel.text()).not.toContain('共享档案')
     expect(panel.text()).toContain('配置内 Token')
     await panel.get('[aria-label="修改 agentrouter 的连接档案"]').trigger('click')
     await flushPromises()
@@ -252,11 +254,45 @@ describe('CLI Profiles', () => {
     wrapper.unmount()
   })
 
+  it('按连接档案合并关联入口，并将未关联入口放入独立分组', async () => {
+    const missing = { exists: false, len: 0, modifiedUnixMillis: null, sha256: null }
+    const connectionCatalog: ConnectionList = {
+      profiles: [{
+        id: 'shared-connection', name: '共享档案', revision: 1,
+        baseUrls: [{ id: 'url', name: '主地址', url: 'https://vendor.example.test/v1' }],
+        apiKeys: [{ id: 'primary', name: '主用' }, { id: 'backup', name: '备用' }],
+      }],
+      globalBindings: {},
+      cliBindings: {
+        agentrouter: { connectionId: 'shared-connection', baseUrlId: 'url', apiKeyId: 'primary', authMode: 'envKey' },
+        qiandao: { connectionId: 'shared-connection', baseUrlId: 'url', apiKeyId: 'backup', authMode: 'bearerToken' },
+      },
+      fingerprints: { config: missing, auth: missing, providers: missing, preferences: missing },
+    }
+    commands.listConnectionProfiles.mockResolvedValue(connectionCatalog)
+    commands.listCliProfiles.mockResolvedValue({
+      ...inventory,
+      profiles: [...inventory.profiles, { ...inventory.profiles[0], name: 'local', command: 'codex -p local' }],
+    })
+
+    const wrapper = mount(CliProfilesView)
+    await flushPromises()
+
+    const sharedGroup = wrapper.get('[aria-label="连接档案分组：共享档案"]')
+    const unlinkedGroup = wrapper.get('[aria-label="连接档案分组：未关联连接档案"]')
+    expect(wrapper.findAll('[aria-label^="连接档案分组："]')).toHaveLength(2)
+    expect(sharedGroup.find('[aria-label="CLI Profile agentrouter"]').text()).toContain('主用')
+    expect(sharedGroup.find('[aria-label="CLI Profile qiandao"]').text()).toContain('备用')
+    expect(sharedGroup.findAll('[aria-label^="CLI Profile "]')).toHaveLength(2)
+    expect(unlinkedGroup.findAll('[aria-label^="CLI Profile "]')).toHaveLength(1)
+    expect(unlinkedGroup.text()).toContain('codex -p local')
+    wrapper.unmount()
+  })
   it('shows the Windows user key name and updates matches on refresh', async () => {
     const wrapper = mount(CliProfilesView)
     await flushPromises()
-    const agentrouter = wrapper.get('[aria-label="CLI Profile 列表"] > li:nth-child(1)')
-    const qiandao = wrapper.get('[aria-label="CLI Profile 列表"] > li:nth-child(2)')
+    const agentrouter = wrapper.get('[aria-label="CLI Profile agentrouter"]')
+    const qiandao = wrapper.get('[aria-label="CLI Profile qiandao"]')
     expect(agentrouter.text()).not.toContain('当前 Key')
     expect(qiandao.text()).toContain('当前 Key（Windows 用户变量）：共享备用')
 
