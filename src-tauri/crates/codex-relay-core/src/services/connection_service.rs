@@ -448,7 +448,7 @@ impl ConnectionService {
                 .map(str::trim)
                 .filter(|m| !m.is_empty())
             {
-                if !crate::infrastructure::model_http::valid_model_id(model) {
+                if !super::cli_profile_catalog::valid_model_id(model) {
                     return Err(AppError::new(
                         "INVALID_MODEL_ID",
                         format!("Profile「{name}」的默认模型名称格式无效，请检查后重试。"),
@@ -688,6 +688,10 @@ impl ConnectionService {
             .profiles
             .remove(connection_id)
             .ok_or_else(invalid_connection)?;
+        next.preferences
+            .connections
+            .model_groups
+            .retain(|_, group| group.connection_id != connection_id);
         next.secrets.connection_keys.remove(connection_id);
         self.commit(&before, next, expected, &[], None).await
     }

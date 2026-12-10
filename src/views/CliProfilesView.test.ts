@@ -18,7 +18,6 @@ const commands = vi.hoisted(() => ({
   bindCliConnection: vi.fn(),
   createCliProfiles: vi.fn(),
   deleteCliProfile: vi.fn(),
-  listCliModelGroups: vi.fn(),
   onProvidersChanged: vi.fn(),
 }))
 
@@ -61,7 +60,6 @@ describe('CLI Profiles', () => {
     commands.prepareProfileKeyEdit.mockResolvedValue(edit)
     commands.openProfileEnvironmentSettings.mockResolvedValue(undefined)
     commands.listConnectionProfiles.mockResolvedValue({ profiles: [], globalBindings: {}, cliBindings: {}, fingerprints: {} })
-    commands.listCliModelGroups.mockResolvedValue([])
     commands.onProvidersChanged.mockResolvedValue(() => {})
     writeText.mockResolvedValue(undefined)
     vi.stubGlobal('navigator', { clipboard: { writeText } })
@@ -456,5 +454,17 @@ describe('CLI Profiles', () => {
     expect(commands.deleteCliProfile).toHaveBeenCalledWith('agentrouter', connectionCatalog.fingerprints)
     expect(wrapper.text()).toContain('已删除 Profile「agentrouter」')
     wrapper.unmount()
+  })
+
+  it('CLI Profiles 工作区仅保留 Profile 管理入口', async () => {
+    for (const profiles of [inventory.profiles, []]) {
+      commands.listCliProfiles.mockResolvedValueOnce({ ...inventory, profiles })
+      const wrapper = mount(CliProfilesView)
+      await flushPromises()
+      expect(wrapper.text()).not.toContain('模型发现与批量分组')
+      expect(wrapper.text()).toContain('新建 CLI Profiles')
+      if (!profiles.length) expect(wrapper.text()).toContain('从连接档案批量新建 Profile')
+      wrapper.unmount()
+    }
   })
 })

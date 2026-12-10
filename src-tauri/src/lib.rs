@@ -71,13 +71,6 @@ pub fn run() {
         })
         .on_window_event(tray::handle_window_event)
         .invoke_handler(tauri::generate_handler![
-            commands::model_group_commands::start_cli_model_discovery,
-            commands::model_group_commands::get_cli_model_discovery,
-            commands::model_group_commands::cancel_cli_model_discovery,
-            commands::model_group_commands::list_cli_model_groups,
-            commands::model_group_commands::prepare_cli_model_groups,
-            commands::model_group_commands::apply_cli_model_groups,
-            commands::model_group_commands::get_cli_model_group_command,
             commands::connection_commands::list_connection_profiles,
             commands::connection_commands::get_connection_keys_for_management,
             commands::connection_commands::create_connection_profile,

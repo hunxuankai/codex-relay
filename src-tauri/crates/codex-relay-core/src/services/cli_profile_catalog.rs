@@ -125,6 +125,16 @@ pub(super) fn valid_profile_name(name: &str) -> bool {
         && redact(name) == name
 }
 
+pub(super) fn valid_model_id(model: &str) -> bool {
+    !model.is_empty()
+        && model.len() <= 240
+        && !model.starts_with('-')
+        && model.bytes().all(|byte| {
+            byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'/' | b':')
+        })
+        && redact(model) == model
+}
+
 pub(super) fn valid_variable_name(name: &str) -> bool {
     name.len() <= 128
         && name

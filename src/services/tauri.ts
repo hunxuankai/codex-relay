@@ -41,7 +41,6 @@ import type {
   SaveConnectionKeysInput,
   SaveConnectionUrlsInput,
 } from '../types/connection'
-import type { ModelDiscoveryBatch, ModelGroupPlan, SavedModelGroup, StartModelDiscoveryInput, PrepareModelGroupsInput } from '../types/modelGroups'
 
 export const PROVIDERS_CHANGED_EVENT = 'providers-changed'
 export const CONFIG_FILES_CHANGED_EVENT = 'config-files-changed'
@@ -85,13 +84,6 @@ export function listProviders(): Promise<ProviderListState> {
 }
 
 export function listConnectionProfiles(): Promise<ConnectionList> { return call('list_connection_profiles') }
-export function startCliModelDiscovery(input: StartModelDiscoveryInput): Promise<ModelDiscoveryBatch> { return call('start_cli_model_discovery', { input }) }
-export function getCliModelDiscovery(batchId: string): Promise<ModelDiscoveryBatch> { return call('get_cli_model_discovery', { batchId }) }
-export function cancelCliModelDiscovery(batchId: string): Promise<void> { return call('cancel_cli_model_discovery', { batchId }) }
-export function listCliModelGroups(): Promise<SavedModelGroup[]> { return call('list_cli_model_groups') }
-export function prepareCliModelGroups(input: PrepareModelGroupsInput): Promise<ModelGroupPlan> { return call('prepare_cli_model_groups', { input }) }
-export function applyCliModelGroups(planId: string): Promise<SavedModelGroup[]> { return call('apply_cli_model_groups', { planId }) }
-export function getCliModelGroupCommand(profileName: string, model: string): Promise<string> { return call('get_cli_model_group_command', { profileName, model }) }
 export function createConnectionProfile(input: CreateConnectionInput): Promise<ConnectionList> { return call('create_connection_profile', { input }) }
 export function saveConnectionBaseUrls(input: SaveConnectionUrlsInput): Promise<ConnectionList> { return call('save_connection_base_urls', { input }) }
 export function saveConnectionApiKeys(input: SaveConnectionKeysInput): Promise<ConnectionList> { return call('save_connection_api_keys', { input }) }

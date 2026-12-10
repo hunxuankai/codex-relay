@@ -98,7 +98,7 @@ onBeforeUnmount(() => {
         </article>
         <article class="concept-tile">
           <h3>CLI Profiles（独立入口）</h3>
-          <p>识别 <code>env_key</code> 与 <code>experimental_bearer_token</code>，保留原生 <code>codex -p</code> 启动方式，每组保存一个启动 Profile，不切换全局配置。</p>
+          <p>识别 <code>env_key</code> 与 <code>experimental_bearer_token</code>，保留原生 <code>codex -p</code> 启动方式，每个 Profile 独立运行，不切换全局配置。</p>
         </article>
       </div>
     </ElCard>
@@ -108,7 +108,7 @@ onBeforeUnmount(() => {
         <h2 id="workflow-title">工作原理与 Fast 服务层</h2>
         <ol class="detail-list">
           <li><code>config.toml</code> 保存每个 Provider 的官方定义（<code>model_providers</code>）和当前实际 <code>base_url</code>，以及顶层 <code>model_provider</code>、<code>model</code>、<code>model_reasoning_effort</code> 与 <code>cli_auth_credentials_store</code>。</li>
-          <li><code>provider-preferences.json</code> 保存连接档案地址、配置关联、已应用模型组、列表顺序与每个 Provider 的 Fast 偏好。</li>
+          <li><code>provider-preferences.json</code> 保存连接档案地址、配置关联、列表顺序与每个 Provider 的 Fast 偏好；旧版模型组快照仅为兼容保留，不再展示或应用。</li>
           <li><code>providers.json</code> 保存命名 API Key 与档案 Key；Base URL 与 API Key 可以独立切换。</li>
           <li>切换 Provider 时，将其预选地址、密钥、模型、推理强度和 Fast 偏好同步到 <code>config.toml</code> 与 <code>auth.json</code>；每次写入前自动创建事务备份。</li>
           <li>Fast 开启后写入 <code>service_tier = "fast"</code> 并单向确保 <code>features.fast_mode = true</code>；关闭 Fast 只移除 service_tier。当前模型不支持 Fast 时保持关闭；Fast 可能产生额外费用。</li>
@@ -119,7 +119,7 @@ onBeforeUnmount(() => {
         <h2 id="availability-title">CLI Profiles 与可用性测试</h2>
         <ul class="detail-list">
           <li><strong>CLI 认证与生效</strong>：新建默认配置内 Token，也可选 Windows 用户环境变量；关联连接档案后由档案同步。Token 修改后可在原终端重新启动 Codex，环境变量需刷新终端；已运行的 Codex 不会热更新。</li>
-          <li><strong>按需联网</strong>：只有用户显式点击测试或获取模型时才访问 Provider 模型网络。</li>
+          <li><strong>按需联网</strong>：只有用户显式启动 API 或 Codex 兼容性测试时才访问 Provider 模型网络。</li>
           <li><strong>API 可用性测试</strong>：发送一次无工具、非流式、最多 16 个输出 token 的最小 Responses 请求；点击 API 测试后详情弹窗立即打开，请求和响应区域在测试过程中分别显示 loading，支持 Escape、点击遮罩或关闭按钮关闭；不显示 Header、API Key 或代理地址。</li>
           <li><strong>Codex 兼容性测试</strong>：不按固定版本号限制，显示检测版本与结束阶段，在隔离环境中发送一次正常 Codex 回合；不会修改当前 config.toml 或 auth.json。测试结果只保存在本次会话内。</li>
         </ul>
@@ -134,7 +134,7 @@ onBeforeUnmount(() => {
           <ul>
             <li><code>config.toml</code>：局部修改 <code>model_providers</code> 与顶层投影，保留注释、未知字段与其他配置。</li>
             <li><code>auth.json</code>：只保存当前生效的 <code>OPENAI_API_KEY</code>。</li>
-            <li><code>&lt;名称&gt;.config.toml</code>：CLI Profile 显式关联、编辑认证或应用模型组时更新。</li>
+            <li><code>&lt;名称&gt;.config.toml</code>：CLI Profile 显式创建、关联或编辑认证时更新。</li>
           </ul>
         </article>
         <article class="content-section">

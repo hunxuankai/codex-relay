@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, shallowRef, watch } from 'vue'
-import { ElAlert, ElButton, ElEmpty, ElSegmented } from 'element-plus'
+import { ElAlert, ElButton, ElEmpty } from 'element-plus'
 import AppIcon from '../components/AppIcon.vue'
 import AppNotification from '../components/AppNotification.vue'
 import CliProfileList from '../components/CliProfileList.vue'
@@ -8,21 +8,16 @@ import ConfirmDialog from '../components/ConfirmDialog.vue'
 import ProfileKeyDialog from '../components/ProfileKeyDialog.vue'
 import CliProfileCreateDialog from '../components/connections/CliProfileCreateDialog.vue'
 import ConnectionBindingPanel from '../components/connections/ConnectionBindingPanel.vue'
-import ModelDiscoveryPanel from '../components/connections/ModelDiscoveryPanel.vue'
 import { useCliProfiles } from '../composables/useCliProfiles'
 import { useConnections } from '../composables/useConnections'
 import * as relay from '../services/tauri'
 import type { CreateCliProfileEntry } from '../types/connection'
 
-type CliTab = 'profiles' | 'discovery'
-
 const props = withDefaults(
   defineProps<{
-    networkProxyEnabled?: boolean
     initialCreateConnectionId?: string | null
   }>(),
   {
-    networkProxyEnabled: false,
     initialCreateConnectionId: null,
   },
 )
@@ -52,7 +47,6 @@ const {
 } = useCliProfiles()
 
 const connections = useConnections()
-const activeTab = shallowRef<CliTab>('profiles')
 const createOpen = shallowRef(false)
 const createConnectionId = shallowRef<string | null>(null)
 const createAttempted = shallowRef(false)
@@ -61,12 +55,7 @@ const localSuccess = shallowRef<{ message: string; id: number } | null>(null)
 let localSuccessId = 0
 
 const totalBusy = computed(() => busy.value || connections.busy.value)
-const profileCount = computed(() => inventory.value?.profiles.length ?? 0)
 const existingProfileNames = computed(() => inventory.value?.profiles.map((item) => item.name) ?? [])
-const tabOptions = computed(() => [
-  { label: `已配置 Profiles (${profileCount.value})`, value: 'profiles' },
-  { label: '模型发现与批量分组', value: 'discovery' },
-])
 const displayedSuccess = computed(() => {
   if (localSuccess.value && (!success.value || localSuccess.value.id >= success.value.id)) {
     return localSuccess.value
@@ -83,7 +72,6 @@ function notifyLocalSuccess(message: string) {
 }
 
 function openCreateDialog(connectionId: string | null = null) {
-  activeTab.value = 'profiles'
   createConnectionId.value = connectionId
   createAttempted.value = false
   createOpen.value = true
@@ -165,7 +153,7 @@ onMounted(refreshAll)
     <header class="profiles-page-header">
       <div class="header-copy">
         <h1>CLI Profiles</h1>
-        <p>管理独立 <code>*.config.toml</code> 启动配置、认证方式与模型分组，不影响全局配置。</p>
+        <p>管理独立 <code>*.config.toml</code> 启动配置、认证方式，不影响全局配置。</p>
       </div>
       <div class="profiles-page-actions">
         <ElButton
@@ -190,11 +178,6 @@ onMounted(refreshAll)
     </header>
 
     <div class="toolbar-row">
-      <ElSegmented
-        v-model="activeTab"
-        :options="tabOptions"
-        aria-label="CLI Profiles 工作区切换"
-      />
       <div v-if="inventory" class="profile-location" :title="`扫描目录：${inventory.codexHome}`">
         <span class="loc-label">目录</span>
         <code class="mono loc-path">{{ inventory.codexHome }}</code>
@@ -213,7 +196,7 @@ onMounted(refreshAll)
       show-icon
     />
 
-    <section v-if="activeTab === 'profiles'" class="tab-panel" aria-label="Profile 扫描结果" :aria-busy="loading">
+    <section class="tab-panel" aria-label="Profile 扫描结果" :aria-busy="loading">
       <p class="profile-help">
         独立文件适用于 Codex CLI 0.134.0+，终端需使用同一 <code>CODEX_HOME</code>。可为同一供应商的多把 Key 分别新建独立 Profile，在不同终端同时运行 <code>codex -p &lt;name&gt;</code>。
       </p>
@@ -244,20 +227,8 @@ onMounted(refreshAll)
           <ElButton type="primary" native-type="button" :disabled="totalBusy" @click="openCreateDialog()">
             从连接档案批量新建 Profile
           </ElButton>
-          <ElButton type="primary" plain native-type="button" @click="activeTab = 'discovery'">
-            前往模型发现与批量分组
-          </ElButton>
         </div>
       </div>
-    </section>
-
-    <section v-else class="tab-panel" aria-label="模型发现与分组工作区">
-      <ModelDiscoveryPanel
-        :network-proxy-enabled="networkProxyEnabled"
-        :existing-profile-names="existingProfileNames"
-        @applied="refreshAll"
-        @refresh="refresh"
-      />
     </section>
 
     <CliProfileCreateDialog

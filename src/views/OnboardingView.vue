@@ -56,7 +56,7 @@ function importCurrentKey(name: string) {
         </div>
         <div class="concept-item">
           <strong>3. CLI Profiles</strong>
-          <span>维护独立 <code>codex -p</code> 入口与模型分组，互不干扰。</span>
+          <span>维护独立 <code>codex -p</code> 入口与认证方式，互不干扰。</span>
         </div>
       </section>
 

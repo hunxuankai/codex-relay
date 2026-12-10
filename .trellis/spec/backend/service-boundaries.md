@@ -33,7 +33,7 @@
 - `settings_service` / `autostart_service`：保存偏好并核对 Windows 实际自启状态。
 - `self_check_service`：关键自检和扩展自检。
 - `file_watch_service`：防抖、写入抑制和脱敏变化事件。
-- `connection_service` / `model_discovery_service` / `group_launch_service`：共享引用、显式模型获取及分组 Profile；遵循[共享档案契约](../project/connection-model-groups.md)，复用现有事务和秘密边界。
+- `connection_service`：共享引用、自动同步和 CLI Profile 创建/删除；复用现有事务和秘密边界。旧 `modelGroups` 只由连接偏好存储结构保留，不再有模型发现或分组业务服务。
 
 ## Command 契约
 

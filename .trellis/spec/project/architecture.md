@@ -20,13 +20,13 @@ Windows 当前用户文件与系统集成
 |---|---|---|
 | `config.toml` | Provider 名称、实际 URL、Wire API、Codex 顶层当前 Provider/模型/推理强度/Fast 投影、未知字段 | 不能整文件反序列化后重建；不得写入 Relay 私有数组 |
 | `providers.json` v3 | 档案 `connectionKeys` 与未绑定 Provider 的兼容命名 Key | 已绑定 Provider 只在内存投影；普通 DTO 不返回值，损坏时不覆盖 |
-| `provider-preferences.json` v6 | 档案地址、全局/CLI 引用与 CLI 认证方式、已应用模型组，Provider 顺序和模型/Fast 偏好 | 不保存 API Key 或绑定入口的 URL/Key 值副本，不把私有元数据写入 Codex Provider 块 |
+| `provider-preferences.json` v6 | 档案地址、全局/CLI 引用与 CLI 认证方式、Provider 顺序和模型/Fast 偏好；`modelGroups` 仅为旧版快照 | 不保存 API Key 或绑定入口的 URL/Key 值副本，不把私有元数据写入 Codex Provider 块；普通写入保留旧 `modelGroups` |
 | `auth.json` | 当前生效 API Key | 不能通过普通列表、日志或事件返回 |
 | `settings.json` | 窗口、托盘、引导、自启和应用内网络代理偏好 | 自启显示必须同时查询 Windows 实际状态；代理只允许无认证 HTTP(S) URL |
 
-`ConnectionService` 管理共享引用与自动同步，`ModelDiscoveryService` 管理显式模型获取及来源失效，
-`GroupLaunchService` 管理计划、应用和命令；动态 Profile 与用户变量复用 TransactionService 协调器。
-完整 DTO、迁移与失败边界见[连接档案与 CLI 模型分组](connection-model-groups.md)。
+`ConnectionService` 管理共享引用、自动同步和独立 CLI Profile 创建/删除；动态 Profile 与用户变量复用 TransactionService 协调器。
+远程模型枚举与模型组应用已下线。旧 `modelGroups` 记录只保留用于读取和普通写入兼容，不再展示或应用；显式删除关联目标时仍清理其快照。
+完整 DTO、迁移与失败边界见[连接档案与 CLI Profiles](connection-cli-profiles.md)。
 
 ## 启动顺序
 

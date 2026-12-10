@@ -348,20 +348,7 @@ pub(crate) async fn persist(
         } else {
             (String::new(), UserValue::Missing)
         };
-        let initial_model = explicit_models.get(&name).map(String::as_str).or_else(|| {
-            (new_cli.contains(&name)
-                && (active_previous.is_none()
-                    || before.preferences.connections.model_groups.get(&name)
-                        != next.preferences.connections.model_groups.get(&name)))
-            .then(|| {
-                next.preferences
-                    .connections
-                    .model_groups
-                    .get(&name)
-                    .map(|group| group.initial_model.as_str())
-            })
-            .flatten()
-        });
+        let initial_model = explicit_models.get(&name).map(String::as_str);
         let catalog = super::cli_profile_catalog::CliProfileCatalog::read(paths)?;
         let rendered = render_profile(
             original.as_deref().unwrap_or_default(),

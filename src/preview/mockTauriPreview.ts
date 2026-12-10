@@ -8,7 +8,6 @@ import type { BackupInventory } from '../types/backup'
 import type { CliProfileList } from '../types/cliProfile'
 import type { ConnectionList } from '../types/connection'
 import type { HealthReport } from '../types/health'
-import type { ModelDiscoveryBatch, SavedModelGroup } from '../types/modelGroups'
 import type { FileSetFingerprint, ModelCatalogItem, ProviderProfile } from '../types/provider'
 import type { SettingsState } from '../types/settings'
 
@@ -330,38 +329,6 @@ export function installPreviewMock(rawScenario: string, rawTheme?: string | null
           ],
   }
 
-  const savedGroups: SavedModelGroup[] =
-    scenario === 'empty'
-      ? []
-      : [
-          {
-            authMode: 'bearerToken',
-            profileName: 'work-primary-prod',
-            connectionId: 'conn-1',
-            baseUrlId: 'url-a1',
-            keyIds: ['key-a1', 'key-a2'],
-            models: ['gpt-6.2-astra', 'gpt-6.1-sol', 'gpt-5.6-sol'],
-            revision: 4,
-            fetchedAt: '2026-12-09T09:15:00Z',
-            initialModel: 'gpt-6.2-astra',
-            stale: false,
-            keyName: '主用密钥-A',
-          },
-          {
-            authMode: 'envKey',
-            profileName: 'fallback-staging-env',
-            connectionId: 'conn-2',
-            baseUrlId: 'url-b1',
-            keyIds: ['key-b1'],
-            models: ['gpt-5.5', 'gpt-5.4-mini'],
-            revision: 1,
-            fetchedAt: '2026-12-07T14:30:00Z',
-            initialModel: 'gpt-5.5',
-            stale: true,
-            keyName: '工作区密钥-1',
-          },
-        ]
-
   const healthReport: HealthReport = {
     level: scenario === 'error' ? 'error' : 'warning',
     configDirectory: 'D:\\CodexRelay-Preview\\codex',
@@ -475,7 +442,7 @@ export function installPreviewMock(rawScenario: string, rawTheme?: string | null
             currentVersion: '0.7.0',
             version: '0.8.0',
             date: '2026-12-09T08:00:00Z',
-            body: '## 新版本特性\n- 全面升级 Windows 桌面端信息架构与视觉体验\n- 优化连接档案多列网格与 CLI 模型分组交互',
+            body: '## 新版本特性\n- 全面升级 Windows 桌面端信息架构与视觉体验\n- 优化连接档案多列网格与 CLI Profile 批量创建体验',
           }
         }
         return null
@@ -613,29 +580,7 @@ export function installPreviewMock(rawScenario: string, rawTheme?: string | null
         }
         case 'list_cli_profiles':
           return ok(cliProfiles)
-        case 'list_cli_model_groups':
-          return ok(savedGroups)
-        case 'start_cli_model_discovery': {
-          const input = args?.input as { connectionId: string; baseUrlId: string }
-          const batch: ModelDiscoveryBatch = {
-            id: `batch-${Date.now()}`,
-            connectionId: input.connectionId,
-            baseUrlId: input.baseUrlId,
-            revision: 4,
-            fetchedAt: new Date().toISOString(),
-            running: false,
-            stale: false,
-            results: [
-              { keyId: 'key-a1', keyName: '主用密钥-A', status: 'success', models: ['gpt-6.2-astra', 'gpt-6.1-sol', 'gpt-5.6-sol'], message: null },
-              { keyId: 'key-a2', keyName: '备用密钥-B', status: 'success', models: ['gpt-6.2-astra', 'gpt-6.1-sol', 'gpt-5.6-sol'], message: null },
-              { keyId: 'key-a3', keyName: '压测专用密钥-C', status: 'failed', models: [], message: 'HTTP 401：密钥无权访问 /models 接口' },
-            ],
-            groups: [
-              { id: 'group-1', keyIds: ['key-a1', 'key-a2'], models: ['gpt-6.2-astra', 'gpt-6.1-sol', 'gpt-5.6-sol'] },
-            ],
-          }
-          return ok(batch)
-        }
+
         case 'get_settings':
           return ok(settingsState)
         case 'save_settings': {
@@ -694,8 +639,6 @@ export function installPreviewMock(rawScenario: string, rawTheme?: string | null
               },
             },
           })
-        case 'get_cli_model_group_command':
-          return ok(`codex -p ${String(args?.profileName ?? '')} -m ${String(args?.model ?? '')}`)
         default:
           return ok(null)
       }

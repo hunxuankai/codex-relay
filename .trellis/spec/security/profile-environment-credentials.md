@@ -2,10 +2,10 @@
 
 ## 1. 范围/触发条件
 
-CLI Profile 发现、Key 状态/编辑/转换、连接档案关联与同步、模型组、动态备份和恢复适用。
+CLI Profile 扫描、Key 状态/编辑/转换、连接档案关联与同步、动态备份和恢复适用。
 只扫描 `AppPaths.codex_home` 根目录安全的 `<name>.config.toml`，不跟随链接或 reparse point。
 解析用户默认配置与 Profile 字段级叠加，不代表项目、CLI 参数或受管策略的最终解析。
-共享绑定的其他契约见[连接档案与 CLI 模型分组](../project/connection-model-groups.md)。
+共享绑定的其他契约见[连接档案与 CLI Profiles](../project/connection-cli-profiles.md)。
 
 ## 2. 签名
 
@@ -26,7 +26,7 @@ CLI Profile 发现、Key 状态/编辑/转换、连接档案关联与同步、�
 - `env_key` 存变量名，`experimental_bearer_token` 存直接 Token。双字段有效方式是 env；缺失环境值不回退 Token。
   错误类型不能回退。空 Token 显示未设置；不合法内容不能被作为有效新 Key 沿用。
 - 两种方式均只管理已支持的自定义 Responses Provider。其他主认证、认证 Header、受管或不确定组合继续安全只读。
-- 新建模型组默认 Token，用户可选 env；已有入口或组复用保留原方式。关联表单显式保存认证方式，档案是共享 Key 权威来源。
+- 普通 CLI Profile 新建默认 Token，用户可选 env；连接关联显式保存认证方式，档案是共享 Key 权威来源。
   已关联入口始终 `connectionManaged`，独立 prepare/save 不得绕过档案。偏好损坏不得降级成未关联可编辑。
 - CLI 关联表单未编辑时以 `keyStatus.authMode`（实际扫描结果）回填，缺失才使用 `binding.authMode`，两者均缺失才默认 Token；
   旧绑定不能覆盖已识别的实际方式。扫描或关联刷新不得清空 `dirty` 或覆盖草稿，只有目标/关联类型切换才重新初始化。
@@ -80,8 +80,8 @@ CLI Profile 发现、Key 状态/编辑/转换、连接档案关联与同步、�
 - `cli_profile_service_tests`：列表模式/双字段/作用域/名称不泄密、普通编辑、继承双向隔离、单次租约、来源变化、Token 部分写回滚。
 - `connection_service_tests`：混合同步、关联保护、旧变量外部改动后切回 env 使用新目标、Token/env 快照恢复及未知外部值拒绝覆盖。
 - `provider_preference_service`：v5 无 authMode 只读解释为 env，显式 v6 模式持久化，历史版本/未知版本门禁。
-- `group_launch_tests`：新组默认 Token、env 可选、复用保留、Token 命令完整性、部分应用失败恢复全部资源。
-- Vue/typed IPC：模式展示、目标说明、切换清空草稿、显式保存沿用当前 Key、取消/卸载/晚响应不写，关联和分组请求携带模式。
+- `connection_service_tests`：CLI Profile 创建默认 Token、env 可选、可选模型校验与显式认证方式。
+- Vue/typed IPC：模式展示、目标说明、切换清空草稿、显式保存沿用当前 Key、取消/卸载/晚响应不写，创建和关联请求携带认证方式。
 - `ConnectionBindingPanel.test.ts` / `CliProfilesView.test.ts`：双向方式不一致时实际扫描优先、缺失回退、扫描晚到更新、
   后台刷新保留未保存草稿、显式保存携带选择、失败保留草稿、目标重置和全局关联不携带认证方式。
 - `safe_log`、事务故障注入、`path_safety` 与直接消费者回归；Windows 原生测试仅用随机隔离子键。

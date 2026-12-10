@@ -7,7 +7,6 @@ pub mod codex_preflight;
 pub mod codex_process;
 pub mod codex_runner;
 pub mod file_fingerprint;
-pub(crate) mod model_http;
 pub mod path_service;
 pub mod provider_http;
 pub mod rustls_provider;

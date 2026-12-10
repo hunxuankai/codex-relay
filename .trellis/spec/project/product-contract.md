@@ -9,9 +9,9 @@ Codex Relay 是面向 Windows 10/11、当前登录用户和个人可信计算机
 - 读取、创建、编辑、删除和切换 `config.toml` 中的 Provider。
 - 仅支持 `responses` Wire API；Provider ID 创建后不可修改。
 - 每个 Provider 可保存多个命名 Base URL 和多个命名 API Key，并在详情页独立选择；两组列表不配对。
-- 连接档案集中管理多个命名地址和 Key，全局配置与 CLI Profiles 可各自手动关联条目；保存共享值时同步全部明确引用。详细契约见[连接档案与 CLI 模型分组](connection-model-groups.md)。
+- 连接档案集中管理多个命名地址和 Key，全局配置与 CLI Profiles 可各自手动关联条目；保存共享值时同步全部明确引用。CLI Profiles 支持普通独立 Profile 管理与按 Key 批量创建，可选默认模型由用户显式填写；不再提供远程模型枚举或模型组应用。详细契约见[连接档案与 CLI Profiles](connection-cli-profiles.md)。
 - 在 `providers.json` v3 保存命名密钥和档案 Key，在 `auth.json` 保存当前生效密钥；已绑定入口只保存引用，不另存秘密副本。
-- 在 `provider-preferences.json` v6 保存 Provider 列表顺序、模型/Fast 偏好、档案地址、绑定和已应用模型组；旧格式只读迁移，在下一次成功用户事务写出新版本；v5 CLI 绑定保留环境变量方式。
+- 在 `provider-preferences.json` v6 保存 Provider 列表顺序、模型/Fast 偏好、档案地址和绑定；既有 `connections.modelGroups` 快照仅作旧数据兼容，读取和普通事务保留，启动时不清理，也不再用于创建 Profile。旧格式只读迁移，在下一次成功用户事务写出新版本；v5 CLI 绑定保留环境变量方式。
 - Provider 详情和编辑页提供模型目录驱动的 Fast 布尔开关。当前目录支持 GPT-6 Astra、GPT-6.1 Sol、GPT-5.6 Sol/Terra/Luna、GPT-5.5 和 GPT-5.4，不支持 GPT-5.4 Mini；不支持时保持关闭并显示原因，模型回退时在同一事务自动关闭。
 - GPT-6 Astra 的推理强度仅有 `low / medium / high / xhigh / max`，默认 `low`。旧 v4 私有偏好中的 Astra `ultra` 只读兼容为 `max`，后续显式事务才保存；新选择不再接受 `ultra`。
 - 左侧 Provider 列表支持拖动排序和聚焦手柄后的上下方向键排序；放开后立即展示，并通过受保护事务跨刷新和重启保留，不改变当前 Provider 或 Codex 官方配置。
@@ -21,12 +21,11 @@ Codex Relay 是面向 Windows 10/11、当前登录用户和个人可信计算机
 - 支持为 Codex Relay 自身网络请求配置无认证 HTTP/HTTPS 代理，并由用户显式测试或检测固定本机代理端口；Provider 详情提供用户显式触发的 API 可用性测试和 Codex 兼容性测试。验证区域默认“不使用代理”，用户仅在设置页“网络代理”已启用时才能取消该选项；两类测试随后共同使用已保存的 Relay 代理。普通 Codex CLI 请求不受影响。
 - Provider 测试结果只保存在当前前端会话中，不写入 Provider DTO、应用数据、日志或通知；配置指纹变化后旧结果失效。点击 API 测试后详情弹窗立即打开并在请求/响应区域显示独立 loading，结果可携带同次请求生成的有界 trace 原位更新；弹窗支持 Escape、遮罩和关闭按钮关闭及结果入口再次打开。Codex 结果仍只包含安全摘要；trace 不含 Header、API Key 或代理地址。
 - 首次没有 Provider 时显示引导，不自动写入虚假 Provider。
-- CLI Profiles 独立展示已有配置、原生启动命令和 `env_key` / `experimental_bearer_token` 认证状态，可在首次引导直接打开。列表按实际凭据匹配 Key 名称，不判断其他终端的环境；新建默认 Token，可手动切换，继承编辑仅影响当前 Profile。未绑定的外部 Profile 可手填或一次应用同供应商 ID 的 Key，绑定入口由共享档案同步；复制不携带密钥或代为启动 Codex。
-- CLI Profiles 手选单个 URL 后可批量枚举档案所有 Key 的模型，精确同集合归组；手选 Key、名称和初始模型，预览后统一应用每组一个原生 Profile。复制仅使用已应用快照中的安全模型 ID；已绑定入口由档案管理凭据。
+- CLI Profiles 独立展示已有配置、原生启动命令和 `env_key` / `experimental_bearer_token` 认证状态，可在首次引导直接打开。列表按实际凭据匹配 Key 名称，不判断其他终端的环境；可通过连接档案为多把 Key 批量创建独立 Profile，默认认证为 Token，可手动切换，默认模型只能在创建时显式指定。继承编辑仅影响当前 Profile；未绑定的外部 Profile 可手填或一次应用同供应商 ID 的 Key，绑定入口由共享档案同步。复制不携带密钥或代为启动 Codex。
 
 ## 明确非目标
 
-- 启动、自检、普通刷新和文件监控不调用模型接口；用户显式 API/Codex 测试或 CLI 模型获取才访问所选目标。API 测试是无工具、非流式、最多 16 个输出 token 的 Responses 请求；Codex 测试是正常回合；模型获取只枚举 ID，不证明推理、Fast 或推理强度能力。除固定更新源检查外，启动阶段不发起其他网络请求。
+- 启动、自检、普通刷新和文件监控不调用 Provider 模型接口；只有用户显式启动 API/Codex 测试才访问所选目标。API 测试是无工具、非流式、最多 16 个输出 token 的 Responses 请求；Codex 测试是正常回合。除固定更新源检查外，启动阶段不发起其他网络请求。CLI Profiles 不枚举远程模型。
 - 不提供 Credential Manager、Keyring、DPAPI、Stronghold 或其他密钥加密。
 - 启动时自动检查一次更新，应用进程运行期间每小时检查一次；自动检查失败静默处理，发现更新后在页头提醒并跳转设置页。仍不提供强制更新、自动下载、自动安装、云同步、团队权限、远程管理、多用户隔离或 Provider ID 修改。
 - 不把 Codex CLI 缺失视为阻塞 Provider 管理的错误。

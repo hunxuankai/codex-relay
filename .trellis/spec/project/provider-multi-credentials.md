@@ -1,6 +1,6 @@
 # Provider 多命名地址与密钥契约
 
-共享档案、显式绑定和新 schema 的当前契约见[连接档案与 CLI 模型分组](connection-model-groups.md)。
+共享档案、显式绑定和新 schema 的当前契约见[连接档案与 CLI Profiles](connection-cli-profiles.md)。
 下文保留未绑定 Provider 的条目与历史格式；已绑定入口解析档案引用，编辑共享值时同步全部引用，不能新增长期值副本。
 
 ## 1. 范围与触发条件

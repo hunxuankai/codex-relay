@@ -814,6 +814,114 @@ async fn shared_key_save_updates_two_profiles_and_global_auth_without_changing_o
 }
 
 #[tokio::test]
+async fn legacy_model_group_snapshot_is_preserved_but_not_applied_to_new_profile() {
+    let (_root, service, _environment, profile) = restore_fixture().await;
+    let paths = service.providers.paths().clone();
+    let mut state = super::connection_state::ConnectionState::load(&paths).unwrap();
+    let snapshot = SavedModelGroup {
+        profile_name: "new-slot".into(),
+        connection_id: profile.id.clone(),
+        base_url_id: profile.base_urls[0].id.clone(),
+        key_ids: vec![profile.api_keys[0].id.clone()],
+        models: vec!["gpt-6-astra".into()],
+        revision: state.preferences.connections.profiles[&profile.id].revision,
+        fetched_at: "2026-12-10T00:00:00Z".into(),
+        initial_model: "gpt-6-astra".into(),
+    };
+    state
+        .preferences
+        .connections
+        .model_groups
+        .insert(snapshot.profile_name.clone(), snapshot.clone());
+    fs::write(
+        &paths.provider_preferences_file,
+        super::provider_preference_service::serialize_store(&state.preferences).unwrap(),
+    )
+    .unwrap();
+
+    service
+        .create_cli_profiles(CreateCliProfilesInput {
+            connection_id: profile.id.clone(),
+            base_url_id: profile.base_urls[0].id.clone(),
+            entries: vec![CreateCliProfileEntry {
+                profile_name: "new-slot".into(),
+                api_key_id: profile.api_keys[0].id.clone(),
+                auth_mode: Some(ProfileAuthMode::BearerToken),
+                model: None,
+                overwrite_existing: false,
+            }],
+            expected_files: service.list().unwrap().fingerprints,
+        })
+        .await
+        .unwrap();
+
+    let config = fs::read_to_string(paths.codex_home.join("new-slot.config.toml")).unwrap();
+    assert!(
+        !config
+            .lines()
+            .any(|line| line.trim_start().starts_with("model ="))
+    );
+    let saved = super::connection_state::ConnectionState::load(&paths).unwrap();
+    assert_eq!(
+        saved.preferences.connections.model_groups.get("new-slot"),
+        Some(&snapshot)
+    );
+
+    let deleted = service
+        .delete_cli_profile("new-slot", saved.fingerprints)
+        .await
+        .unwrap();
+    let after_delete = super::connection_state::ConnectionState::load(&paths).unwrap();
+    assert!(
+        !after_delete
+            .preferences
+            .connections
+            .model_groups
+            .contains_key("new-slot")
+    );
+    assert!(!paths.codex_home.join("new-slot.config.toml").exists());
+    assert!(!deleted.cli_bindings.contains_key("new-slot"));
+
+    let orphan_snapshot = SavedModelGroup {
+        profile_name: "orphan-slot".into(),
+        ..snapshot
+    };
+    let mut before_connection_delete =
+        super::connection_state::ConnectionState::load(&paths).unwrap();
+    before_connection_delete
+        .preferences
+        .connections
+        .model_groups
+        .insert(orphan_snapshot.profile_name.clone(), orphan_snapshot);
+    fs::write(
+        &paths.provider_preferences_file,
+        super::provider_preference_service::serialize_store(&before_connection_delete.preferences)
+            .unwrap(),
+    )
+    .unwrap();
+
+    service
+        .delete(&profile.id, service.list().unwrap().fingerprints)
+        .await
+        .unwrap();
+    let after_connection_delete = super::connection_state::ConnectionState::load(&paths).unwrap();
+    assert!(
+        !after_connection_delete
+            .preferences
+            .connections
+            .profiles
+            .contains_key(&profile.id)
+    );
+    assert!(
+        !after_connection_delete
+            .preferences
+            .connections
+            .model_groups
+            .contains_key("orphan-slot")
+    );
+}
+
+#[tokio::test]
 async fn create_cli_profiles_supports_multi_key_parallel_and_overwrite_confirmation() {
     let root = tempfile::tempdir().unwrap();
     let paths = AppPaths::for_test(root.path().join("codex"), root.path().join("relay")).unwrap();
@@ -1043,6 +1151,46 @@ async fn create_cli_profiles_supports_multi_key_parallel_and_overwrite_confirmat
             .cli_bindings
             .contains_key("manual-slot")
     );
+}
+
+#[tokio::test]
+async fn create_cli_profiles_still_rejects_unsafe_model_ids_without_writing() {
+    let (_root, service, _environment, profile) = restore_fixture().await;
+    let paths = service.providers.paths().clone();
+    let target = paths.codex_home.join("unsafe-slot.config.toml");
+    let invalid_models = [
+        "-option",
+        "model & exit",
+        "model;exit",
+        "$(whoami)",
+        "`echo`",
+        "a\nb",
+        "%PATH%",
+        "model\"name",
+    ];
+
+    for model in invalid_models {
+        let before = service.list().unwrap().fingerprints;
+        let error = service
+            .create_cli_profiles(CreateCliProfilesInput {
+                connection_id: profile.id.clone(),
+                base_url_id: profile.base_urls[0].id.clone(),
+                entries: vec![CreateCliProfileEntry {
+                    profile_name: "unsafe-slot".into(),
+                    api_key_id: profile.api_keys[0].id.clone(),
+                    auth_mode: Some(ProfileAuthMode::BearerToken),
+                    model: Some(model.into()),
+                    overwrite_existing: false,
+                }],
+                expected_files: before.clone(),
+            })
+            .await
+            .unwrap_err();
+
+        assert_eq!(error.code(), "INVALID_MODEL_ID");
+        assert_eq!(service.list().unwrap().fingerprints, before);
+        assert!(!target.exists());
+    }
 }
 
 #[tokio::test]
