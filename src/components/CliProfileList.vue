@@ -18,6 +18,7 @@ defineProps<{
 const emit = defineEmits<{
   copy: [text: string, kind: 'command' | 'variable']
   edit: [name: string, mode?: ProfileAuthMode]
+  delete: [name: string]
 }>()
 
 const copiedKey = shallowRef<string | null>(null)
@@ -139,48 +140,63 @@ const restrictionText: Record<KeyRestriction, string> = {
           </p>
         </template>
 
-        <div v-if="profile.keyStatus" class="profile-actions">
+        <div class="profile-actions">
+          <template v-if="profile.keyStatus">
+            <ElButton
+              v-if="profile.keyStatus.authMode === 'bearerToken' && !profile.keyStatus.restriction"
+              native-type="button"
+              size="small"
+              :disabled="editBlocked"
+              :title="editBlocked ? '当前有操作进行中或扫描出错，暂时无法编辑' : undefined"
+              :aria-label="`${profile.keyStatus.presence === 'set' ? '更换' : '设置'} ${profile.name} 的 Key`"
+              @click="emit('edit', profile.name)"
+            >
+              {{ profile.keyStatus.presence === 'set' ? '更换 Key' : '设置 Key' }}
+            </ElButton>
+            <ElButton
+              v-if="profile.variable && profile.keyStatus.restriction"
+              native-type="button"
+              size="small"
+              :aria-label="`复制 ${profile.name} 的变量名`"
+              @click="handleCopy(profile.variable, 'variable', `var-${profile.name}`)"
+            >
+              {{ copiedKey === `var-${profile.name}` ? '已复制变量名' : '复制变量名' }}
+            </ElButton>
+            <ElButton
+              v-if="profile.variable && (!profile.keyStatus.restriction || profile.keyStatus.restriction === 'sharedVariable')"
+              native-type="button"
+              size="small"
+              :disabled="editBlocked"
+              :aria-disabled="editBlocked"
+              :title="editBlocked ? '当前有操作进行中或扫描出错，暂时无法编辑' : undefined"
+              :aria-label="`${profile.keyStatus.user === 'set' ? '更换' : '设置'} ${profile.name} 的 Key`"
+              @click="!editBlocked && emit('edit', profile.name)"
+            >
+              {{ profile.keyStatus.user === 'set' ? '更换 Key' : '设置 Key' }}
+            </ElButton>
+            <ElButton
+              v-if="profile.keyStatus.authMode === 'envKey' && profile.keyStatus.restriction && !['connectionManaged', 'sharedVariable'].includes(profile.keyStatus.restriction)"
+              native-type="button"
+              size="small"
+              :disabled="editBlocked"
+              :aria-label="`将 ${profile.name} 改用配置内 Token`"
+              @click="emit('edit', profile.name, 'bearerToken')"
+            >
+              改用配置内 Token
+            </ElButton>
+          </template>
           <ElButton
-            v-if="profile.keyStatus.authMode === 'bearerToken' && !profile.keyStatus.restriction"
+            v-if="profile.name"
+            class="delete-profile-btn"
             native-type="button"
+            type="danger"
+            plain
             size="small"
             :disabled="editBlocked"
-            :title="editBlocked ? '当前有操作进行中或扫描出错，暂时无法编辑' : undefined"
-            :aria-label="`${profile.keyStatus.presence === 'set' ? '更换' : '设置'} ${profile.name} 的 Key`"
-            @click="emit('edit', profile.name)"
+            :aria-label="`删除 Profile ${profile.name}`"
+            @click="emit('delete', profile.name)"
           >
-            {{ profile.keyStatus.presence === 'set' ? '更换 Key' : '设置 Key' }}
-          </ElButton>
-          <ElButton
-            v-if="profile.variable && profile.keyStatus.restriction"
-            native-type="button"
-            size="small"
-            :aria-label="`复制 ${profile.name} 的变量名`"
-            @click="handleCopy(profile.variable, 'variable', `var-${profile.name}`)"
-          >
-            {{ copiedKey === `var-${profile.name}` ? '已复制变量名' : '复制变量名' }}
-          </ElButton>
-          <ElButton
-            v-if="profile.variable && (!profile.keyStatus.restriction || profile.keyStatus.restriction === 'sharedVariable')"
-            native-type="button"
-            size="small"
-            :disabled="editBlocked"
-            :aria-disabled="editBlocked"
-            :title="editBlocked ? '当前有操作进行中或扫描出错，暂时无法编辑' : undefined"
-            :aria-label="`${profile.keyStatus.user === 'set' ? '更换' : '设置'} ${profile.name} 的 Key`"
-            @click="!editBlocked && emit('edit', profile.name)"
-          >
-            {{ profile.keyStatus.user === 'set' ? '更换 Key' : '设置 Key' }}
-          </ElButton>
-          <ElButton
-            v-if="profile.keyStatus.authMode === 'envKey' && profile.keyStatus.restriction && !['connectionManaged', 'sharedVariable'].includes(profile.keyStatus.restriction)"
-            native-type="button"
-            size="small"
-            :disabled="editBlocked"
-            :aria-label="`将 ${profile.name} 改用配置内 Token`"
-            @click="emit('edit', profile.name, 'bearerToken')"
-          >
-            改用配置内 Token
+            删除
           </ElButton>
         </div>
 
@@ -300,5 +316,9 @@ const restrictionText: Record<KeyRestriction, string> = {
 
 .profile-actions :deep(.el-button + .el-button) {
   margin-left: 0;
+}
+
+.delete-profile-btn {
+  margin-left: auto;
 }
 </style>

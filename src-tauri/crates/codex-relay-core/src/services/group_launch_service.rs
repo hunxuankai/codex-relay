@@ -39,7 +39,7 @@ impl GroupLaunchService {
             return Err(invalid_connection());
         }
         let mut names = BTreeSet::new();
-        let mut groups = BTreeSet::new();
+        let mut group_keys = BTreeSet::new();
         let mut profiles = BTreeMap::new();
         for choice in &input.choices {
             let group = batch
@@ -47,7 +47,7 @@ impl GroupLaunchService {
                 .iter()
                 .find(|group| group.id == choice.group_id)
                 .ok_or_else(invalid_connection)?;
-            if !groups.insert(&choice.group_id)
+            if !group_keys.insert((&choice.group_id, &choice.key_id))
                 || !super::cli_profile_catalog::valid_profile_name(&choice.profile_name)
                 || !valid_model_id(&choice.model)
                 || !group.key_ids.contains(&choice.key_id)

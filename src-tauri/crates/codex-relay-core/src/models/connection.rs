@@ -116,3 +116,25 @@ pub struct SaveConnectionKeysInput {
     pub entries: Vec<crate::models::provider::ProviderApiKeyDraft>,
     pub expected_files: FileSetFingerprint,
 }
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CreateCliProfileEntry {
+    pub profile_name: String,
+    pub api_key_id: String,
+    #[serde(default)]
+    pub auth_mode: Option<crate::models::cli_profile::ProfileAuthMode>,
+    #[serde(default)]
+    pub model: Option<String>,
+    #[serde(default)]
+    pub overwrite_existing: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CreateCliProfilesInput {
+    pub connection_id: String,
+    pub base_url_id: String,
+    pub entries: Vec<CreateCliProfileEntry>,
+    pub expected_files: FileSetFingerprint,
+}

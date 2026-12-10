@@ -19,6 +19,10 @@ interface ReferenceItem {
   label: string
 }
 
+const emit = defineEmits<{
+  createCliProfiles: [connectionId: string]
+}>()
+
 const state = useConnections()
 const creating = shallowRef(false)
 const createAttempted = shallowRef(false)
@@ -249,6 +253,17 @@ function references(id: string): ReferenceItem[] {
 
         <div class="card-footer">
           <div class="actions">
+            <ElButton
+              size="small"
+              type="primary"
+              plain
+              native-type="button"
+              :disabled="busy || !profile.baseUrls.length || !profile.apiKeys.length"
+              :aria-label="`从 ${profile.name} 创建 CLI Profiles`"
+              @click="emit('createCliProfiles', profile.id)"
+            >
+              创建 CLI Profiles
+            </ElButton>
             <ElButton size="small" native-type="button" :disabled="busy" @click="openUrls(profile)">
               管理地址与名称
             </ElButton>

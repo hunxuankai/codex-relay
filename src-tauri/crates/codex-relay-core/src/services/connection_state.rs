@@ -196,15 +196,25 @@ fn render_profile(
     Ok(doc.to_string().into_bytes())
 }
 
+pub(crate) struct PersistTargets<'a> {
+    pub new_cli: &'a [String],
+    pub global_target: Option<&'a str>,
+    pub explicit_models: &'a std::collections::BTreeMap<String, String>,
+}
+
 pub(crate) async fn persist(
     transactions: &TransactionService,
     environment: &dyn UserEnvironment,
     before: &ConnectionState,
     mut next: ConnectionState,
     expected: FileSetFingerprint,
-    new_cli: &[String],
-    global_target: Option<&str>,
+    targets: PersistTargets<'_>,
 ) -> Result<(), AppError> {
+    let PersistTargets {
+        new_cli,
+        global_target,
+        explicit_models,
+    } = targets;
     if expected != before.fingerprints {
         return Err(conflict());
     }
@@ -338,18 +348,20 @@ pub(crate) async fn persist(
         } else {
             (String::new(), UserValue::Missing)
         };
-        let initial_model = (new_cli.contains(&name)
-            && (active_previous.is_none()
-                || before.preferences.connections.model_groups.get(&name)
-                    != next.preferences.connections.model_groups.get(&name)))
-        .then(|| {
-            next.preferences
-                .connections
-                .model_groups
-                .get(&name)
-                .map(|group| group.initial_model.as_str())
-        })
-        .flatten();
+        let initial_model = explicit_models.get(&name).map(String::as_str).or_else(|| {
+            (new_cli.contains(&name)
+                && (active_previous.is_none()
+                    || before.preferences.connections.model_groups.get(&name)
+                        != next.preferences.connections.model_groups.get(&name)))
+            .then(|| {
+                next.preferences
+                    .connections
+                    .model_groups
+                    .get(&name)
+                    .map(|group| group.initial_model.as_str())
+            })
+            .flatten()
+        });
         let catalog = super::cli_profile_catalog::CliProfileCatalog::read(paths)?;
         let rendered = render_profile(
             original.as_deref().unwrap_or_default(),

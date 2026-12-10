@@ -172,4 +172,73 @@ describe('模型分组面板', () => {
     expect(client.prepareCliModelGroups).not.toHaveBeenCalled()
     wrapper.unmount()
   })
+
+  it('同模型组包含多把 Key 时支持一键按 Key 拆分并行生成多个独立 Profile', async () => {
+    client.prepareCliModelGroups.mockResolvedValue({ id: 'plan-parallel', profileNames: ['slot-one', 'slot-two'] })
+    client.applyCliModelGroups.mockResolvedValue([
+      {
+        authMode: 'bearerToken',
+        profileName: 'slot-one',
+        connectionId: 'connection',
+        baseUrlId: 'url',
+        keyIds: ['one', 'two'],
+        models: ['vendor/model'],
+        initialModel: 'vendor/model',
+        fetchedAt: '2026-12-08',
+        revision: 1,
+        stale: false,
+        keyName: 'Key 一',
+      },
+      {
+        authMode: 'bearerToken',
+        profileName: 'slot-two',
+        connectionId: 'connection',
+        baseUrlId: 'url',
+        keyIds: ['one', 'two'],
+        models: ['vendor/model'],
+        initialModel: 'vendor/model',
+        fetchedAt: '2026-12-08',
+        revision: 1,
+        stale: false,
+        keyName: 'Key 二',
+      },
+    ])
+
+    const wrapper = mount(ModelDiscoveryPanel)
+    await flushPromises()
+    const select = async (label: string, value: string) => {
+      const control = wrapper.findAllComponents(ElSelect).find((item) => item.props('ariaLabel') === label)
+      if (!control) throw new Error(`找不到选择框 ${label}`)
+      control.vm.$emit('update:modelValue', value)
+      await flushPromises()
+    }
+    await select('选择获取模型的连接档案', 'connection')
+    await select('选择获取模型的地址', 'url')
+    await wrapper.findAll('button').find((item) => item.text() === '获取所有 Key 的模型')!.trigger('click')
+    await flushPromises()
+
+    // 一键按 Key 拆分并行
+    await wrapper.findAll('button').find((item) => item.text().includes('按 Key 拆分并行'))!.trigger('click')
+    await flushPromises()
+    expect(wrapper.text()).toContain('并行生成 2 个独立 Profile')
+
+    await wrapper.get('input[aria-label="分组 group 第 1 项的 Profile 名称"]').setValue('slot-one')
+    await wrapper.get('input[aria-label="分组 group 第 2 项的 Profile 名称"]').setValue('slot-two')
+    await flushPromises()
+
+    const apply = wrapper.findAll('button').find((item) => item.text() === '应用分组')!
+    expect(apply.attributes('disabled')).toBeUndefined()
+    await apply.trigger('click')
+    await flushPromises()
+
+    expect(client.prepareCliModelGroups).toHaveBeenCalledWith({
+      batchId: 'batch',
+      choices: [
+        { groupId: 'group', profileName: 'slot-one', keyId: 'one', model: 'vendor/model', reuseExisting: false, authMode: 'bearerToken' },
+        { groupId: 'group', profileName: 'slot-two', keyId: 'two', model: 'vendor/model', reuseExisting: false, authMode: 'bearerToken' },
+      ],
+    })
+    expect(wrapper.emitted('applied')).toHaveLength(1)
+    wrapper.unmount()
+  })
 })

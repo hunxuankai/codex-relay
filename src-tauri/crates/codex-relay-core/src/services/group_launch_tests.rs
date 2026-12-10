@@ -653,3 +653,171 @@ async fn recreating_deleted_cli_bound_profile_succeeds_without_clobbering_retire
     );
     server.join().unwrap();
 }
+
+#[tokio::test]
+async fn same_model_group_can_spawn_multiple_profiles_for_different_keys() {
+    use crate::models::cli_profile::ProfileAuthMode;
+    let root = tempfile::tempdir().unwrap();
+    let paths = AppPaths::for_test(root.path().join("codex"), root.path().join("relay")).unwrap();
+    fs::create_dir_all(&paths.codex_home).unwrap();
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/v1", listener.local_addr().unwrap());
+    let server = std::thread::spawn(move || {
+        for index in 0..2 {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut bytes = [0; 4096];
+            let count = stream.read(&mut bytes).unwrap();
+            assert!(count > 0);
+            let body = if index == 0 {
+                r#"{"data":[{"id":"gpt-6-astra"},{"id":"gpt-6.1-sol"}]}"#
+            } else {
+                r#"{"data":[{"id":"gpt-6.1-sol"},{"id":"gpt-6-astra"}]}"#
+            };
+            write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                body.len(),
+                body
+            )
+            .unwrap();
+        }
+    });
+    let environment = Arc::new(TestEnvironment::default());
+    let mut connections = ProviderService::new(paths.clone(), "test").connection_service();
+    connections.environment = environment;
+    let initial = connections.list().unwrap();
+    let created = connections
+        .create(CreateConnectionInput {
+            name: "ParallelVendor".into(),
+            base_url_name: "主地址".into(),
+            base_url: url,
+            api_key_name: "主号".into(),
+            api_key: "test-key-shared-one-not-real".into(),
+            expected_files: initial.fingerprints,
+        })
+        .await
+        .unwrap();
+    let profile = created
+        .profiles
+        .iter()
+        .find(|item| item.name == "ParallelVendor")
+        .unwrap();
+    let with_two = connections
+        .save_keys(SaveConnectionKeysInput {
+            connection_id: profile.id.clone(),
+            entries: vec![
+                ProviderApiKeyDraft {
+                    id: Some(profile.api_keys[0].id.clone()),
+                    name: "主号".into(),
+                    api_key: "test-key-shared-one-not-real".into(),
+                },
+                ProviderApiKeyDraft {
+                    id: None,
+                    name: "副号".into(),
+                    api_key: "test-key-shared-two-not-real".into(),
+                },
+            ],
+            expected_files: created.fingerprints,
+        })
+        .await
+        .unwrap();
+    let profile = with_two
+        .profiles
+        .iter()
+        .find(|item| item.name == "ParallelVendor")
+        .unwrap();
+    let discovery = ModelDiscoveryService::new(connections.clone());
+    let started = discovery
+        .start(StartModelDiscoveryInput {
+            connection_id: profile.id.clone(),
+            base_url_id: profile.base_urls[0].id.clone(),
+            use_proxy: false,
+            retry_batch_id: None,
+        })
+        .unwrap();
+    let mut batch = discovery.get(&started.id).unwrap();
+    for _ in 0..300 {
+        if !batch.running {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        batch = discovery.get(&started.id).unwrap();
+    }
+    assert_eq!(batch.groups.len(), 1);
+    let group = &batch.groups[0];
+    assert_eq!(group.key_ids.len(), 2);
+
+    let service = GroupLaunchService::new(discovery);
+    // 同一分组内重复选择同一把 Key 必须拒绝
+    let dup_key = service
+        .prepare(PrepareModelGroupsInput {
+            batch_id: batch.id.clone(),
+            choices: vec![
+                ModelGroupChoice {
+                    auth_mode: Some(ProfileAuthMode::BearerToken),
+                    group_id: group.id.clone(),
+                    profile_name: "pv-a".into(),
+                    key_id: group.key_ids[0].clone(),
+                    model: "gpt-6-astra".into(),
+                    reuse_existing: false,
+                },
+                ModelGroupChoice {
+                    auth_mode: Some(ProfileAuthMode::BearerToken),
+                    group_id: group.id.clone(),
+                    profile_name: "pv-b".into(),
+                    key_id: group.key_ids[0].clone(),
+                    model: "gpt-6.1-sol".into(),
+                    reuse_existing: false,
+                },
+            ],
+        })
+        .err()
+        .unwrap();
+    assert_eq!(dup_key.code(), "INVALID_CONNECTION_REFERENCE");
+
+    // 同一分组内为两把不同 Key 分别生成独立 Profile
+    let plan = service
+        .prepare(PrepareModelGroupsInput {
+            batch_id: batch.id,
+            choices: vec![
+                ModelGroupChoice {
+                    auth_mode: Some(ProfileAuthMode::BearerToken),
+                    group_id: group.id.clone(),
+                    profile_name: "pv-main".into(),
+                    key_id: group.key_ids[0].clone(),
+                    model: "gpt-6-astra".into(),
+                    reuse_existing: false,
+                },
+                ModelGroupChoice {
+                    auth_mode: Some(ProfileAuthMode::BearerToken),
+                    group_id: group.id.clone(),
+                    profile_name: "pv-alt".into(),
+                    key_id: group.key_ids[1].clone(),
+                    model: "gpt-6.1-sol".into(),
+                    reuse_existing: false,
+                },
+            ],
+        })
+        .unwrap();
+    let saved = service.apply(&plan.id).await.unwrap();
+    assert_eq!(saved.len(), 2);
+    assert!(
+        fs::read_to_string(paths.codex_home.join("pv-main.config.toml"))
+            .unwrap()
+            .contains("test-key-shared-one-not-real")
+    );
+    assert!(
+        fs::read_to_string(paths.codex_home.join("pv-alt.config.toml"))
+            .unwrap()
+            .contains("test-key-shared-two-not-real")
+    );
+    assert_eq!(
+        service.command("pv-main", "gpt-6-astra").unwrap(),
+        "codex -p pv-main -m gpt-6-astra"
+    );
+    assert_eq!(
+        service.command("pv-alt", "gpt-6.1-sol").unwrap(),
+        "codex -p pv-alt -m gpt-6.1-sol"
+    );
+    server.join().unwrap();
+}

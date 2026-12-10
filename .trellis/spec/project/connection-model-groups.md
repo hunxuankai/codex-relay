@@ -17,6 +17,8 @@ save_connection_api_keys(input: SaveConnectionKeysInput) -> ConnectionList
 get_connection_keys_for_management(connectionId) -> ProviderApiKeyManagementState
 bind_global_connection(input: BindConnectionInput) -> ConnectionList
 bind_cli_connection(input: BindConnectionInput) -> ConnectionList
+create_cli_profiles(input: CreateCliProfilesInput) -> ConnectionList
+delete_cli_profile(profileName, expectedFiles) -> ConnectionList
 delete_connection_profile(connectionId, expectedFiles) -> ConnectionList
 start_cli_model_discovery(input: { connectionId, baseUrlId, useProxy, retryBatchId? }) -> ModelDiscoveryBatch
 get_cli_model_discovery(batchId) -> ModelDiscoveryBatch
@@ -28,7 +30,8 @@ get_cli_model_group_command(profileName, model) -> string
 ```
 
 `BindConnectionInput` 为 `{ target, connectionId, baseUrlId, apiKeyId, expectedFiles, authMode? }`；authMode 只用于 CLI，取 envKey/bearerToken。
-`ModelGroupChoice` 为 `{ groupId, profileName, keyId, model, reuseExisting, authMode? }`；新组默认 Token，复用既有组保留方式。
+`CreateCliProfilesInput` 为 `{ connectionId, baseUrlId, entries: { profileName, apiKeyId, authMode?, model?, overwriteExisting }[], expectedFiles }`；每条 entry 对应一个独立 `<name>.config.toml`，支持单次事务为同一连接档案的多把 Key 批量创建并行 Profile。
+`ModelGroupChoice` 为 `{ groupId, profileName, keyId, model, reuseExisting, authMode? }`；新组默认 Token，复用既有组保留方式；同一 `groupId` 允许按不同 `keyId` 展开为多条选择（禁止同批次 `(groupId, keyId)` 重复及 `profileName` 忽略大小写重名）。
 Rust 和 TypeScript 字段统一 camelCase，command 仅委托共享服务并在成功后发送安全刷新事件。
 
 ## 3. 请求、存储与环境契约
@@ -50,7 +53,8 @@ Rust 和 TypeScript 字段统一 camelCase，command 仅委托共享服务并在
   或卸载时清空。busy 时禁止重复提交；保存事件的临时请求副本仍在结束后清理。后台刷新不得抹掉
   保存错误，用户手动刷新或重试才清除旧提示。普通 ConnectionList 不增加完整 Key。
 - 创建、重命名、排序和选择保留现有 ID。绑定入口各自选择地址和 Key；保存共享实际值同步全部明确引用，其他入口不改选。
-  被引用条目不能删除，有效档案至少一条地址和一把 Key。已有 Profile 只有显式关联才改写。
+  被引用条目不能删除，有效档案至少一条地址和一把 Key。已有 Profile 只有显式关联或显式勾选确认覆盖（`create_cli_profiles` 的 `overwriteExisting: true`）才改写；改写前均纳入动态 `profiles.json` 备份并用 `toml_edit` 保留未知字段，且仅 ASCII 大小写不同的重名继续拒绝。
+- `delete_cli_profile` 经 `TransactionService::execute_coordinated` 先将目标 `<name>.config.toml` 写入 `profiles.json` 备份，再原子删除目标文件并清理对应 `cli_bindings` / `model_groups` 引用；不自动删除连接档案 Key 或 Windows 用户环境变量，可通过备份恢复完整还原。
 - 模型获取由用户显式触发，只访问所选 URL 的 `/models`；保留服务路径前缀，不猜测 `/v1`。
   当前使用串行有界请求、5 秒连接/30 秒总超时、2 MiB 响应与 10000 项结构上限，禁止跟随重定向。
   只在 Rust 网络边界短期解析 Bearer Key；ID 不得包含本批次任一 Key 或可执行字符。

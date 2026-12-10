@@ -34,6 +34,7 @@ const updater = useUpdater({
 })
 
 const activeSection = shallowRef<AppSection>('global')
+const pendingCliProfileConnectionId = shallowRef<string | null>(null)
 const healthCheckTarget = shallowRef<{ id: string } | null>(null)
 const onboardingDismissed = shallowRef(false)
 const startCreatingProvider = shallowRef(false)
@@ -157,6 +158,12 @@ function selectSection(section: AppSection) {
   activeSection.value = section
   healthCheckTarget.value = null
   if (section !== 'global') startCreatingProvider.value = false
+  if (section !== 'profiles') pendingCliProfileConnectionId.value = null
+}
+
+function openCliProfileCreator(connectionId: string) {
+  pendingCliProfileConnectionId.value = connectionId
+  selectSection('profiles')
 }
 
 function openSelfCheckErrorDetails() {
@@ -270,10 +277,15 @@ onUnmounted(() => {
               @provider-created="handleProviderCreated"
               @create-cancelled="handleCreateCancelled"
             />
-            <ConnectionsView v-else-if="activeSection === 'connections'" />
+            <ConnectionsView
+              v-else-if="activeSection === 'connections'"
+              @create-cli-profiles="openCliProfileCreator"
+            />
             <CliProfilesView
               v-else-if="activeSection === 'profiles'"
               :network-proxy-enabled="settingsState.settings.value?.networkProxy.enabled ?? false"
+              :initial-create-connection-id="pendingCliProfileConnectionId"
+              @consumed-create-connection="pendingCliProfileConnectionId = null"
             />
             <HealthStatus
               v-else-if="activeSection === 'health'"

@@ -16,6 +16,8 @@ const commands = vi.hoisted(() => ({
   openProfileEnvironmentSettings: vi.fn(),
   listConnectionProfiles: vi.fn(),
   bindCliConnection: vi.fn(),
+  createCliProfiles: vi.fn(),
+  deleteCliProfile: vi.fn(),
   listCliModelGroups: vi.fn(),
   onProvidersChanged: vi.fn(),
 }))
@@ -393,6 +395,66 @@ describe('CLI Profiles', () => {
     expect(wrapper.find('[aria-label="更换 agentrouter 的 Key"]').exists()).toBe(true)
     expect(wrapper.text()).toContain('当前 Key（Windows 用户变量）：备用')
     expect(wrapper.text()).toContain('请从已刷新的终端环境重新启动 Codex')
+    wrapper.unmount()
+  })
+
+  it('支持通过预选档案自动打开批量新建弹窗、提交创建以及二次确认删除 Profile', async () => {
+    const missing = { exists: false, len: 0, modifiedUnixMillis: null, sha256: null }
+    const connectionCatalog: ConnectionList = {
+      profiles: [{
+        id: 'conn-parallel',
+        name: 'ParallelVendor',
+        revision: 1,
+        baseUrls: [{ id: 'url-1', name: '主地址', url: 'https://parallel.example.test/v1' }],
+        apiKeys: [
+          { id: 'k-1', name: 'KeyA' },
+          { id: 'k-2', name: 'KeyB' },
+        ],
+      }],
+      globalBindings: {},
+      cliBindings: {},
+      fingerprints: { config: missing, auth: missing, providers: missing, preferences: missing },
+    }
+    commands.listConnectionProfiles.mockResolvedValue(connectionCatalog)
+    commands.createCliProfiles.mockResolvedValue({
+      ...connectionCatalog,
+      cliBindings: {
+        'parallelvendor-keya': { connectionId: 'conn-parallel', baseUrlId: 'url-1', apiKeyId: 'k-1', authMode: 'bearerToken' },
+        'parallelvendor-keyb': { connectionId: 'conn-parallel', baseUrlId: 'url-1', apiKeyId: 'k-2', authMode: 'bearerToken' },
+      },
+    })
+    commands.deleteCliProfile.mockResolvedValue(connectionCatalog)
+
+    const wrapper = mount(CliProfilesView, {
+      props: { initialCreateConnectionId: 'conn-parallel' },
+    })
+    await flushPromises()
+
+    expect(wrapper.emitted('consumedCreateConnection')).toHaveLength(1)
+    expect(wrapper.text()).toContain('从连接档案批量新建 CLI Profiles')
+    await wrapper.get('form.create-form').trigger('submit')
+    await flushPromises()
+
+    expect(commands.createCliProfiles).toHaveBeenCalledWith({
+      connectionId: 'conn-parallel',
+      baseUrlId: 'url-1',
+      entries: [
+        { profileName: 'parallelvendor-keya', apiKeyId: 'k-1', authMode: 'bearerToken', overwriteExisting: false },
+        { profileName: 'parallelvendor-keyb', apiKeyId: 'k-2', authMode: 'bearerToken', overwriteExisting: false },
+      ],
+      expectedFiles: connectionCatalog.fingerprints,
+    })
+    expect(wrapper.text()).toContain('已创建 2 个 CLI Profile')
+
+    // 二次确认删除已有 Profile
+    await wrapper.get('[aria-label="删除 Profile agentrouter"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.text()).toContain('确认删除 Profile「agentrouter」')
+    await wrapper.findAll('button').find((btn) => btn.text() === '确认删除')!.trigger('click')
+    await flushPromises()
+
+    expect(commands.deleteCliProfile).toHaveBeenCalledWith('agentrouter', connectionCatalog.fingerprints)
+    expect(wrapper.text()).toContain('已删除 Profile「agentrouter」')
     wrapper.unmount()
   })
 })

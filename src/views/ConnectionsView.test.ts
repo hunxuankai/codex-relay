@@ -141,4 +141,24 @@ describe('连接档案创建', () => {
     expect(keyValue(wrapper)).toBe('')
     expect(commands.createConnectionProfile).not.toHaveBeenCalled()
   })
+
+  it('档案卡片点击“创建 CLI Profiles”会发出对应连接档案 ID 以便直达创建弹窗', async () => {
+    commands.listConnectionProfiles.mockResolvedValue({
+      profiles: [{
+        id: 'conn-1',
+        name: '共享档案',
+        revision: 1,
+        baseUrls: [{ id: 'u1', name: '主地址', url: 'https://shared.example.test/v1' }],
+        apiKeys: [{ id: 'k1', name: '主密钥' }],
+      }],
+      globalBindings: {},
+      cliBindings: {},
+      fingerprints: { config: missing, auth: missing, providers: missing, preferences: missing },
+    })
+    const wrapper = mount(ConnectionsView, { global: { stubs: { teleport: true } } })
+    await flushPromises()
+    await wrapper.get('[aria-label="从 共享档案 创建 CLI Profiles"]').trigger('click')
+    expect(wrapper.emitted('createCliProfiles')).toEqual([['conn-1']])
+    wrapper.unmount()
+  })
 })

@@ -4,7 +4,7 @@ use crate::models::connection::*;
 use crate::models::provider::{
     ProviderApiKeyManagementEntry, ProviderApiKeyManagementState, ProviderApiKeyStatus,
 };
-use crate::services::connection_state::{ConnectionState, persist};
+use crate::services::connection_state::{ConnectionState, PersistTargets, persist};
 use crate::services::connection_store::invalid_connection;
 use crate::services::provider_preference_service::{NamedBaseUrl, normalize_named_base_urls};
 use crate::services::provider_secret_service::{
@@ -405,6 +405,253 @@ impl ConnectionService {
             .await
     }
 
+    pub async fn create_cli_profiles(
+        &self,
+        input: CreateCliProfilesInput,
+    ) -> Result<ConnectionList, AppError> {
+        let before = ConnectionState::load(self.providers.paths())?;
+        if input.expected_files != before.fingerprints {
+            return Err(AppError::new(
+                "EXTERNAL_MODIFICATION_CONFLICT",
+                "关联配置或凭据已变化，请刷新后核对再保存。",
+                "connection baseline conflict",
+            ));
+        }
+        if input.entries.is_empty() || input.entries.len() > 64 {
+            return Err(invalid_connection());
+        }
+        let catalog = super::cli_profile_catalog::CliProfileCatalog::read(self.providers.paths())?;
+        let mut next = before.clone();
+        let mut seen_names = std::collections::BTreeSet::new();
+        let mut created_names = Vec::with_capacity(input.entries.len());
+        let mut explicit_models = std::collections::BTreeMap::new();
+
+        for entry in input.entries {
+            let name = entry.profile_name.trim().to_owned();
+            if !super::cli_profile_catalog::valid_profile_name(&name) {
+                return Err(AppError::new(
+                    "INVALID_CLI_PROFILE_NAME",
+                    "Profile 名称仅支持字母、数字、- 和 _，且不超过 240 个字符。",
+                    "invalid cli profile name",
+                ));
+            }
+            if !seen_names.insert(name.to_ascii_lowercase()) {
+                return Err(AppError::new(
+                    "CLI_PROFILE_NAME_CONFLICT",
+                    format!("Profile「{name}」与本批次其他条目重名，请使用不同名称。"),
+                    "duplicate cli profile name in batch",
+                ));
+            }
+            if let Some(model) = entry
+                .model
+                .as_deref()
+                .map(str::trim)
+                .filter(|m| !m.is_empty())
+            {
+                if !crate::infrastructure::model_http::valid_model_id(model) {
+                    return Err(AppError::new(
+                        "INVALID_MODEL_ID",
+                        format!("Profile「{name}」的默认模型名称格式无效，请检查后重试。"),
+                        "invalid model id for cli profile",
+                    ));
+                }
+                explicit_models.insert(name.clone(), model.to_owned());
+            }
+            let existing = super::transaction_service::coordinated::read_profile(
+                self.providers.paths(),
+                &name,
+            )?;
+            if let Some(matched) = before
+                .preferences
+                .connections
+                .cli_bindings
+                .keys()
+                .find(|saved| saved.eq_ignore_ascii_case(&name) && saved.as_str() != name.as_str())
+            {
+                return Err(AppError::new(
+                    "CLI_PROFILE_NAME_CONFLICT",
+                    format!(
+                        "Profile「{name}」与已有受管 Profile「{matched}」仅大小写不同，请使用原名称「{matched}」并勾选覆盖，或改用新名称。"
+                    ),
+                    "cli profile name differs only by ASCII case from managed binding",
+                ));
+            }
+            if let Some(matched) = catalog
+                .profiles
+                .iter()
+                .find(|profile| profile.name.eq_ignore_ascii_case(&name) && profile.name != name)
+                .map(|profile| profile.name.as_str())
+            {
+                return Err(AppError::new(
+                    "CLI_PROFILE_NAME_CONFLICT",
+                    format!(
+                        "Profile「{name}」与目录中已有 Profile「{matched}」仅大小写不同，请使用原名称「{matched}」并勾选覆盖，或改用新名称。"
+                    ),
+                    "cli profile name differs only by ASCII case from existing file",
+                ));
+            }
+            if existing.is_some() && !entry.overwrite_existing {
+                return Err(AppError::new(
+                    "CLI_PROFILE_NAME_CONFLICT",
+                    format!("Profile「{name}」已存在，请改名或勾选“确认覆盖已有 Profile”。"),
+                    "cli profile exists without overwrite confirmation",
+                ));
+            }
+            let previous = existing
+                .as_ref()
+                .and_then(|_| before.preferences.connections.cli_bindings.get(&name));
+            let auth_mode = entry
+                .auth_mode
+                .or(previous.and_then(|binding| binding.auth_mode))
+                .unwrap_or(crate::models::cli_profile::ProfileAuthMode::BearerToken);
+            let binding = ConnectionBinding {
+                connection_id: input.connection_id.clone(),
+                base_url_id: input.base_url_id.clone(),
+                api_key_id: entry.api_key_id,
+                auth_mode: Some(auth_mode),
+                variable: previous
+                    .filter(|binding| binding.auth_mode == Some(auth_mode))
+                    .and_then(|binding| binding.variable.clone()),
+                profile_sha256: previous.and_then(|binding| binding.profile_sha256.clone()),
+            };
+            next.resolve(&binding)?;
+            next.preferences
+                .connections
+                .cli_bindings
+                .insert(name.clone(), binding);
+            created_names.push(name);
+        }
+
+        self.commit_with_models(
+            &before,
+            next,
+            input.expected_files,
+            &created_names,
+            None,
+            &explicit_models,
+        )
+        .await
+    }
+
+    pub async fn delete_cli_profile(
+        &self,
+        profile_name: &str,
+        expected: crate::infrastructure::file_fingerprint::FileSetFingerprint,
+    ) -> Result<ConnectionList, AppError> {
+        if !super::cli_profile_catalog::valid_profile_name(profile_name) {
+            return Err(AppError::new(
+                "UNSAFE_PROFILE_PATH",
+                "Profile 名称、路径或文件状态不安全，尚未删除。",
+                "unsafe cli profile name for deletion",
+            ));
+        }
+        let before = ConnectionState::load(self.providers.paths())?;
+        if expected != before.fingerprints {
+            return Err(AppError::new(
+                "EXTERNAL_MODIFICATION_CONFLICT",
+                "关联配置或凭据已变化，请刷新后核对再删除。",
+                "connection baseline conflict before cli profile delete",
+            ));
+        }
+        let original = super::transaction_service::coordinated::read_profile(
+            self.providers.paths(),
+            profile_name,
+        )?;
+        let had_binding = before
+            .preferences
+            .connections
+            .cli_bindings
+            .contains_key(profile_name);
+        let had_group = before
+            .preferences
+            .connections
+            .model_groups
+            .contains_key(profile_name);
+        if original.is_none() && !had_binding && !had_group {
+            return Err(AppError::new(
+                "CLI_PROFILE_NOT_FOUND",
+                format!("未找到 Profile「{profile_name}」，可能已被删除，请刷新列表。"),
+                "cli profile not found",
+            ));
+        }
+
+        let mut next = before.clone();
+        next.preferences
+            .connections
+            .cli_bindings
+            .remove(profile_name);
+        next.preferences
+            .connections
+            .model_groups
+            .remove(profile_name);
+
+        let changes = if had_binding || had_group {
+            for id in next.preferences.connections.global_bindings.keys() {
+                next.secrets.providers.remove(id);
+                if let Some(private) = next.preferences.providers.get_mut(id) {
+                    private.base_urls.clear();
+                }
+            }
+            super::transaction_service::FileChanges {
+                config: super::transaction_service::FileChange::Unchanged,
+                auth: super::transaction_service::FileChange::Unchanged,
+                providers: super::transaction_service::FileChange::Write(
+                    super::provider_secret_service::serialize_store(&next.secrets)?,
+                ),
+                preferences: super::transaction_service::FileChange::Write(
+                    super::provider_preference_service::serialize_store(&next.preferences)?,
+                ),
+            }
+        } else {
+            super::transaction_service::FileChanges {
+                config: super::transaction_service::FileChange::Unchanged,
+                auth: super::transaction_service::FileChange::Unchanged,
+                providers: super::transaction_service::FileChange::Unchanged,
+                preferences: super::transaction_service::FileChange::Unchanged,
+            }
+        };
+
+        let profiles = if original.is_some() {
+            vec![super::transaction_service::coordinated::ProfileFileChange {
+                name: profile_name.to_owned(),
+                expected: original,
+                replacement: None,
+            }]
+        } else {
+            Vec::new()
+        };
+        let target_name = profile_name.to_owned();
+        self.providers
+            .transaction_service
+            .execute_coordinated(
+                super::transaction_service::coordinated::CoordinatedRequest {
+                    files: super::transaction_service::TransactionRequest {
+                        operation: crate::models::transaction::TransactionOperation::UpdateProvider,
+                        provider_id: None,
+                        expected_files: Some(expected),
+                        changes,
+                    },
+                    profiles,
+                    environment: Vec::new(),
+                },
+                None,
+                move |paths| {
+                    if super::transaction_service::coordinated::read_profile(paths, &target_name)?
+                        .is_some()
+                    {
+                        return Err(AppError::new(
+                            "EXTERNAL_MODIFICATION_CONFLICT",
+                            "未能确认 Profile 文件已删除，请刷新后核对。",
+                            "deleted cli profile still exists",
+                        ));
+                    }
+                    Ok(())
+                },
+            )
+            .await?;
+        self.list()
+    }
+
     pub async fn delete(
         &self,
         connection_id: &str,
@@ -453,14 +700,37 @@ impl ConnectionService {
         new_cli: &[String],
         global_target: Option<&str>,
     ) -> Result<ConnectionList, AppError> {
+        self.commit_with_models(
+            before,
+            next,
+            expected,
+            new_cli,
+            global_target,
+            &std::collections::BTreeMap::new(),
+        )
+        .await
+    }
+
+    pub(crate) async fn commit_with_models(
+        &self,
+        before: &ConnectionState,
+        next: ConnectionState,
+        expected: crate::infrastructure::file_fingerprint::FileSetFingerprint,
+        new_cli: &[String],
+        global_target: Option<&str>,
+        explicit_models: &std::collections::BTreeMap<String, String>,
+    ) -> Result<ConnectionList, AppError> {
         persist(
             &self.providers.transaction_service,
             &*self.environment,
             before,
             next,
             expected,
-            new_cli,
-            global_target,
+            PersistTargets {
+                new_cli,
+                global_target,
+                explicit_models,
+            },
         )
         .await?;
         self.list()

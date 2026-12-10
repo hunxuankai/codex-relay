@@ -140,7 +140,7 @@ export function installPreviewMock(rawScenario: string, rawTheme?: string | null
           },
         ]
 
-  const connections: ConnectionList = {
+  let connections: ConnectionList = {
     profiles:
       scenario === 'empty'
         ? []
@@ -242,7 +242,7 @@ export function installPreviewMock(rawScenario: string, rawTheme?: string | null
     fingerprints: makeFingerprints(),
   }
 
-  const cliProfiles: CliProfileList = {
+  let cliProfiles: CliProfileList = {
     codexHome: 'D:\\CodexRelay-Preview\\codex',
     pendingWrite: scenario === 'error',
     profiles:
@@ -544,6 +544,73 @@ export function installPreviewMock(rawScenario: string, rawTheme?: string | null
         }
         case 'list_connection_profiles':
           return ok({ ...connections, fingerprints: makeFingerprints() })
+        case 'create_cli_profiles': {
+          const input = args?.input as {
+            connectionId: string
+            baseUrlId: string
+            entries: Array<{ profileName: string; apiKeyId: string; authMode?: 'bearerToken' | 'envKey' }>
+          }
+          const profile = connections.profiles.find((item) => item.id === input.connectionId)
+          const url = profile?.baseUrls.find((item) => item.id === input.baseUrlId)
+          const host = url ? new URL(url.url).host : 'example.test'
+          const nextBindings = { ...connections.cliBindings }
+          let nextList = [...cliProfiles.profiles]
+          for (const entry of input.entries) {
+            const authMode = entry.authMode ?? 'bearerToken'
+            const keyName = profile?.apiKeys.find((item) => item.id === entry.apiKeyId)?.name ?? null
+            nextBindings[entry.profileName] = {
+              authMode,
+              connectionId: input.connectionId,
+              baseUrlId: input.baseUrlId,
+              apiKeyId: entry.apiKeyId,
+            }
+            const generated = {
+              name: entry.profileName,
+              command: entry.profileName.startsWith('-') ? `codex --profile=${entry.profileName}` : `codex -p ${entry.profileName}`,
+              providerId: `relay-${entry.profileName}`,
+              host,
+              variable: authMode === 'envKey' ? `RELAY_PROFILE_${entry.profileName.toUpperCase()}_API_KEY` : null,
+              inheritsDefault: false,
+              problem: null,
+              keyStatus: authMode === 'envKey'
+                ? {
+                    authMode: 'envKey' as const,
+                    presence: 'set' as const,
+                    matchedKeyName: keyName,
+                    inherited: false,
+                    shadowedToken: false,
+                    user: 'set' as const,
+                    relayProcess: 'unavailable' as const,
+                    matchedUserKeyName: keyName,
+                    restriction: 'connectionManaged' as const,
+                    sharedWith: [],
+                  }
+                : {
+                    authMode: 'bearerToken' as const,
+                    presence: 'set' as const,
+                    matchedKeyName: keyName,
+                    inherited: false,
+                    shadowedToken: false,
+                    restriction: 'connectionManaged' as const,
+                    sharedWith: [],
+                  },
+            }
+            nextList = [...nextList.filter((item) => item.name !== entry.profileName), generated]
+          }
+          revision += 1
+          connections = { ...connections, cliBindings: nextBindings, fingerprints: makeFingerprints() }
+          cliProfiles = { ...cliProfiles, profiles: nextList }
+          return ok(connections)
+        }
+        case 'delete_cli_profile': {
+          const targetName = String(args?.profileName ?? '')
+          const nextBindings = { ...connections.cliBindings }
+          delete nextBindings[targetName]
+          revision += 1
+          connections = { ...connections, cliBindings: nextBindings, fingerprints: makeFingerprints() }
+          cliProfiles = { ...cliProfiles, profiles: cliProfiles.profiles.filter((item) => item.name !== targetName) }
+          return ok(connections)
+        }
         case 'list_cli_profiles':
           return ok(cliProfiles)
         case 'list_cli_model_groups':

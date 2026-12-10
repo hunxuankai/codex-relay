@@ -147,6 +147,55 @@ pub async fn bind_cli_connection(
 }
 
 #[tauri::command]
+pub async fn create_cli_profiles(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, AppState>,
+    input: CreateCliProfilesInput,
+) -> Result<CommandResult<ConnectionList>, InvokeError> {
+    let guard = match state.begin_application_write() {
+        Ok(guard) => guard,
+        Err(error) => return Ok(CommandResult::failure(&error)),
+    };
+    let result = command_result(
+        state
+            .provider_service
+            .connection_service()
+            .create_cli_profiles(input)
+            .await,
+    );
+    drop(guard);
+    if result.success {
+        crate::tray::after_provider_mutation(&app, "CLI Profiles 已创建。", false);
+    }
+    Ok(result)
+}
+
+#[tauri::command]
+pub async fn delete_cli_profile(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, AppState>,
+    profile_name: String,
+    expected_files: FileSetFingerprint,
+) -> Result<CommandResult<ConnectionList>, InvokeError> {
+    let guard = match state.begin_application_write() {
+        Ok(guard) => guard,
+        Err(error) => return Ok(CommandResult::failure(&error)),
+    };
+    let result = command_result(
+        state
+            .provider_service
+            .connection_service()
+            .delete_cli_profile(&profile_name, expected_files)
+            .await,
+    );
+    drop(guard);
+    if result.success {
+        crate::tray::after_provider_mutation(&app, "CLI Profile 已删除。", false);
+    }
+    Ok(result)
+}
+
+#[tauri::command]
 pub async fn delete_connection_profile(
     app: tauri::AppHandle,
     state: tauri::State<'_, AppState>,

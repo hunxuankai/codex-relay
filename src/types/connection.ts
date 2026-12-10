@@ -55,3 +55,18 @@ export interface SaveConnectionKeysInput {
   entries: ProviderApiKeyDraft[]
   expectedFiles: FileSetFingerprint
 }
+
+export interface CreateCliProfileEntry {
+  profileName: string
+  apiKeyId: string
+  authMode?: ProfileAuthMode
+  model?: string
+  overwriteExisting: boolean
+}
+
+export interface CreateCliProfilesInput {
+  connectionId: string
+  baseUrlId: string
+  entries: CreateCliProfileEntry[]
+  expectedFiles: FileSetFingerprint
+}

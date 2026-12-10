@@ -85,6 +85,8 @@ pub fn run() {
             commands::connection_commands::save_connection_api_keys,
             commands::connection_commands::bind_global_connection,
             commands::connection_commands::bind_cli_connection,
+            commands::connection_commands::create_cli_profiles,
+            commands::connection_commands::delete_cli_profile,
             commands::connection_commands::delete_connection_profile,
             commands::cli_profile_commands::list_cli_profiles,
             commands::cli_profile_commands::prepare_profile_key_edit,

@@ -6,8 +6,7 @@ import SavedModelGroupCard from './SavedModelGroupCard.vue'
 import { useConnections } from '../../composables/useConnections'
 import { useModelGroups } from '../../composables/useModelGroups'
 import type { ModelGroupChoice, ModelResultStatus, ProfileNameStatus } from '../../types/modelGroups'
-
-const PROFILE_NAME_PATTERN = /^[A-Za-z0-9_-]{1,240}$/
+import { PROFILE_NAME_PATTERN, suggestCliProfileName } from '../../utils/cliProfileNaming'
 
 const props = withDefaults(
   defineProps<{
@@ -26,7 +25,7 @@ const groups = useModelGroups()
 const connectionId = shallowRef('')
 const urlId = shallowRef('')
 const useProxy = shallowRef(false)
-const drafts = shallowRef<Record<string, ModelGroupChoice>>({})
+const drafts = shallowRef<Record<string, ModelGroupChoice[]>>({})
 
 const profile = computed(() =>
   sources.catalog.value?.profiles.find((item) => item.id === connectionId.value),
@@ -34,11 +33,9 @@ const profile = computed(() =>
 const locked = computed(() => groups.busy.value || Boolean(groups.batch.value?.running))
 const choices = computed(
   () =>
-    groups.batch.value?.groups
-      .map((group) => drafts.value[group.id])
-      .filter((choice): choice is ModelGroupChoice => Boolean(choice)) ?? [],
+    groups.batch.value?.groups.flatMap((group) => drafts.value[group.id] ?? []) ?? [],
 )
-const nameStatuses = computed<Record<string, ProfileNameStatus>>(() => {
+const nameStatuses = computed<Record<string, ProfileNameStatus[]>>(() => {
   const savedExact = new Set(groups.saved.value.map((item) => item.profileName))
   const savedLower = new Map<string, string>()
   for (const item of groups.saved.value) {
@@ -50,36 +47,21 @@ const nameStatuses = computed<Record<string, ProfileNameStatus>>(() => {
     const key = choice.profileName.toLowerCase()
     if (key) batchCounts.set(key, (batchCounts.get(key) ?? 0) + 1)
   }
-  const result: Record<string, ProfileNameStatus> = {}
-  for (const choice of choices.value) {
-    const name = choice.profileName
-    if (!name) {
-      result[choice.groupId] = { kind: 'empty' }
-      continue
-    }
-    if (!PROFILE_NAME_PATTERN.test(name)) {
-      result[choice.groupId] = { kind: 'invalid' }
-      continue
-    }
-    const lower = name.toLowerCase()
-    if ((batchCounts.get(lower) ?? 0) > 1) {
-      result[choice.groupId] = { kind: 'duplicate' }
-      continue
-    }
-    if (savedExact.has(name)) {
-      result[choice.groupId] = { kind: 'managed' }
-      continue
-    }
-    const matchedName = savedLower.get(lower)
-    if (matchedName) {
-      result[choice.groupId] = { kind: 'caseMismatch', matchedName }
-      continue
-    }
-    if (existingLower.has(lower)) {
-      result[choice.groupId] = { kind: 'unmanaged' }
-      continue
-    }
-    result[choice.groupId] = { kind: 'new' }
+  const result: Record<string, ProfileNameStatus[]> = {}
+  for (const group of groups.batch.value?.groups ?? []) {
+    const groupDrafts = drafts.value[group.id] ?? []
+    result[group.id] = groupDrafts.map((choice): ProfileNameStatus => {
+      const name = choice.profileName
+      if (!name) return { kind: 'empty' }
+      if (!PROFILE_NAME_PATTERN.test(name)) return { kind: 'invalid' }
+      const lower = name.toLowerCase()
+      if ((batchCounts.get(lower) ?? 0) > 1) return { kind: 'duplicate' }
+      if (savedExact.has(name)) return { kind: 'managed' }
+      const matchedName = savedLower.get(lower)
+      if (matchedName) return { kind: 'caseMismatch', matchedName }
+      if (existingLower.has(lower)) return { kind: 'unmanaged' }
+      return { kind: 'new' }
+    })
   }
   return result
 })
@@ -87,21 +69,31 @@ const applyDisabledReason = computed(() => {
   if (locked.value) return '正在执行模型获取或应用操作'
   if (groups.batch.value?.stale) return '本次结果已过期，请重新获取'
   if (!choices.value.length) return '本次没有可应用的模型组'
-  for (const choice of choices.value) {
-    const status = nameStatuses.value[choice.groupId]
-    if (!choice.profileName) return '请为每个模型组填写 Profile 名称'
-    if (status?.kind === 'invalid') return `Profile「${choice.profileName}」名称格式不合法，仅支持字母、数字、- 和 _`
-    if (status?.kind === 'duplicate') return `Profile「${choice.profileName}」与本批次其他分组重名，请修改后再应用`
-    if (status?.kind === 'caseMismatch') {
-      return `Profile「${choice.profileName}」与已有受管分组「${status.matchedName}」仅大小写不同，请改用原名称或新名称`
+  for (const group of groups.batch.value?.groups ?? []) {
+    const groupDrafts = drafts.value[group.id] ?? []
+    const statuses = nameStatuses.value[group.id] ?? []
+    const seenKeys = new Set<string>()
+    for (let index = 0; index < groupDrafts.length; index += 1) {
+      const choice = groupDrafts[index]!
+      const status = statuses[index]
+      if (!choice.profileName) return '请为每个模型组填写 Profile 名称'
+      if (status?.kind === 'invalid') return `Profile「${choice.profileName}」名称格式不合法，仅支持字母、数字、- 和 _`
+      if (status?.kind === 'duplicate') return `Profile「${choice.profileName}」与本批次其他分组重名，请修改后再应用`
+      if (status?.kind === 'caseMismatch') {
+        return `Profile「${choice.profileName}」与已有受管分组「${status.matchedName}」仅大小写不同，请改用原名称或新名称`
+      }
+      if (status?.kind === 'unmanaged') {
+        return `Profile「${choice.profileName}」在配置目录中已有非模型分组受管文件，请改名后再应用`
+      }
+      if (status?.kind === 'managed' && !choice.reuseExisting) {
+        return `Profile「${choice.profileName}」是已有受管模型分组，请勾选该组的“确认更新已有受管 Profile”或改名`
+      }
+      if (!choice.keyId || !choice.model) return '请为每个模型组选择 Key 和初始模型'
+      if (seenKeys.has(choice.keyId)) {
+        return `同一模型组内不能重复选择同一把 Key，请为每项选择不同 Key`
+      }
+      seenKeys.add(choice.keyId)
     }
-    if (status?.kind === 'unmanaged') {
-      return `Profile「${choice.profileName}」在配置目录中已有非模型分组受管文件，请改名后再应用`
-    }
-    if (status?.kind === 'managed' && !choice.reuseExisting) {
-      return `Profile「${choice.profileName}」是已有受管模型分组，请勾选该组的“确认更新已有受管 Profile”或改名`
-    }
-    if (!choice.keyId || !choice.model) return '请为每个模型组选择 Key 和初始模型'
   }
   return undefined
 })
@@ -143,7 +135,7 @@ watch(
   () => groups.batch.value,
   (batch) => {
     if (!batch || batch.running || batch.stale) return
-    const next: Record<string, ModelGroupChoice> = {}
+    const next: Record<string, ModelGroupChoice[]> = {}
     for (const group of batch.groups) {
       const matched = groups.saved.value.find(
         (saved) =>
@@ -151,23 +143,82 @@ watch(
           saved.baseUrlId === batch.baseUrlId &&
           JSON.stringify(saved.models) === JSON.stringify(group.models),
       )
-      next[group.id] = drafts.value[group.id] ?? {
-        groupId: group.id,
-        profileName:
-          matched?.profileName ??
-          `relay-${batch.connectionId.slice(0, 6)}-${batch.baseUrlId.slice(0, 6)}-${group.id.slice(0, 8)}`,
-        keyId: '',
-        model: '',
-        reuseExisting: false,
-        authMode: matched?.authMode ?? 'bearerToken',
-      }
+      next[group.id] = drafts.value[group.id] ?? [
+        {
+          groupId: group.id,
+          profileName:
+            matched?.profileName ??
+            `relay-${batch.connectionId.slice(0, 6)}-${batch.baseUrlId.slice(0, 6)}-${group.id.slice(0, 8)}`,
+          keyId: '',
+          model: '',
+          reuseExisting: false,
+          authMode: matched?.authMode ?? 'bearerToken',
+        },
+      ]
     }
     drafts.value = next
   },
 )
 
-function updateDraft(draft: ModelGroupChoice) {
-  drafts.value = { ...drafts.value, [draft.groupId]: draft }
+function updateGroupDrafts(groupId: string, nextDrafts: ModelGroupChoice[]) {
+  drafts.value = { ...drafts.value, [groupId]: nextDrafts }
+}
+
+function expandGroupKeys(groupId: string) {
+  const batch = groups.batch.value
+  const group = batch?.groups.find((item) => item.id === groupId)
+  if (!batch || !group) return
+  const existingRows = drafts.value[groupId] ?? []
+  const baseModel = existingRows.find((row) => row.model)?.model || group.models[0] || ''
+  const baseAuthMode = existingRows[0]?.authMode ?? 'bearerToken'
+  const usedLower = new Set<string>(props.existingProfileNames.map((name) => name.toLowerCase()))
+  for (const [otherGroupId, rows] of Object.entries(drafts.value)) {
+    if (otherGroupId === groupId) continue
+    for (const row of rows) {
+      if (row.profileName) usedLower.add(row.profileName.toLowerCase())
+    }
+  }
+  const connName = profile.value?.name ?? batch.connectionId
+  const keyMap = new Map((profile.value?.apiKeys ?? []).map((key) => [key.id, key.name]))
+  const cliBindings = sources.catalog.value?.cliBindings ?? {}
+  const expanded: ModelGroupChoice[] = group.keyIds.map((keyId, index) => {
+    const existingForKey = existingRows.find((row) => row.keyId === keyId)
+    if (existingForKey) {
+      if (existingForKey.profileName) usedLower.add(existingForKey.profileName.toLowerCase())
+      return {
+        ...existingForKey,
+        model: existingForKey.model || baseModel,
+      }
+    }
+    const savedForKey = groups.saved.value.find(
+      (saved) =>
+        saved.connectionId === batch.connectionId &&
+        saved.baseUrlId === batch.baseUrlId &&
+        JSON.stringify(saved.models) === JSON.stringify(group.models) &&
+        cliBindings[saved.profileName]?.apiKeyId === keyId,
+    )
+    const suggestedName = savedForKey
+      ? savedForKey.profileName
+      : suggestCliProfileName(connName, batch.connectionId, keyMap.get(keyId) ?? `k${index + 1}`, index, usedLower)
+    if (savedForKey) usedLower.add(savedForKey.profileName.toLowerCase())
+    return {
+      groupId,
+      profileName: suggestedName,
+      keyId,
+      model: savedForKey?.initialModel && group.models.includes(savedForKey.initialModel)
+        ? savedForKey.initialModel
+        : baseModel,
+      reuseExisting: false,
+      authMode: savedForKey?.authMode ?? baseAuthMode,
+    }
+  })
+  drafts.value = { ...drafts.value, [groupId]: expanded }
+}
+
+function collapseGroupSingle(groupId: string) {
+  const current = drafts.value[groupId]
+  if (!current?.length) return
+  drafts.value = { ...drafts.value, [groupId]: [current[0]!] }
 }
 
 function start(retry = false) {
@@ -182,10 +233,18 @@ function start(retry = false) {
 
 async function apply() {
   if (!canApply.value) return
-  const payload = choices.value.map((choice) => ({
-    ...choice,
-    reuseExisting: nameStatuses.value[choice.groupId]?.kind === 'managed' ? choice.reuseExisting : false,
-  }))
+  const payload: ModelGroupChoice[] = []
+  for (const group of groups.batch.value?.groups ?? []) {
+    const groupDrafts = drafts.value[group.id] ?? []
+    const statuses = nameStatuses.value[group.id] ?? []
+    for (let index = 0; index < groupDrafts.length; index += 1) {
+      const choice = groupDrafts[index]!
+      payload.push({
+        ...choice,
+        reuseExisting: statuses[index]?.kind === 'managed' ? choice.reuseExisting : false,
+      })
+    }
+  }
   if (await groups.apply(payload)) {
     drafts.value = {}
     emit('applied')
@@ -321,13 +380,16 @@ onMounted(refresh)
       <template v-if="!groups.batch.value.running && !groups.batch.value.stale">
         <template v-for="group in groups.batch.value.groups" :key="group.id">
           <ModelGroupCard
-            v-if="drafts[group.id]"
+            v-if="drafts[group.id]?.length"
+            :group-id="group.id"
             :models="group.models"
             :keys="profile?.apiKeys.filter((key) => group.keyIds.includes(key.id)) ?? []"
-            :draft="drafts[group.id]!"
-            :name-status="nameStatuses[group.id]"
+            :drafts="drafts[group.id]!"
+            :name-statuses="nameStatuses[group.id]"
             :busy="groups.busy.value"
-            @change="updateDraft"
+            @change="updateGroupDrafts"
+            @expand-keys="expandGroupKeys"
+            @collapse-single="collapseGroupSingle"
           />
         </template>
         <p v-if="!groups.batch.value.groups.length" class="help">

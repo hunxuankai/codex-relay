@@ -1,15 +1,35 @@
 <script setup lang="ts">
-import { computed, onMounted, shallowRef } from 'vue'
+import { computed, onMounted, shallowRef, watch } from 'vue'
 import { ElAlert, ElButton, ElEmpty, ElSegmented } from 'element-plus'
+import AppIcon from '../components/AppIcon.vue'
 import AppNotification from '../components/AppNotification.vue'
 import CliProfileList from '../components/CliProfileList.vue'
+import ConfirmDialog from '../components/ConfirmDialog.vue'
 import ProfileKeyDialog from '../components/ProfileKeyDialog.vue'
+import CliProfileCreateDialog from '../components/connections/CliProfileCreateDialog.vue'
 import ConnectionBindingPanel from '../components/connections/ConnectionBindingPanel.vue'
 import ModelDiscoveryPanel from '../components/connections/ModelDiscoveryPanel.vue'
 import { useCliProfiles } from '../composables/useCliProfiles'
 import { useConnections } from '../composables/useConnections'
+import * as relay from '../services/tauri'
+import type { CreateCliProfileEntry } from '../types/connection'
 
 type CliTab = 'profiles' | 'discovery'
+
+const props = withDefaults(
+  defineProps<{
+    networkProxyEnabled?: boolean
+    initialCreateConnectionId?: string | null
+  }>(),
+  {
+    networkProxyEnabled: false,
+    initialCreateConnectionId: null,
+  },
+)
+
+const emit = defineEmits<{
+  consumedCreateConnection: []
+}>()
 
 const {
   inventory,
@@ -31,20 +51,111 @@ const {
   openWindowsSettings,
 } = useCliProfiles()
 
-withDefaults(defineProps<{ networkProxyEnabled?: boolean }>(), { networkProxyEnabled: false })
-
 const connections = useConnections()
 const activeTab = shallowRef<CliTab>('profiles')
+const createOpen = shallowRef(false)
+const createConnectionId = shallowRef<string | null>(null)
+const createAttempted = shallowRef(false)
+const deleteTarget = shallowRef<string | null>(null)
+const localSuccess = shallowRef<{ message: string; id: number } | null>(null)
+let localSuccessId = 0
+
+const totalBusy = computed(() => busy.value || connections.busy.value)
 const profileCount = computed(() => inventory.value?.profiles.length ?? 0)
+const existingProfileNames = computed(() => inventory.value?.profiles.map((item) => item.name) ?? [])
 const tabOptions = computed(() => [
   { label: `已配置 Profiles (${profileCount.value})`, value: 'profiles' },
   { label: '模型发现与批量分组', value: 'discovery' },
 ])
+const displayedSuccess = computed(() => {
+  if (localSuccess.value && (!success.value || localSuccess.value.id >= success.value.id)) {
+    return localSuccess.value
+  }
+  return success.value
+})
+const displayedError = computed(() =>
+  actionError.value ?? (createOpen.value && createAttempted.value ? null : connections.error.value),
+)
+
+function notifyLocalSuccess(message: string) {
+  localSuccessId = Math.max(localSuccessId, success.value?.id ?? 0) + 1
+  localSuccess.value = { message, id: localSuccessId }
+}
+
+function openCreateDialog(connectionId: string | null = null) {
+  activeTab.value = 'profiles'
+  createConnectionId.value = connectionId
+  createAttempted.value = false
+  createOpen.value = true
+}
+
+function closeCreateDialog() {
+  if (connections.busy.value) return
+  createOpen.value = false
+  createConnectionId.value = null
+  createAttempted.value = false
+}
+
+async function handleCreateSubmit(payload: {
+  connectionId: string
+  baseUrlId: string
+  entries: CreateCliProfileEntry[]
+}) {
+  createAttempted.value = true
+  const created = await connections.mutate((current) =>
+    relay.createCliProfiles({
+      connectionId: payload.connectionId,
+      baseUrlId: payload.baseUrlId,
+      entries: payload.entries,
+      expectedFiles: current.fingerprints,
+    }),
+  )
+  if (!created) return
+  closeCreateDialog()
+  await refresh()
+  const names = payload.entries.map((item) => item.profileName).join('、')
+  const hasEnv = payload.entries.some((item) => item.authMode === 'envKey')
+  notifyLocalSuccess(
+    hasEnv
+      ? `已创建 ${payload.entries.length} 个 CLI Profile（${names}）。使用环境变量的入口需刷新终端环境后生效。`
+      : `已创建 ${payload.entries.length} 个 CLI Profile（${names}），可在不同终端分别运行对应启动命令。`,
+  )
+}
+
+function requestDelete(profileName: string) {
+  if (totalBusy.value) return
+  deleteTarget.value = profileName
+}
+
+async function confirmDelete() {
+  const target = deleteTarget.value
+  if (!target) return
+  const deleted = await connections.mutate((current) =>
+    relay.deleteCliProfile(target, current.fingerprints),
+  )
+  if (!deleted) {
+    deleteTarget.value = null
+    return
+  }
+  deleteTarget.value = null
+  await refresh()
+  notifyLocalSuccess(`已删除 Profile「${target}」（删除前已创建备份，可随时从备份恢复）。`)
+}
 
 function refreshAll() {
   void refresh()
   void connections.refresh()
 }
+
+watch(
+  () => props.initialCreateConnectionId,
+  (connectionId) => {
+    if (!connectionId) return
+    openCreateDialog(connectionId)
+    emit('consumedCreateConnection')
+  },
+  { immediate: true },
+)
 
 onMounted(refreshAll)
 </script>
@@ -57,10 +168,22 @@ onMounted(refreshAll)
         <p>管理独立 <code>*.config.toml</code> 启动配置、认证方式与模型分组，不影响全局配置。</p>
       </div>
       <div class="profiles-page-actions">
+        <ElButton
+          size="small"
+          type="primary"
+          native-type="button"
+          :disabled="totalBusy"
+          @click="openCreateDialog()"
+        >
+          <span class="btn-inner">
+            <AppIcon name="plus" :size="14" />
+            <span>新建 CLI Profiles</span>
+          </span>
+        </ElButton>
         <ElButton size="small" native-type="button" aria-label="打开 Windows 环境变量" @click="openWindowsSettings">
           Windows 环境变量
         </ElButton>
-        <ElButton size="small" native-type="button" :loading="loading" :disabled="busy" @click="refreshAll">
+        <ElButton size="small" native-type="button" :loading="loading" :disabled="totalBusy" @click="refreshAll">
           刷新
         </ElButton>
       </div>
@@ -78,8 +201,8 @@ onMounted(refreshAll)
       </div>
     </div>
 
-    <AppNotification :message="success?.message ?? null" :message-id="success?.id" level="success" />
-    <AppNotification :message="actionError" level="error" />
+    <AppNotification :message="displayedSuccess?.message ?? null" :message-id="displayedSuccess?.id" level="success" />
+    <AppNotification :message="displayedError" level="error" />
     <AppNotification :message="readError" level="error" />
 
     <ElAlert
@@ -92,15 +215,16 @@ onMounted(refreshAll)
 
     <section v-if="activeTab === 'profiles'" class="tab-panel" aria-label="Profile 扫描结果" :aria-busy="loading">
       <p class="profile-help">
-        独立文件适用于 Codex CLI 0.134.0+，终端需使用同一 <code>CODEX_HOME</code>。配置内 Token 修改后在原终端重启 Codex 生效；环境变量修改后需刷新终端环境。
+        独立文件适用于 Codex CLI 0.134.0+，终端需使用同一 <code>CODEX_HOME</code>。可为同一供应商的多把 Key 分别新建独立 Profile，在不同终端同时运行 <code>codex -p &lt;name&gt;</code>。
       </p>
 
       <CliProfileList
         v-if="inventory?.profiles.length"
         :profiles="inventory.profiles"
-        :edit-blocked="busy || Boolean(readError)"
+        :edit-blocked="totalBusy || Boolean(readError)"
         @copy="copy"
         @edit="prepare"
+        @delete="requestDelete"
       >
         <template #connection="{ profile }">
           <ConnectionBindingPanel
@@ -108,7 +232,7 @@ onMounted(refreshAll)
             :auth-mode="profile.keyStatus?.authMode"
             :connections="connections"
             kind="cli"
-            :disabled="busy"
+            :disabled="totalBusy"
             @saved="refresh"
           />
         </template>
@@ -116,20 +240,48 @@ onMounted(refreshAll)
       <p v-else-if="loading" class="loading-text" role="status">正在扫描配置目录…</p>
       <div v-else-if="inventory && !readError" class="empty-wrap">
         <ElEmpty description="未找到独立的 *.config.toml Profile 文件。" :image-size="64" />
-        <ElButton type="primary" plain native-type="button" @click="activeTab = 'discovery'">
-          从连接档案发现模型并生成 Profile
-        </ElButton>
+        <div class="empty-actions">
+          <ElButton type="primary" native-type="button" :disabled="totalBusy" @click="openCreateDialog()">
+            从连接档案批量新建 Profile
+          </ElButton>
+          <ElButton type="primary" plain native-type="button" @click="activeTab = 'discovery'">
+            前往模型发现与批量分组
+          </ElButton>
+        </div>
       </div>
     </section>
 
     <section v-else class="tab-panel" aria-label="模型发现与分组工作区">
       <ModelDiscoveryPanel
         :network-proxy-enabled="networkProxyEnabled"
-        :existing-profile-names="inventory?.profiles.map((item) => item.name) ?? []"
+        :existing-profile-names="existingProfileNames"
         @applied="refreshAll"
         @refresh="refresh"
       />
     </section>
+
+    <CliProfileCreateDialog
+      :open="createOpen"
+      :profiles="connections.catalog.value?.profiles ?? []"
+      :cli-bindings="connections.catalog.value?.cliBindings ?? {}"
+      :existing-profile-names="existingProfileNames"
+      :initial-connection-id="createConnectionId"
+      :busy="connections.busy.value"
+      :error-message="createAttempted ? connections.error.value : null"
+      @submit="handleCreateSubmit"
+      @cancel="closeCreateDialog"
+    />
+
+    <ConfirmDialog
+      :open="Boolean(deleteTarget)"
+      title="删除 CLI Profile"
+      :message="`确认删除 Profile「${deleteTarget ?? ''}」（${deleteTarget ?? ''}.config.toml）及 Relay 中的关联记录？删除前将自动创建事务备份，可随时从「备份恢复」还原；不会删除连接档案中的 Key 或 Windows 环境变量。`"
+      confirm-label="确认删除"
+      tone="danger"
+      :busy="connections.busy.value"
+      @confirm="confirmDelete"
+      @cancel="deleteTarget = null"
+    />
 
     <ProfileKeyDialog
       :edit="edit"
@@ -232,5 +384,14 @@ onMounted(refreshAll)
   border: 1px dashed var(--border);
   border-radius: var(--radius-lg);
   background: var(--surface);
+}
+
+.empty-actions,
+.btn-inner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 0.4rem 0.55rem;
 }
 </style>

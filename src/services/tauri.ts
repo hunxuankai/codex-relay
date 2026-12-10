@@ -33,7 +33,14 @@ import type {
 } from '../types/provider'
 import type { Settings, SettingsState } from '../types/settings'
 import type { UpdateProgress, UpdateSession } from '../types/update'
-import type { ConnectionList, CreateConnectionInput, BindConnectionInput, SaveConnectionUrlsInput, SaveConnectionKeysInput } from '../types/connection'
+import type {
+  BindConnectionInput,
+  ConnectionList,
+  CreateCliProfilesInput,
+  CreateConnectionInput,
+  SaveConnectionKeysInput,
+  SaveConnectionUrlsInput,
+} from '../types/connection'
 import type { ModelDiscoveryBatch, ModelGroupPlan, SavedModelGroup, StartModelDiscoveryInput, PrepareModelGroupsInput } from '../types/modelGroups'
 
 export const PROVIDERS_CHANGED_EVENT = 'providers-changed'
@@ -91,6 +98,8 @@ export function saveConnectionApiKeys(input: SaveConnectionKeysInput): Promise<C
 export function getConnectionKeysForManagement(connectionId: string): Promise<ProviderApiKeyManagementState> { return call('get_connection_keys_for_management', { connectionId }) }
 export function bindGlobalConnection(input: BindConnectionInput): Promise<ConnectionList> { return call('bind_global_connection', { input }) }
 export function bindCliConnection(input: BindConnectionInput): Promise<ConnectionList> { return call('bind_cli_connection', { input }) }
+export function createCliProfiles(input: CreateCliProfilesInput): Promise<ConnectionList> { return call('create_cli_profiles', { input }) }
+export function deleteCliProfile(profileName: string, expectedFiles: FileSetFingerprint): Promise<ConnectionList> { return call('delete_cli_profile', { profileName, expectedFiles }) }
 export function deleteConnectionProfile(connectionId: string, expectedFiles: FileSetFingerprint): Promise<ConnectionList> { return call('delete_connection_profile', { connectionId, expectedFiles }) }
 
 export function listCliProfiles(): Promise<CliProfileList> {
