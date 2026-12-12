@@ -1,0 +1,32 @@
+{
+  "id": "provider-delete-binding",
+  "name": "provider-delete-binding",
+  "title": "修复 Provider 删除引用判断及错误归属",
+  "description": "排除自身连接绑定的误占用，删除错误保留在目标确认框，保护其他共享入口。",
+  "status": "in_progress",
+  "dev_type": null,
+  "scope": null,
+  "package": null,
+  "priority": "P2",
+  "creator": "kai",
+  "assignee": "kai",
+  "createdAt": "2026-12-12",
+  "completedAt": null,
+  "branch": null,
+  "base_branch": "main",
+  "worktree_path": null,
+  "commit": null,
+  "pr_url": null,
+  "subtasks": [],
+  "children": [],
+  "parent": "12-12-provider-desktop-fixes",
+  "relatedFiles": [
+    "src-tauri/crates/codex-relay-core/src/services/provider_service.rs",
+    "src-tauri/crates/codex-relay-core/tests/provider_workflow.rs",
+    "src/components/ConfirmDialog.vue",
+    "src/views/ProvidersView.vue",
+    "src/views/ProvidersView.test.ts"
+  ],
+  "notes": "",
+  "meta": {}
+}

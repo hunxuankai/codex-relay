@@ -33,6 +33,11 @@ const nsisTemplatePath = 'src-tauri/installer/custom-installer.nsi'
 const nsisTemplate = existsSync(nsisTemplatePath) ? readFileSync(nsisTemplatePath, 'utf8') : ''
 
 describe('Windows release configuration', () => {
+  it('allows HTML5 Provider reordering in the Windows main webview', () => {
+    const mainWindow = tauri.app.windows.find((window: { label: string }) => window.label === 'main')
+    expect(mainWindow?.dragDropEnabled).toBe(false)
+  })
+
   it('uses stable product, binary, icon, and NSIS per-machine metadata', () => {
     expect(tauri.productName).toBe('Codex Relay')
     expect(tauri.mainBinaryName).toBe('CodexRelay')

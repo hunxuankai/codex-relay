@@ -1,0 +1,38 @@
+{
+  "id": "provider-desktop-fixes",
+  "name": "provider-desktop-fixes",
+  "title": "修复全局配置交互与 Windows 自检体验",
+  "description": "修复用户反馈的排序、删除引用及提示位置、Windows 自检闪窗，包含集成验证与交付。",
+  "status": "in_progress",
+  "dev_type": null,
+  "scope": null,
+  "package": null,
+  "priority": "P2",
+  "creator": "kai",
+  "assignee": "kai",
+  "createdAt": "2026-12-12",
+  "completedAt": null,
+  "branch": null,
+  "base_branch": "main",
+  "worktree_path": null,
+  "commit": null,
+  "pr_url": null,
+  "subtasks": [],
+  "children": [
+    "12-12-provider-drag-sort",
+    "12-12-provider-delete-binding",
+    "12-12-self-check-console"
+  ],
+  "parent": null,
+  "relatedFiles": [
+    "src-tauri/tauri.conf.json",
+    "src/components/ProviderList.vue",
+    "src/views/ProvidersView.vue",
+    "src/components/ConfirmDialog.vue",
+    "src-tauri/crates/codex-relay-core/src/services/provider_service.rs",
+    "src-tauri/src/services/self_check_service.rs",
+    ".trellis/spec/project/desktop-provider-interactions.md"
+  ],
+  "notes": "",
+  "meta": {}
+}

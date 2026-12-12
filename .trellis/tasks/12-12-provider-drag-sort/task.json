@@ -1,0 +1,31 @@
+{
+  "id": "provider-drag-sort",
+  "name": "provider-drag-sort",
+  "title": "修复 Windows Provider 拖拽排序",
+  "description": "关闭主窗口原生拖放，恢复 Windows HTML5 Provider 手柄排序。",
+  "status": "in_progress",
+  "dev_type": null,
+  "scope": null,
+  "package": null,
+  "priority": "P2",
+  "creator": "kai",
+  "assignee": "kai",
+  "createdAt": "2026-12-12",
+  "completedAt": null,
+  "branch": null,
+  "base_branch": "main",
+  "worktree_path": null,
+  "commit": null,
+  "pr_url": null,
+  "subtasks": [],
+  "children": [],
+  "parent": "12-12-provider-desktop-fixes",
+  "relatedFiles": [
+    "src-tauri/tauri.conf.json",
+    "src/release-config.test.ts",
+    "src/components/ProviderList.test.ts",
+    "src/composables/useProviders.test.ts"
+  ],
+  "notes": "",
+  "meta": {}
+}

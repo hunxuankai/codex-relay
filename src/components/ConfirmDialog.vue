@@ -2,6 +2,7 @@
 import { nextTick, onBeforeUnmount, shallowRef, useId, useTemplateRef, watch } from 'vue'
 import { ElButton, ElDialog } from 'element-plus'
 import type { ButtonInstance } from 'element-plus'
+import AppNotification from './AppNotification.vue'
 
 const props = withDefaults(
   defineProps<{
@@ -11,8 +12,9 @@ const props = withDefaults(
     confirmLabel?: string
     tone?: 'danger' | 'neutral'
     busy?: boolean
+    errorMessage?: string | null
   }>(),
-  { confirmLabel: '确认', tone: 'danger', busy: false },
+  { confirmLabel: '确认', tone: 'danger', busy: false, errorMessage: null },
 )
 
 const emit = defineEmits<{
@@ -96,6 +98,7 @@ function handleModelValue(value: boolean) {
     @opened="scheduleCancelFocus"
   >
     <p :id="messageId" class="dialog-message">{{ message }}</p>
+    <AppNotification class="dialog-error" :message="errorMessage" level="error" />
     <template #footer>
       <div class="dialog-actions">
         <ElButton
@@ -129,6 +132,10 @@ function handleModelValue(value: boolean) {
   color: var(--text-primary);
   font-size: 0.92rem;
   line-height: 1.65;
+}
+
+.dialog-error {
+  margin-top: 0.75rem;
 }
 
 .dialog-actions {

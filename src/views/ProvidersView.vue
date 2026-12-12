@@ -18,6 +18,7 @@ import { useProviderApiKeyManager } from '../composables/useProviderApiKeyManage
 import { useProviderAvailability } from '../composables/useProviderAvailability'
 import { useProviders } from '../composables/useProviders'
 import { RelayCommandError } from '../services/tauri'
+import type { RelayUiError } from '../types/command'
 import type {
   CreateProviderInput,
   ProviderBaseUrlDraft,
@@ -53,6 +54,8 @@ const editorMode = shallowRef<'create' | 'edit' | null>(props.startCreating ? 'c
 const editingProviderId = shallowRef<string | null>(null)
 const editorSubmitted = shallowRef(false)
 const deleteProviderId = shallowRef<string | null>(null)
+const deleteSubmitted = shallowRef(false)
+const deleteError = shallowRef<RelayUiError | null>(null)
 const confirmImportCurrentKey = shallowRef(false)
 const confirmCodexTestRequest = shallowRef<{
   providerId: string
@@ -79,6 +82,14 @@ const deleteProvider = computed(
     providerState.providers.value.find((provider) => provider.id === deleteProviderId.value) ??
     null,
 )
+const detailErrorMessage = computed(() => {
+  const error = providerState.error.value
+  // 删除弹窗已处理的同一错误不再显示到其他 Provider，后续新错误仍正常显示。
+  if ((editorMode.value && editorSubmitted.value) || deleteProviderId.value || error === deleteError.value) {
+    return null
+  }
+  return error?.message ?? null
+})
 const baseUrlManagerProvider = computed(
   () => providerState.providers.value.find(
     (provider) => provider.id === baseUrlManagerProviderId.value,
@@ -136,14 +147,22 @@ async function submitEditor(input: CreateProviderInput | UpdateProviderInput) {
 }
 
 function requestDelete(providerId: string) {
+  if (interactionBusy.value) return
+  deleteSubmitted.value = false
   deleteProviderId.value = providerId
 }
 
 async function confirmDelete() {
   const providerId = deleteProviderId.value
-  if (!providerId) return
-  await providerState.remove(providerId)
-  deleteProviderId.value = null
+  if (!providerId || interactionBusy.value) return
+  deleteSubmitted.value = true
+  deleteError.value = null
+  const outcome = await providerState.remove(providerId)
+  if (outcome) {
+    deleteProviderId.value = null
+  } else {
+    deleteError.value = providerState.error.value
+  }
 }
 
 async function importCurrentKey(name: string) {
@@ -288,7 +307,7 @@ watch(apiKeyManagerProvider, (provider) => {
         level="success"
       />
       <AppNotification
-        :message="editorMode && editorSubmitted ? null : (providerState.error.value?.message ?? null)"
+        :message="detailErrorMessage"
         level="error"
       />
       <AppNotification
@@ -454,9 +473,10 @@ watch(apiKeyManagerProvider, (provider) => {
     <ConfirmDialog
       :open="Boolean(deleteProviderId)"
       title="确认删除 Provider"
-      :message="`确定删除「${deleteProvider?.name ?? ''}」吗？将从 config.toml 删除对应 Provider 配置，并从 providers.json 删除对应 API Key；其他 Provider 会保留，操作前会自动创建备份。`"
+      :message="`确定删除「${deleteProvider?.name ?? ''}」吗？将从 config.toml 删除对应 Provider，并清理 providers.json 中该 Provider 自有的密钥及关联；独立连接档案和其他 Provider 会保留，操作前会自动创建备份。`"
       confirm-label="删除"
       :busy="providerState.busy.value"
+      :error-message="deleteSubmitted ? (deleteError?.message ?? null) : null"
       @confirm="confirmDelete"
       @cancel="deleteProviderId = null"
     />

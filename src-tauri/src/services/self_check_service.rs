@@ -46,29 +46,41 @@ impl CodexCommandProbe for SystemCodexCommandProbe {
     ) -> Pin<Box<dyn Future<Output = CodexProbeResult> + Send + '_>> {
         Box::pin(async move {
             let mut command = Command::new("codex");
-            command.arg("--version").kill_on_drop(true);
-            match timeout(timeout_duration, command.output()).await {
-                Err(_) => CodexProbeResult::TimedOut,
-                Ok(Err(error)) if error.kind() == ErrorKind::NotFound => CodexProbeResult::Missing,
-                Ok(Err(error)) => CodexProbeResult::Failed(error.kind().to_string()),
-                Ok(Ok(output)) if output.status.success() => {
-                    let version = String::from_utf8_lossy(&output.stdout)
-                        .trim()
-                        .chars()
-                        .take(200)
-                        .collect::<String>();
-                    CodexProbeResult::Detected(if version.is_empty() {
-                        "已检测".into()
-                    } else {
-                        version
-                    })
-                }
-                Ok(Ok(output)) => CodexProbeResult::Failed(format!(
-                    "exit-code-{}",
-                    output.status.code().unwrap_or(-1)
-                )),
-            }
+            command.arg("--version");
+            run_codex_probe_command(command, timeout_duration).await
         })
+    }
+}
+
+async fn run_codex_probe_command(
+    mut command: Command,
+    timeout_duration: Duration,
+) -> CodexProbeResult {
+    command.kill_on_drop(true);
+    #[cfg(windows)]
+    {
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        command.creation_flags(CREATE_NO_WINDOW);
+    }
+    match timeout(timeout_duration, command.output()).await {
+        Err(_) => CodexProbeResult::TimedOut,
+        Ok(Err(error)) if error.kind() == ErrorKind::NotFound => CodexProbeResult::Missing,
+        Ok(Err(error)) => CodexProbeResult::Failed(error.kind().to_string()),
+        Ok(Ok(output)) if output.status.success() => {
+            let version = String::from_utf8_lossy(&output.stdout)
+                .trim()
+                .chars()
+                .take(200)
+                .collect::<String>();
+            CodexProbeResult::Detected(if version.is_empty() {
+                "已检测".into()
+            } else {
+                version
+            })
+        }
+        Ok(Ok(output)) => {
+            CodexProbeResult::Failed(format!("exit-code-{}", output.status.code().unwrap_or(-1)))
+        }
     }
 }
 
@@ -598,6 +610,71 @@ mod tests {
     use std::fs;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::{Arc, Mutex};
+
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "仅由无控制台回归测试启动的隔离子进程调用"]
+    fn console_probe_child() {
+        #[link(name = "kernel32")]
+        unsafe extern "system" {
+            fn GetConsoleWindow() -> *mut std::ffi::c_void;
+        }
+        assert_eq!(
+            std::env::var("CODEX_RELAY_CONSOLE_PROBE_CHILD").as_deref(),
+            Ok("1")
+        );
+        // 直接查询窗口句柄；无窗口控制台仍可能允许打开 CONOUT$。
+        let console_attached = !unsafe { GetConsoleWindow() }.is_null();
+        println!("probe-console-attached={console_attached}");
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn system_probe_runs_without_a_windows_console_window() {
+        let directory = tempfile::tempdir().unwrap();
+        if std::env::var_os("CODEX_RELAY_CONSOLE_PROBE_HOST").is_none() {
+            // 模拟正式 GUI 没有父控制台的启动环境，避免继承测试终端掩盖闪窗。
+            let mut host = Command::new(std::env::current_exe().unwrap());
+            host.args([
+                "--exact",
+                "services::self_check_service::tests::system_probe_runs_without_a_windows_console_window",
+                "--nocapture",
+            ])
+            .env("CODEX_RELAY_CONSOLE_PROBE_HOST", "1")
+            .current_dir(directory.path())
+            .kill_on_drop(true)
+            .creation_flags(0x0000_0008); // DETACHED_PROCESS，仅测试宿主。
+            let output = timeout(Duration::from_secs(15), host.output())
+                .await
+                .unwrap()
+                .unwrap();
+            assert!(
+                output.status.success(),
+                "{}\n{}",
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr)
+            );
+            return;
+        }
+        let mut command = Command::new(std::env::current_exe().unwrap());
+        command
+            .args([
+                "--ignored",
+                "--exact",
+                "services::self_check_service::tests::console_probe_child",
+                "--nocapture",
+                "--quiet",
+            ])
+            .env("CODEX_RELAY_CONSOLE_PROBE_CHILD", "1")
+            .current_dir(directory.path());
+
+        let result = run_codex_probe_command(command, Duration::from_secs(10)).await;
+
+        assert!(
+            matches!(&result, CodexProbeResult::Detected(version) if version.contains("probe-console-attached=false")),
+            "expected a successful probe with no console, got {result:?}"
+        );
+    }
 
     #[derive(Default)]
     struct FakeAutostartBackend {

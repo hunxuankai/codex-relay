@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ProviderProfile } from '../types/provider'
 import type { ProviderAvailabilityResult, ProviderTestKind } from '../types/providerAvailability'
 import { ElDialog } from 'element-plus'
+import ConfirmDialog from '../components/ConfirmDialog.vue'
 import ProviderApiKeyManagerDialog from '../components/ProviderApiKeyManagerDialog.vue'
 import ProviderAvailabilityPanel from '../components/ProviderAvailabilityPanel.vue'
 import ProviderBaseUrlManagerDialog from '../components/ProviderBaseUrlManagerDialog.vue'
@@ -93,6 +94,7 @@ function controller() {
   const remove = vi.fn().mockImplementation(async () => {
     providers.value = []
     successMessage.value = 'Provider 已删除。'
+    return { providers: providers.value, message: successMessage.value }
   })
   const switchTo = vi.fn().mockImplementation(async () => {
     successMessage.value = '已切换到「Provider A」。请重启 Codex 后生效。'
@@ -292,10 +294,83 @@ describe('ProvidersView', () => {
     expect(wrapper.text()).toContain('确认删除')
     expect(wrapper.text()).toContain('config.toml')
     expect(wrapper.text()).toContain('providers.json')
+    expect(wrapper.text()).toContain('独立连接档案')
 
     await wrapper.get('[aria-label="确认操作"]').trigger('click')
     await flushPromises()
     expect(state.remove).toHaveBeenCalledWith('provider-a')
+    expect(wrapper.getComponent(ConfirmDialog).props('open')).toBe(false)
+  })
+
+  it('keeps a failed deletion in the target dialog instead of another Provider detail pane', async () => {
+    const state = controller()
+    state.providers.value.push(provider({ id: 'provider-b', name: 'Provider B' }))
+    state.remove.mockImplementationOnce(async () => {
+      state.error.value = {
+        code: 'CONNECTION_ENTRY_IN_USE',
+        message: '该 Provider 的连接档案仍被其他入口使用，请先解除关联。',
+      }
+      return undefined
+    })
+    mockUseProviders.mockReturnValue(state)
+    const wrapper = mount(ProvidersView, { attachTo: document.body })
+
+    await wrapper.get('[aria-label="删除 Provider B"]').trigger('click')
+    await wrapper.get('[aria-label="确认操作"]').trigger('click')
+    await flushPromises()
+
+    const dialog = wrapper.getComponent(ConfirmDialog)
+    expect(dialog.props('open')).toBe(true)
+    expect(dialog.text()).toContain('Provider B')
+    expect(dialog.get('[role="alert"]').text()).toContain('请先解除关联')
+    expect(wrapper.get('[aria-label="Provider 详情"]').text()).not.toContain('请先解除关联')
+    expect(state.selectedProviderId.value).toBe('provider-a')
+    wrapper.unmount()
+  })
+
+  it('discards a cancelled delete error and closes the dialog after a successful retry', async () => {
+    const state = controller()
+    state.providers.value.push(provider({ id: 'provider-b', name: 'Provider B' }))
+    state.remove.mockImplementationOnce(async () => {
+      state.error.value = { code: 'DELETE_FAILED', message: '删除失败，请重试。' }
+      return undefined
+    })
+    mockUseProviders.mockReturnValue(state)
+    const wrapper = mount(ProvidersView, { attachTo: document.body })
+    await wrapper.get('[aria-label="删除 Provider B"]').trigger('click')
+    await wrapper.get('[aria-label="确认操作"]').trigger('click')
+    await flushPromises()
+    await wrapper.get('[aria-label="取消确认"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.getComponent(ConfirmDialog).props('open')).toBe(false)
+    expect(wrapper.get('[aria-label="Provider 详情"]').text()).not.toContain('删除失败')
+
+    await wrapper.get('[aria-label="删除 Provider A"]').trigger('click')
+    await flushPromises()
+    const dialog = wrapper.getComponent(ConfirmDialog)
+    expect(dialog.props('message')).toContain('Provider A')
+    expect(dialog.props('errorMessage')).toBeNull()
+    state.busy.value = true
+    await nextTick()
+    dialog.vm.$emit('confirm')
+    await flushPromises()
+    expect(state.remove).toHaveBeenCalledTimes(1)
+
+    state.busy.value = false
+    state.remove.mockImplementationOnce(async () => {
+      state.error.value = null
+      return { providers: [], message: 'Provider 已删除。' }
+    })
+    await nextTick()
+    await wrapper.get('[aria-label="确认操作"]').trigger('click')
+    await flushPromises()
+    expect(state.remove).toHaveBeenLastCalledWith('provider-a')
+    expect(dialog.props('open')).toBe(false)
+
+    state.error.value = { code: 'EXTERNAL_MODIFICATION', message: '配置已被外部修改。' }
+    await nextTick()
+    expect(wrapper.get('[aria-label="Provider 详情"]').text()).toContain('配置已被外部修改')
+    wrapper.unmount()
   })
 
   it('shows the selected Provider details and actions in the right pane', () => {

@@ -1,0 +1,28 @@
+{
+  "id": "self-check-console",
+  "name": "self-check-console",
+  "title": "隐藏启动及外部配置刷新时的自检控制台",
+  "description": "后台自检 Windows 版本探测使用无窗口启动，并以无父控制台宿主验证。",
+  "status": "in_progress",
+  "dev_type": null,
+  "scope": null,
+  "package": null,
+  "priority": "P2",
+  "creator": "kai",
+  "assignee": "kai",
+  "createdAt": "2026-12-12",
+  "completedAt": null,
+  "branch": null,
+  "base_branch": "main",
+  "worktree_path": null,
+  "commit": null,
+  "pr_url": null,
+  "subtasks": [],
+  "children": [],
+  "parent": "12-12-provider-desktop-fixes",
+  "relatedFiles": [
+    "src-tauri/src/services/self_check_service.rs"
+  ],
+  "notes": "",
+  "meta": {}
+}

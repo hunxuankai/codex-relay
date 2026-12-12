@@ -1,4 +1,8 @@
 use codex_relay_core::infrastructure::path_service::AppPaths;
+use codex_relay_core::models::cli_profile::ProfileAuthMode;
+use codex_relay_core::models::connection::{
+    BindConnectionInput, CreateCliProfileEntry, CreateCliProfilesInput, CreateConnectionInput,
+};
 use codex_relay_core::models::provider::{
     CreateProviderInput, UpdateProviderInput, UpdateProviderPreferenceInput,
 };
@@ -61,6 +65,206 @@ fn setup() -> (tempfile::TempDir, AppPaths, ProviderService) {
     fs::write(&paths.provider_preferences_file, INITIAL_PREFERENCES).unwrap();
     let service = ProviderService::new(paths.clone(), "0.1.0");
     (directory, paths, service)
+}
+
+async fn setup_self_bound_provider() -> (tempfile::TempDir, AppPaths, ProviderService) {
+    let (directory, paths, service) = setup();
+    service
+        .create_provider(CreateProviderInput {
+            id: "provider-b".into(),
+            name: "Provider B".into(),
+            base_url_name: "主地址".into(),
+            base_url: "https://provider-b.example.test/v1".into(),
+            wire_api: "responses".into(),
+            models: vec!["gpt-5.6-sol".into()],
+            fast_enabled: false,
+            api_key_name: "主密钥".into(),
+            api_key: "test-key-b-not-real".into(),
+            activate_after_save: false,
+            expected_files: service.list_providers().unwrap().fingerprints,
+        })
+        .await
+        .unwrap();
+    let connections = service.connection_service();
+    let catalog = connections.list().unwrap();
+    let binding = &catalog.global_bindings["provider-b"];
+    connections
+        .bind_global(BindConnectionInput {
+            target: "provider-b".into(),
+            connection_id: binding.connection_id.clone(),
+            base_url_id: binding.base_url_id.clone(),
+            api_key_id: binding.api_key_id.clone(),
+            auth_mode: None,
+            expected_files: catalog.fingerprints,
+        })
+        .await
+        .unwrap();
+    (directory, paths, service)
+}
+
+#[tokio::test]
+async fn deleting_provider_with_only_its_own_connection_binding_is_backed_up_and_restorable() {
+    let (_directory, paths, service) = setup_self_bound_provider().await;
+    let connections = service.connection_service();
+    let before = [
+        fs::read(&paths.config_file).unwrap(),
+        fs::read(&paths.auth_file).unwrap(),
+        fs::read(&paths.providers_file).unwrap(),
+        fs::read(&paths.provider_preferences_file).unwrap(),
+    ];
+    let backups = service.list_backups().unwrap().backups;
+
+    let outcome = service
+        .delete_provider("provider-b", service.list_providers().unwrap().fingerprints)
+        .await
+        .expect("the Provider's own binding must not count as another entry");
+
+    assert_eq!(outcome.providers.len(), 1);
+    assert!(outcome.providers[0].is_active);
+    assert_eq!(outcome.providers[0].id, "provider-a");
+    assert_eq!(fs::read(&paths.auth_file).unwrap(), before[1]);
+    let catalog = connections.list().unwrap();
+    assert!(!catalog.global_bindings.contains_key("provider-b"));
+    assert!(
+        !catalog
+            .profiles
+            .iter()
+            .any(|profile| profile.id == "provider-b")
+    );
+    let config = fs::read_to_string(&paths.config_file).unwrap();
+    assert!(config.contains("# preserve this user comment"));
+    assert!(config.contains("custom_option = \"keep-me\""));
+    let secrets: Value = serde_json::from_slice(&fs::read(&paths.providers_file).unwrap()).unwrap();
+    assert!(secrets["connectionKeys"].get("provider-b").is_none());
+
+    let backup = service
+        .list_backups()
+        .unwrap()
+        .backups
+        .into_iter()
+        .find(|item| {
+            !backups
+                .iter()
+                .any(|old| old.directory_name == item.directory_name)
+        })
+        .unwrap();
+    service
+        .restore_backup(&backup.directory_name)
+        .await
+        .unwrap();
+    assert_eq!(fs::read(&paths.config_file).unwrap(), before[0]);
+    assert_eq!(fs::read(&paths.auth_file).unwrap(), before[1]);
+    assert_eq!(fs::read(&paths.providers_file).unwrap(), before[2]);
+    assert_eq!(
+        fs::read(&paths.provider_preferences_file).unwrap(),
+        before[3]
+    );
+}
+
+#[tokio::test]
+async fn deleting_provider_still_protects_other_global_and_cli_connection_references() {
+    for cli_reference in [false, true] {
+        let (_directory, paths, service) = setup_self_bound_provider().await;
+        let connections = service.connection_service();
+        let catalog = connections.list().unwrap();
+        let binding = &catalog.global_bindings["provider-b"];
+        let profile_path = paths.codex_home.join("shared-cli.config.toml");
+        let profile_before = if cli_reference {
+            connections
+                .create_cli_profiles(CreateCliProfilesInput {
+                    connection_id: binding.connection_id.clone(),
+                    base_url_id: binding.base_url_id.clone(),
+                    entries: vec![CreateCliProfileEntry {
+                        profile_name: "shared-cli".into(),
+                        api_key_id: binding.api_key_id.clone(),
+                        auth_mode: Some(ProfileAuthMode::BearerToken),
+                        model: None,
+                        overwrite_existing: false,
+                    }],
+                    expected_files: catalog.fingerprints,
+                })
+                .await
+                .unwrap();
+            Some(fs::read(&profile_path).unwrap())
+        } else {
+            connections
+                .bind_global(BindConnectionInput {
+                    target: "provider-a".into(),
+                    connection_id: binding.connection_id.clone(),
+                    base_url_id: binding.base_url_id.clone(),
+                    api_key_id: binding.api_key_id.clone(),
+                    auth_mode: None,
+                    expected_files: catalog.fingerprints,
+                })
+                .await
+                .unwrap();
+            None
+        };
+        let before = service.list_providers().unwrap().fingerprints;
+        let backups = service.list_backups().unwrap().backups.len();
+
+        let error = service
+            .delete_provider("provider-b", before.clone())
+            .await
+            .unwrap_err();
+
+        assert_eq!(error.code(), "CONNECTION_ENTRY_IN_USE");
+        assert_eq!(service.list_providers().unwrap().fingerprints, before);
+        assert_eq!(service.list_backups().unwrap().backups.len(), backups);
+        if let Some(bytes) = profile_before {
+            assert_eq!(fs::read(profile_path).unwrap(), bytes);
+        }
+    }
+}
+
+#[tokio::test]
+async fn deleting_provider_bound_to_an_independent_connection_preserves_the_connection() {
+    let (_directory, paths, service) = setup_self_bound_provider().await;
+    let connections = service.connection_service();
+    let catalog = connections
+        .create(CreateConnectionInput {
+            name: "独立连接".into(),
+            base_url_name: "主地址".into(),
+            base_url: "https://independent.example.test/v1".into(),
+            api_key_name: "主密钥".into(),
+            api_key: "test-key-independent-not-real".into(),
+            expected_files: connections.list().unwrap().fingerprints,
+        })
+        .await
+        .unwrap();
+    let profile = catalog
+        .profiles
+        .iter()
+        .find(|item| item.name == "独立连接")
+        .unwrap();
+    connections
+        .bind_global(BindConnectionInput {
+            target: "provider-b".into(),
+            connection_id: profile.id.clone(),
+            base_url_id: profile.base_urls[0].id.clone(),
+            api_key_id: profile.api_keys[0].id.clone(),
+            auth_mode: None,
+            expected_files: catalog.fingerprints,
+        })
+        .await
+        .unwrap();
+    let auth_before = fs::read(&paths.auth_file).unwrap();
+    let before = service.list_providers().unwrap().fingerprints;
+    let active_error = service
+        .delete_provider("provider-a", before.clone())
+        .await
+        .unwrap_err();
+    assert_eq!(active_error.code(), "ACTIVE_PROVIDER_DELETE_FORBIDDEN");
+    assert_eq!(service.list_providers().unwrap().fingerprints, before);
+
+    service.delete_provider("provider-b", before).await.unwrap();
+
+    let after = connections.list().unwrap();
+    assert!(after.profiles.iter().any(|item| item.id == profile.id));
+    assert!(!after.global_bindings.contains_key("provider-b"));
+    let secrets: Value = serde_json::from_slice(&fs::read(&paths.providers_file).unwrap()).unwrap();
+    assert!(secrets["connectionKeys"].get(&profile.id).is_some());
+    assert_eq!(fs::read(&paths.auth_file).unwrap(), auth_before);
 }
 
 #[tokio::test]

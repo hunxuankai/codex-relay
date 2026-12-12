@@ -1099,8 +1099,10 @@ impl ProviderService {
                     .preference_store
                     .connections
                     .global_bindings
-                    .values()
-                    .any(|binding| binding.connection_id == provider_id);
+                    .iter()
+                    .any(|(target, binding)| {
+                        target != &provider_id && binding.connection_id == provider_id
+                    });
             if has_other_binding {
                 return Err(AppError::new(
                     "CONNECTION_ENTRY_IN_USE",
@@ -1122,10 +1124,6 @@ impl ProviderService {
             .provider_order
             .retain(|id| id != &provider_id);
         new_preferences.connections.profiles.remove(&provider_id);
-        new_preferences
-            .connections
-            .global_bindings
-            .remove(&provider_id);
         new_preferences
             .connections
             .cli_bindings
