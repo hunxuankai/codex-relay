@@ -1,0 +1,32 @@
+{
+  "id": "ime-escape-guard",
+  "name": "ime-escape-guard",
+  "title": "修复输入法组词时 Esc 误关弹窗",
+  "description": "在应用根部保护输入法组合输入的 Esc，保留弹窗和草稿，兼容组合事件与 229 键码并清理失焦及卸载状态。",
+  "status": "in_progress",
+  "dev_type": "frontend",
+  "scope": "ime-escape",
+  "package": null,
+  "priority": "P2",
+  "creator": "kai",
+  "assignee": "kai",
+  "createdAt": "2026-12-12",
+  "completedAt": null,
+  "branch": "main",
+  "base_branch": "main",
+  "worktree_path": null,
+  "commit": null,
+  "pr_url": null,
+  "subtasks": [],
+  "children": [],
+  "parent": null,
+  "relatedFiles": [
+    "src/App.vue",
+    "src/App.test.ts",
+    "src/composables/useImeEscapeGuard.ts",
+    "src/composables/useImeEscapeGuard.test.ts",
+    ".trellis/spec/frontend/accessibility.md"
+  ],
+  "notes": "",
+  "meta": {}
+}

@@ -9,6 +9,7 @@ import HealthStatus from './components/HealthStatus.vue'
 import SelfCheckErrorBanner from './components/SelfCheckErrorBanner.vue'
 import UpdateAvailableBanner from './components/UpdateAvailableBanner.vue'
 import { useHealth } from './composables/useHealth'
+import { useImeEscapeGuard } from './composables/useImeEscapeGuard'
 import { useProviders } from './composables/useProviders'
 import { useSettings } from './composables/useSettings'
 import { useUpdater } from './composables/useUpdater'
@@ -22,6 +23,8 @@ import ProvidersView from './views/ProvidersView.vue'
 import SettingsView from './views/SettingsView.vue'
 
 type AppMessage = { level: 'success' | 'error'; message: string }
+
+useImeEscapeGuard()
 
 const providerState = useProviders()
 const healthState = useHealth()

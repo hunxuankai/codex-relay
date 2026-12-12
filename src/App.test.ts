@@ -1,4 +1,5 @@
 import { flushPromises, mount } from '@vue/test-utils'
+import { ElDialog } from 'element-plus'
 import { computed, nextTick, ref, shallowRef, type ShallowRef } from 'vue'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { HealthReport } from './types/health'
@@ -7,6 +8,7 @@ import type { Settings, SettingsState } from './types/settings'
 import type { UpdaterController, UseUpdaterOptions } from './composables/useUpdater'
 import type { UpdateProgress, UpdateReleaseInfo } from './types/update'
 import App from './App.vue'
+import ProviderEditor from './components/ProviderEditor.vue'
 
 const mocks = vi.hoisted(() => ({
   useProviders: vi.fn(),
@@ -165,6 +167,51 @@ describe('App', () => {
     mocks.useUpdater.mockReturnValue(updater)
     mocks.getCurrentVersion.mockResolvedValue('0.1.2')
     mocks.onAppNotification.mockResolvedValue(() => {})
+  })
+
+  it('keeps the Provider editor and its draft open when Escape cancels IME composition', async () => {
+    const state = controllers()
+    mocks.useProviders.mockReturnValue(state.providerState)
+    mocks.useHealth.mockReturnValue(state.healthState)
+    mocks.useSettings.mockReturnValue(state.settingsState)
+    const wrapper = mount(App, {
+      attachTo: document.body,
+      global: {
+        stubs: {
+          ...stubs,
+          transition: false,
+          ProvidersView: {
+            components: { ProviderEditor },
+            setup: () => ({ provider }),
+            template: '<ProviderEditor :open="true" mode="edit" :provider="provider" :fingerprints="null" :busy="false" />',
+          },
+        },
+      },
+    })
+
+    try {
+      await flushPromises()
+      const editor = wrapper.getComponent(ProviderEditor)
+      const input = editor.get<HTMLInputElement>('[name="provider-name"]')
+      await input.setValue('已填写的名称')
+      await input.trigger('compositionstart')
+      await input.trigger('keydown', { key: 'Escape', code: 'Escape', isComposing: true })
+      await flushPromises()
+
+      // ElDialog 在关闭过渡后才更新 modelValue，先检查同步的公开 close 事件。
+      expect(editor.getComponent(ElDialog).emitted('close')).toBeUndefined()
+      expect(editor.emitted('cancel')).toBeUndefined()
+      expect(input.element.value).toBe('已填写的名称')
+      expect(document.querySelector('[role="dialog"]')).not.toBeNull()
+
+      await input.trigger('compositionend')
+      await input.trigger('keyup', { key: 'Escape', code: 'Escape' })
+      await input.trigger('keydown', { key: 'Escape', code: 'Escape' })
+      await flushPromises()
+      expect(editor.getComponent(ElDialog).emitted('close')).toEqual([[]])
+    } finally {
+      wrapper.unmount()
+    }
   })
 
   it('opens existing CLI Profiles before first-run Provider setup without saving defaults', async () => {
