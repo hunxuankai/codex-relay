@@ -6,7 +6,7 @@
 - [x] R2：自身绑定删除先因 CONNECTION_ENTRY_IN_USE 失败，修复后 Provider 工作流 10 项通过；弹窗归属先因错误关闭失败，修复后相关 UI 58 项通过。补充独立档案保留的确认文字后重跑视图。
 - [x] R3：无父控制台宿主回归在缺标记时失败，CREATE_NO_WINDOW 后自检 9 项通过；1 个 ignored 条目是被父测试显式启动并执行的夹具。
 - [x] 集成检查与规范同步。
-- [ ] 提交、归档、日志、推送核对。
+- [x] 工作提交完成：19e21e7。收尾按 Trellis 顺序归档三个子任务和父任务、记录会话日志，最后普通 push 并核对远端 SHA；实际推送结果以会话最终 Git 证据为准。
 
 ## 验证选择
 可圈定的跨层修复：ProviderList/useProviders/ProvidersView/ConfirmDialog、Tauri 窗口配置、自检模块、Provider/连接工作流和 path_safety，前端类型、Rust fmt/受影响包 Clippy。窗口交互设置不改变构建链或全局测试配置，不触发无关发布控制台全量。
