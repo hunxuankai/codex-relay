@@ -29,6 +29,7 @@ export function useConnections(client: { listConnectionProfiles(): Promise<Conne
       const result = await client.listConnectionProfiles()
       if (active && request === sequence) catalog.value = result
     } catch (caught) {
+      if (active && request === sequence) catalog.value = null
       if (active && request === sequence && (!preserveError || !error.value)) {
         error.value = caught instanceof relay.RelayCommandError ? caught.message : '无法读取连接档案。'
       }
@@ -57,5 +58,12 @@ export function useConnections(client: { listConnectionProfiles(): Promise<Conne
       }
     }
   }
-  return { catalog: readonly(catalog), loading: readonly(loading), busy: readonly(busy), error: readonly(error), refresh, mutate }
+  function acceptSaved(result: ConnectionList) {
+    if (!active || busy.value) return
+    sequence++
+    loading.value = false
+    error.value = null
+    catalog.value = result
+  }
+  return { catalog: readonly(catalog), loading: readonly(loading), busy: readonly(busy), error: readonly(error), refresh, mutate, acceptSaved }
 }

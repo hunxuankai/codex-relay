@@ -238,11 +238,13 @@ impl TransactionService {
                 if read_profile(&self.paths, &file.name)? != file.expected {
                     return Err(external_modification_conflict());
                 }
-                self.write_profile_change(
-                    &file.name,
-                    file.replacement.as_deref(),
-                    WritePhase::Forward,
-                )?;
+                if file.expected != file.replacement {
+                    self.write_profile_change(
+                        &file.name,
+                        file.replacement.as_deref(),
+                        WritePhase::Forward,
+                    )?;
+                }
             }
             self.verify_coordinated_files(&request, &snapshot)?;
             validator(&self.paths)?;

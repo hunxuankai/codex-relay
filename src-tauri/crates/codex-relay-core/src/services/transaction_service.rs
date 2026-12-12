@@ -1292,6 +1292,150 @@ wire_api = "responses"
         assert!(!paths.provider_preferences_file.exists());
     }
 
+    #[tokio::test]
+    async fn reference_cleanup_rechecks_a_recreated_profile_after_waiting_for_the_write_lock() {
+        use crate::models::cli_profile::ProfileAuthMode;
+        use crate::models::connection::*;
+        use crate::services::provider_service::ProviderService;
+        let temp = tempfile::tempdir().unwrap();
+        let paths =
+            AppPaths::for_test(temp.path().join("codex"), temp.path().join("relay")).unwrap();
+        fs::create_dir_all(&paths.codex_home).unwrap();
+        fs::write(paths.codex_home.join("one.config.toml"), "# initial\n").unwrap();
+        let providers = ProviderService::new(paths.clone(), "test");
+        let connections = providers.connection_service();
+        let created = connections
+            .create(CreateConnectionInput {
+                name: "shared".into(),
+                base_url_name: "primary".into(),
+                base_url: "https://shared.test/v1".into(),
+                api_key_name: "main".into(),
+                api_key: "test-key-queued-repair-not-real".into(),
+                expected_files: connections.list().unwrap().fingerprints,
+            })
+            .await
+            .unwrap();
+        let profile = &created.profiles[0];
+        connections
+            .bind_cli(BindConnectionInput {
+                target: "one".into(),
+                connection_id: profile.id.clone(),
+                base_url_id: profile.base_urls[0].id.clone(),
+                api_key_id: profile.api_keys[0].id.clone(),
+                auth_mode: Some(ProfileAuthMode::BearerToken),
+                expected_files: created.fingerprints,
+            })
+            .await
+            .unwrap();
+        fs::remove_file(paths.codex_home.join("one.config.toml")).unwrap();
+        let repair = connections
+            .prepare_reference_repair(PrepareConnectionReferenceRepairInput {
+                scope: ConnectionReferenceScope::Cli,
+                target: "one".into(),
+                observation: "missing".into(),
+                expected_files: connections.list().unwrap().fingerprints,
+            })
+            .unwrap();
+        let original = fs::read(&paths.provider_preferences_file).unwrap();
+        let backups = providers.list_backups().unwrap().backups.len();
+        let lock = providers.transaction_service.write_lock.lock().await;
+        let clear = connections.clear_missing_reference(&repair.repair_token);
+        tokio::pin!(clear);
+        tokio::select! {
+            biased;
+            _ = &mut clear => panic!("cleanup must wait for the shared lock"),
+            _ = std::future::ready(()) => {}
+        }
+        fs::write(
+            paths.codex_home.join("one.config.toml"),
+            "# recreated while queued\n",
+        )
+        .unwrap();
+        drop(lock);
+        assert!(
+            clear
+                .await
+                .is_err_and(|error| error.code() == "EXTERNAL_MODIFICATION_CONFLICT")
+        );
+        assert_eq!(
+            fs::read(&paths.provider_preferences_file).unwrap(),
+            original
+        );
+        assert_eq!(providers.list_backups().unwrap().backups.len(), backups);
+        assert_eq!(
+            fs::read_to_string(paths.codex_home.join("one.config.toml")).unwrap(),
+            "# recreated while queued\n"
+        );
+    }
+
+    #[tokio::test]
+    async fn reference_new_prepare_invalidates_an_already_queued_repair() {
+        use crate::models::cli_profile::ProfileAuthMode;
+        use crate::models::connection::*;
+        let (_root, service, _environment, profile) =
+            crate::services::connection_service_tests::restore_fixture().await;
+        service
+            .bind_cli(BindConnectionInput {
+                target: "one".into(),
+                connection_id: profile.id,
+                base_url_id: profile.base_urls[0].id.clone(),
+                api_key_id: profile.api_keys[0].id.clone(),
+                auth_mode: Some(ProfileAuthMode::BearerToken),
+                expected_files: service.list().unwrap().fingerprints,
+            })
+            .await
+            .unwrap();
+        let paths = service.providers.paths();
+        fs::remove_file(paths.codex_home.join("one.config.toml")).unwrap();
+        let prepare = || {
+            service
+                .prepare_reference_repair(PrepareConnectionReferenceRepairInput {
+                    scope: ConnectionReferenceScope::Cli,
+                    target: "one".into(),
+                    observation: "missing".into(),
+                    expected_files: service.list().unwrap().fingerprints,
+                })
+                .unwrap()
+        };
+        let lease = prepare();
+        let original = fs::read(&paths.provider_preferences_file).unwrap();
+        let backups = service.providers.list_backups().unwrap().backups.len();
+        let lock = service
+            .providers
+            .transaction_service
+            .write_lock
+            .lock()
+            .await;
+        let clear = service.clear_missing_reference(&lease.repair_token);
+        tokio::pin!(clear);
+        tokio::select! {
+            biased;
+            _ = &mut clear => panic!("cleanup must wait for the shared lock"),
+            _ = std::future::ready(()) => {}
+        }
+        let newer = prepare();
+        drop(lock);
+        assert!(
+            clear
+                .await
+                .is_err_and(|error| error.code() == "CONNECTION_REPAIR_EXPIRED")
+        );
+        assert_eq!(
+            fs::read(&paths.provider_preferences_file).unwrap(),
+            original
+        );
+        assert_eq!(
+            service.providers.list_backups().unwrap().backups.len(),
+            backups
+        );
+        assert!(
+            service
+                .clear_missing_reference(&newer.repair_token)
+                .await
+                .is_ok()
+        );
+    }
+
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn simultaneous_transactions_are_serialized_by_one_lock() {
         let directory = tempfile::tempdir().unwrap();

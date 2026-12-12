@@ -79,6 +79,64 @@ pub struct ConnectionList {
     pub cli_bindings: BTreeMap<String, ConnectionBinding>,
     pub model_options: Vec<SavedCliModelOptions>,
     pub fingerprints: FileSetFingerprint,
+    pub reference_states: Vec<ConnectionReferenceState>,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ConnectionReferenceScope {
+    Global,
+    Cli,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ConnectionReferenceStatus {
+    Matched,
+    MissingTarget,
+    Modified,
+    Unavailable,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConnectionReferenceState {
+    pub scope: ConnectionReferenceScope,
+    pub target: String,
+    pub connection_id: String,
+    pub target_name: Option<String>,
+    pub status: ConnectionReferenceStatus,
+    pub reasons: Vec<String>,
+    pub actual_auth_mode: Option<crate::models::cli_profile::ProfileAuthMode>,
+    pub observation: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PrepareConnectionReferenceRepairInput {
+    pub scope: ConnectionReferenceScope,
+    pub target: String,
+    pub observation: String,
+    pub expected_files: FileSetFingerprint,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConnectionReferenceRepair {
+    pub repair_token: String,
+    pub reference: ConnectionReferenceState,
+    pub can_clear: bool,
+    pub can_rebind: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RebindConnectionReferenceInput {
+    pub repair_token: String,
+    pub connection_id: String,
+    pub base_url_id: String,
+    pub api_key_id: String,
+    pub auth_mode: Option<crate::models::cli_profile::ProfileAuthMode>,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]

@@ -25,6 +25,7 @@ const catalog: ConnectionList = {
   }],
   globalBindings: {},
   cliBindings: { one: binding },
+  referenceStates: [{ scope: 'cli', target: 'one', connectionId: 'connection', targetName: null, status: 'matched', reasons: [], actualAuthMode: 'envKey', observation: 'current' }],
   modelOptions: [],
   fingerprints: { config: missing, auth: missing, providers: missing, preferences: missing },
 }
@@ -93,16 +94,34 @@ describe('连接档案关联摘要与弹窗', () => {
     expect(wrapper.text()).toContain('关联档案')
   })
 
-  it('原关联连接档案已不存在时说明关联失效并提供重新关联入口', async () => {
+  it('后端核对为配置漂移时摘要与处理入口一致，不显示正常已关联', async () => {
+    client.listConnectionProfiles.mockResolvedValue({ ...catalog, referenceStates: [{ scope: 'cli', target: 'one', connectionId: 'connection', targetName: null, status: 'modified', reasons: ['authModeChanged'], actualAuthMode: 'bearerToken', observation: 'changed' }] })
+    const wrapper = mountPanel()
+    await flushPromises()
+    expect(wrapper.text()).toContain('配置已变化')
+    expect(wrapper.text()).not.toContain('已关联')
+    expect(wrapper.get('[aria-label="处理 one 的连接档案关联"]').text()).toBe('处理关联')
+  })
+
+  it('登记存在但缺少核对结果时不显示普通关联，要求刷新核对', async () => {
+    client.listConnectionProfiles.mockResolvedValue({ ...catalog, referenceStates: [] })
+    const wrapper = mountPanel({ compact: true })
+    await flushPromises()
+    expect(wrapper.text()).toContain('暂无法核验')
+    expect(wrapper.text()).toContain('刷新核对')
+    expect(wrapper.text()).not.toContain('修改关联')
+  })
+  it('原关联连接档案已不存在时说明不可用并要求刷新核对', async () => {
     client.listConnectionProfiles.mockResolvedValue({
       ...catalog,
       cliBindings: { one: { ...binding, connectionId: 'removed-connection' } },
+      referenceStates: [{ ...catalog.referenceStates[0]!, connectionId: 'removed-connection', status: 'unavailable', reasons: ['sourceUnavailable'] }],
     })
     const wrapper = mountPanel({ compact: true })
     await flushPromises()
     expect(wrapper.text()).toContain('关联档案不可用')
     expect(wrapper.text()).not.toContain('未关联')
-    expect(wrapper.find('[aria-label="重新关联 one 的连接档案"]').exists()).toBe(true)
+    expect(wrapper.text()).toContain('刷新核对')
   })
   it('读取连接目录失败时提示重试，不误报关联失效', async () => {
     client.listConnectionProfiles.mockRejectedValue(new Error('catalog unavailable'))
@@ -240,6 +259,7 @@ describe('连接档案关联摘要与弹窗', () => {
       ...catalog, cliBindings: {
         ...catalog.cliBindings, two: { ...binding, apiKeyId: 'backup', authMode: 'envKey' },
       },
+      referenceStates: [...catalog.referenceStates, { ...catalog.referenceStates[0]!, target: 'two' }],
     }))
     const wrapper = mountPanel({ authMode: 'bearerToken' })
     await flushPromises()
@@ -258,6 +278,7 @@ describe('连接档案关联摘要与弹窗', () => {
   it('切换全局关联会重置草稿，不展示或提交 CLI 认证方式', async () => {
     const globalCatalog: ConnectionList = {
       ...catalog, globalBindings: { one: { ...binding, apiKeyId: 'backup' } },
+      referenceStates: [...catalog.referenceStates, { ...catalog.referenceStates[0]!, scope: 'global' }],
     }
     client.listConnectionProfiles.mockImplementation(async () => ({ ...globalCatalog }))
     client.bindGlobalConnection.mockResolvedValue(globalCatalog)

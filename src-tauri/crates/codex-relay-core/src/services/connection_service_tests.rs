@@ -9,7 +9,7 @@ use crate::services::provider_service::ProviderService;
 use std::fs;
 use std::sync::Arc;
 
-async fn restore_fixture() -> (
+pub(super) async fn restore_fixture() -> (
     tempfile::TempDir,
     super::connection_service::ConnectionService,
     Arc<TestEnvironment>,

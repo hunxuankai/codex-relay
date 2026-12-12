@@ -50,6 +50,43 @@ export interface ConnectionList {
   cliBindings: Readonly<Record<string, ConnectionBinding>>
   modelOptions: readonly SavedCliModelOptions[]
   fingerprints: FileSetFingerprint
+  referenceStates: readonly ConnectionReferenceState[]
+}
+
+export type ConnectionReferenceScope = 'global' | 'cli'
+export type ConnectionReferenceStatus = 'matched' | 'missingTarget' | 'modified' | 'unavailable'
+
+export interface ConnectionReferenceState {
+  scope: ConnectionReferenceScope
+  target: string
+  connectionId: string
+  targetName: string | null
+  status: ConnectionReferenceStatus
+  reasons: readonly string[]
+  actualAuthMode: ProfileAuthMode | null
+  observation: string
+}
+
+export interface PrepareConnectionReferenceRepairInput {
+  scope: ConnectionReferenceScope
+  target: string
+  observation: string
+  expectedFiles: FileSetFingerprint
+}
+
+export interface ConnectionReferenceRepair {
+  repairToken: string
+  reference: ConnectionReferenceState
+  canClear: boolean
+  canRebind: boolean
+}
+
+export interface RebindConnectionReferenceInput {
+  repairToken: string
+  connectionId: string
+  baseUrlId: string
+  apiKeyId: string
+  authMode: ProfileAuthMode | null
 }
 
 export interface CreateConnectionInput {

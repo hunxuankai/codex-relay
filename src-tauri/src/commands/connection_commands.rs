@@ -14,6 +14,71 @@ pub fn list_connection_profiles(
 }
 
 #[tauri::command]
+pub fn prepare_connection_reference_repair(
+    state: tauri::State<'_, AppState>,
+    input: PrepareConnectionReferenceRepairInput,
+) -> CommandResult<ConnectionReferenceRepair> {
+    command_result(
+        state
+            .provider_service
+            .connection_service()
+            .prepare_reference_repair(input),
+    )
+}
+
+#[tauri::command]
+pub async fn clear_missing_connection_reference(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, AppState>,
+    repair_token: String,
+) -> Result<CommandResult<ConnectionList>, InvokeError> {
+    let guard = match state.begin_application_write() {
+        Ok(guard) => guard,
+        Err(error) => return Ok(CommandResult::failure(&error)),
+    };
+    let result = command_result(
+        state
+            .provider_service
+            .connection_service()
+            .clear_missing_reference(&repair_token)
+            .await,
+    );
+    drop(guard);
+    if result.success {
+        crate::tray::after_provider_mutation(&app, "旧引用记录已清理，连接档案已保留。", false);
+    }
+    Ok(result)
+}
+
+#[tauri::command]
+pub async fn rebind_connection_reference(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, AppState>,
+    input: RebindConnectionReferenceInput,
+) -> Result<CommandResult<ConnectionList>, InvokeError> {
+    let guard = match state.begin_application_write() {
+        Ok(guard) => guard,
+        Err(error) => return Ok(CommandResult::failure(&error)),
+    };
+    let result = command_result(
+        state
+            .provider_service
+            .connection_service()
+            .rebind_reference(input)
+            .await,
+    );
+    drop(guard);
+    if result.success {
+        crate::tray::after_provider_mutation(
+            &app,
+            "关联已重新核对并保存，请重新启动 Codex。",
+            false,
+        );
+    }
+    Ok(result)
+}
+
+#[tauri::command]
 pub fn get_connection_keys_for_management(
     state: tauri::State<'_, AppState>,
     connection_id: String,

@@ -186,6 +186,36 @@ describe('ProvidersView', () => {
     mockUseProviderApiKeyManager.mockReturnValue(apiKeyManagerController())
   })
 
+  it('连接引用定位等待列表加载后选中指定 Provider', async () => {
+    const state = controller()
+    state.providers.value = []
+    mockUseProviders.mockReturnValue(state)
+    const wrapper = mount(ProvidersView, { props: { initialProviderId: 'provider-b' } })
+    expect(state.selectProvider).not.toHaveBeenCalled()
+    state.providers.value = [provider(), provider({ id: 'provider-b', name: 'Provider B' })]
+    await flushPromises()
+    expect(state.selectProvider).toHaveBeenCalledWith('provider-b')
+    expect(wrapper.get('[aria-label="所选 Provider 详情"]').text()).toContain('Provider B')
+    wrapper.unmount()
+  })
+
+  it('引用定位完成后刷新列表保留用户手动选择，再次定位才重新选中', async () => {
+    const state = controller()
+    state.providers.value = [provider(), provider({ id: 'provider-b', name: 'Provider B' })]
+    mockUseProviders.mockReturnValue(state)
+    const wrapper = mount(ProvidersView, { props: { initialProviderId: 'provider-b' } })
+    await flushPromises()
+    await wrapper.get('[aria-label="选择 Provider A"]').trigger('click')
+    state.providers.value = [...state.providers.value]
+    await flushPromises()
+    expect(wrapper.get('[aria-label="所选 Provider 详情"]').text()).toContain('Provider A')
+    await wrapper.setProps({ initialProviderId: null })
+    await wrapper.setProps({ initialProviderId: 'provider-b' })
+    await flushPromises()
+    expect(wrapper.get('[aria-label="所选 Provider 详情"]').text()).toContain('Provider B')
+    wrapper.unmount()
+  })
+
   it('submits create and edit flows through the composable', async () => {
     const state = controller()
     mockUseProviders.mockReturnValue(state)

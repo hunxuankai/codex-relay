@@ -33,6 +33,14 @@ impl ConnectionService {
 
     pub fn list(&self) -> Result<ConnectionList, AppError> {
         let state = ConnectionState::load(self.providers.paths())?;
+        let reference_states = super::connection_reference::inspect(
+            &state,
+            self.providers.paths(),
+            &*self.environment,
+        );
+        if super::connection_state::fingerprints(self.providers.paths())? != state.fingerprints {
+            return Err(connection_conflict());
+        }
         let profiles = state
             .preferences
             .connections
@@ -99,6 +107,7 @@ impl ConnectionService {
             cli_bindings: state.preferences.connections.cli_bindings,
             model_options,
             fingerprints: state.fingerprints,
+            reference_states,
         })
     }
 

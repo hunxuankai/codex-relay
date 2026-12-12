@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onBeforeUnmount, shallowRef } from 'vue'
+import { nextTick, onBeforeUnmount, shallowRef, watch } from 'vue'
 import { ElButton, ElCard, ElTag } from 'element-plus'
 import type {
   CliProfile,
@@ -11,11 +11,29 @@ import type {
 } from '../types/cliProfile'
 import AppIcon from './AppIcon.vue'
 
-defineProps<{
+const props = defineProps<{
   groups: readonly CliProfileGroup[]
   editBlocked: boolean
   modelOptionsReady: boolean
+  focusProfileName?: string | null
 }>()
+
+const listRoot = shallowRef<HTMLElement | null>(null)
+let locationSequence = 0
+let locatedProfileName: string | null = null
+watch([() => props.focusProfileName, () => props.groups], async ([target], previous) => {
+  const request = ++locationSequence
+  if (target !== previous?.[0]) locatedProfileName = null
+  if (!target || locatedProfileName === target) return
+  await nextTick()
+  if (request !== locationSequence) return
+  const card = Array.from(listRoot.value?.querySelectorAll<HTMLElement>('[data-profile-name]') ?? [])
+    .find(element => element.dataset.profileName === target)
+  if (card) locatedProfileName = target
+  card?.focus({ preventScroll: true })
+  card?.scrollIntoView?.({ block: 'center' })
+}, { immediate: true })
+onBeforeUnmount(() => { locationSequence++ })
 
 const emit = defineEmits<{
   copy: [text: string, kind: 'command' | 'variable']
@@ -64,7 +82,7 @@ const restrictionText: Record<KeyRestriction, string> = {
 </script>
 
 <template>
-  <ul class="profile-groups" aria-label="CLI Profile 分组列表">
+  <ul ref="listRoot" class="profile-groups" aria-label="CLI Profile 分组列表">
     <li v-for="group in groups" :key="group.id" class="profile-group-item">
       <ElCard
         class="profile-group-card"
@@ -82,7 +100,7 @@ const restrictionText: Record<KeyRestriction, string> = {
             v-for="(profile, index) in group.profiles"
             :key="profile.command ?? `${profile.name}:${index}`"
           >
-            <article class="profile-card" :aria-label="`CLI Profile ${profile.name || '未命名 Profile'}`">
+            <article class="profile-card" :class="{ 'profile-card--located': profile.name === focusProfileName }" :data-profile-name="profile.name" tabindex="-1" :aria-label="`CLI Profile ${profile.name || '未命名 Profile'}`">
               <header class="profile-card-header">
                 <div class="profile-identity">
                   <h2>{{ profile.name || '未命名 Profile' }}</h2>
@@ -301,6 +319,11 @@ const restrictionText: Record<KeyRestriction, string> = {
   min-width: 0;
   padding: 0.65rem 0;
   border-bottom: 1px solid var(--border-subtle);
+}
+
+.profile-card--located {
+  outline: 2px solid var(--el-color-primary);
+  outline-offset: -2px;
 }
 
 .profile-list > li:last-child .profile-card {

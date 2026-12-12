@@ -10,6 +10,8 @@ Codex Relay 的产品边界与总体架构。实现跨前后端、配置文件�
   [provider-multi-credentials.md](provider-multi-credentials.md)。
 - 涉及连接档案、显式共享引用或 CLI Profile：读取
   [connection-cli-profiles.md](connection-cli-profiles.md)。
+- 涉及引用状态、缺失登记或显式重新关联：同时读取
+  [connection-reference-consistency.md](connection-reference-consistency.md)。
 - Windows 拖放、Provider 删除反馈或后台自检进程：读取
   [desktop-provider-interactions.md](desktop-provider-interactions.md)。
 - 再按改动领域加载 `backend/`、`frontend/`、`security/`、`testing/` 或 `release/`。
@@ -27,4 +29,5 @@ Codex Relay 的产品边界与总体架构。实现跨前后端、配置文件�
 - [总体架构](architecture.md)
 - [Provider 多命名地址与密钥契约](provider-multi-credentials.md)
 - [连接档案与 CLI Profiles](connection-cli-profiles.md)
+- [连接引用核对与显式处理](connection-reference-consistency.md)
 - [Windows 全局配置交互契约](desktop-provider-interactions.md)

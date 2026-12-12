@@ -5,6 +5,8 @@
 修改共享地址/密钥、全局配置绑定、原生 CLI Profile 或动态备份时适用。
 界面区分“连接档案”“全局配置”“CLI Profiles”。Provider 模型能力继续使用内置目录；CLI Profiles 不恢复跨 Key 模型分组。每个 Profile 显示自身或继承的有效默认模型；用户可维护本机候选，并显式为已关联 Profile 获取模型列表。
 
+登记与健康状态分离、缺失清理和明确重新关联的 DTO/事务契约见[连接引用核对与显式处理](connection-reference-consistency.md)。
+
 ## 2. 签名
 
 普通 IPC 只接受稳定 ID、手选项和文件基线：

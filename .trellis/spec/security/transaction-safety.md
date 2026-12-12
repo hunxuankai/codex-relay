@@ -6,6 +6,8 @@ Provider 创建、编辑、删除、列表排序、地址与密钥管理、Fast 
 
 CLI Profile 用户变量写入同样使用该服务和共享锁，但注册表事务的隔离、暂存与回滚不同于文件事务；见 [CLI Profile 环境变量凭据](profile-environment-credentials.md)。下文的文件快照流程不得用于环境变量明文。
 
+引用清理即使只写偏好，也必须在锁内、写前及写后验证独立目标仍缺失；显式重新关联只拥有当前目标。处理会话、兼容投影及提交前环境验证边界见[引用处理契约](../project/connection-reference-consistency.md)。
+
 连接档案同步与 CLI Profile 创建/删除扩展为四文件、明确受管 Profile 和必要的 KTM 用户变量协调事务。
 普通 Provider 操作也必须包含已有绑定的动态快照；`profilesExisted` 为 true 而缺少 `profiles.json` 时拒绝恢复。
 旧 `modelGroups` 快照在一般事务中保留；删除其关联的 Profile、连接档案或 Provider 时，事务按目标清理引用。

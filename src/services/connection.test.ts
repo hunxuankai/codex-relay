@@ -30,4 +30,16 @@ describe('连接档案 IPC', () => {
     expect(invoke).toHaveBeenLastCalledWith('bind_cli_connection', { input })
     expect(JSON.stringify(invoke.mock.calls)).not.toContain('apiKey"')
   })
+  it('修复边界只传目标基线、处理会话和所选 ID', async () => {
+    invoke.mockResolvedValue({ success: true, data: {} })
+    const prepare = { scope: 'cli' as const, target: 'one', observation: 'sha', expectedFiles: {} as never }
+    await relay.prepareConnectionReferenceRepair(prepare)
+    expect(invoke).toHaveBeenLastCalledWith('prepare_connection_reference_repair', { input: prepare })
+    await relay.clearMissingConnectionReference('lease')
+    expect(invoke).toHaveBeenLastCalledWith('clear_missing_connection_reference', { repairToken: 'lease' })
+    const input = { repairToken: 'lease2', connectionId: 'c', baseUrlId: 'u', apiKeyId: 'k', authMode: 'bearerToken' as const }
+    await relay.rebindConnectionReference(input)
+    expect(invoke).toHaveBeenLastCalledWith('rebind_connection_reference', { input })
+    expect(JSON.stringify(invoke.mock.calls)).not.toContain('apiKey"')
+  })
 })

@@ -116,15 +116,15 @@ pub(crate) fn profile_variable(name: &str) -> String {
     )
 }
 
-struct ProfileRenderOptions<'a> {
-    auth_mode: ProfileAuthMode,
-    model: Option<&'a str>,
-    base_provider_ids: &'a [String],
-    owned: bool,
-    provider_template: Option<Item>,
+pub(super) struct ProfileRenderOptions<'a> {
+    pub auth_mode: ProfileAuthMode,
+    pub model: Option<&'a str>,
+    pub base_provider_ids: &'a [String],
+    pub owned: bool,
+    pub provider_template: Option<Item>,
 }
 
-fn render_profile(
+pub(super) fn render_profile(
     source: &[u8],
     name: &str,
     url: &str,

@@ -6,6 +6,9 @@ import * as relay from '../../services/tauri'
 import type { ProfileAuthMode } from '../../types/cliProfile'
 import AppIcon from '../AppIcon.vue'
 import ProfileAuthModeSelect from '../ProfileAuthModeSelect.vue'
+import ConnectionReferenceRepairDialog from './ConnectionReferenceRepairDialog.vue'
+import type { ConnectionReferenceState } from '../../types/connection'
+import { referenceReason, referenceStatusLabels } from '../../utils/connectionReferences'
 
 type ConnectionsController = ReturnType<typeof useConnections>
 
@@ -23,6 +26,7 @@ const ownsConnections = !props.connections
 const state = props.connections ?? useConnections()
 
 const dialogOpen = shallowRef(false)
+const repairTarget = shallowRef<ConnectionReferenceState | null>(null)
 const connectionId = shallowRef('')
 const urlId = shallowRef('')
 const keyId = shallowRef('')
@@ -38,6 +42,10 @@ const savedBinding = computed(() => {
     ? catalog?.globalBindings[props.target]
     : catalog?.cliBindings[props.target]
 })
+
+const checkedReference = computed(() => state.catalog.value?.referenceStates?.find(item => item.scope === props.kind && item.target === props.target))
+const needsAttention = computed(() => Boolean(savedBinding.value && (!checkedReference.value || checkedReference.value.status !== 'matched')))
+const referenceLabel = computed(() => checkedReference.value ? referenceStatusLabels[checkedReference.value.status] : '暂无法核验')
 
 const associationStatus = computed<'linked' | 'unlinked' | 'loading' | 'error' | 'unavailable'>(() => {
   const catalog = state.catalog.value
@@ -125,6 +133,7 @@ watch(
   () => [props.target, props.kind],
   async () => {
     dialogOpen.value = false
+    repairTarget.value = null
     dirty.value = false
     saveAttempted.value = false
     syncDraftFromSaved()
@@ -212,6 +221,8 @@ onBeforeUnmount(() => {
 <template>
   <section
     class="binding-panel"
+    data-reference-owner
+    tabindex="-1"
     :class="{ 'binding-panel--compact': compact }"
     :aria-label="`${target} 的连接档案关联`"
   >
@@ -221,13 +232,15 @@ onBeforeUnmount(() => {
           <AppIcon name="link" :size="14" />
           <span>连接档案</span>
         </h3>
-        <ElTag v-if="savedSummary" type="success" effect="plain" size="small" round>已关联</ElTag>
+        <ElTag v-if="needsAttention" type="warning" effect="plain" size="small" round>{{ referenceLabel }}</ElTag>
+        <ElTag v-else-if="savedSummary" type="success" effect="plain" size="small" round>已关联</ElTag>
         <ElTag v-else-if="associationStatus === 'unavailable'" type="warning" effect="plain" size="small" round>关联失效</ElTag>
         <ElTag v-else-if="associationStatus === 'loading'" type="info" effect="plain" size="small" round>读取中</ElTag>
         <ElTag v-else-if="associationStatus === 'error'" type="danger" effect="plain" size="small" round>读取失败</ElTag>
         <ElTag v-else type="info" effect="plain" size="small" round>未关联</ElTag>
       </div>
       <p v-if="savedSummary" class="binding-summary-text">
+        <span v-if="compact && needsAttention">{{ referenceLabel }} · </span>
         <span v-if="!compact">{{ savedSummary.profileName }}</span>
         <span v-if="!compact" class="sep">/</span>
         <span>{{ savedSummary.urlName }}</span>
@@ -239,9 +252,17 @@ onBeforeUnmount(() => {
         </template>
       </p>
       <p v-else class="binding-summary-empty">{{ associationSummaryText }}</p>
+      <p v-if="needsAttention && checkedReference?.reasons.length" class="help">{{ checkedReference.reasons.map(referenceReason).join(' ') }}</p>
     </div>
 
     <ElButton
+      v-if="needsAttention && checkedReference && ['missingTarget', 'modified'].includes(checkedReference.status)"
+      native-type="button" size="small" :disabled="disabled || state.busy.value"
+      :aria-label="`处理 ${target} 的连接档案关联`" @click="repairTarget = checkedReference"
+    >处理关联</ElButton>
+    <ElButton v-else-if="needsAttention" native-type="button" size="small" :disabled="disabled || state.busy.value || state.loading.value" @click="state.refresh">刷新核对</ElButton>
+    <ElButton
+      v-else
       native-type="button"
       size="small"
       :aria-label="`${associationAction.verb} ${target} 的连接档案`"
@@ -250,6 +271,7 @@ onBeforeUnmount(() => {
     >
       {{ associationAction.label }}
     </ElButton>
+
 
     <ElDialog
       class="connection-binding-dialog"
@@ -369,6 +391,7 @@ onBeforeUnmount(() => {
         </div>
       </template>
     </ElDialog>
+    <ConnectionReferenceRepairDialog :reference="repairTarget" :catalog="state.catalog.value" @close="repairTarget = null" @saved="catalog => { state.acceptSaved(catalog); repairTarget = null; emit('saved') }" />
   </section>
 </template>
 

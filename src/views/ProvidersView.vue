@@ -29,9 +29,11 @@ import type { ProviderTestKind } from '../types/providerAvailability'
 const props = withDefaults(defineProps<{
   startCreating?: boolean
   networkProxyEnabled?: boolean
+  initialProviderId?: string | null
 }>(), {
   startCreating: false,
   networkProxyEnabled: false,
+  initialProviderId: null,
 })
 const emit = defineEmits<{
   providerCreated: []
@@ -39,6 +41,14 @@ const emit = defineEmits<{
 }>()
 
 const providerState = useProviders()
+let locatedProviderId: string | null = null
+watch([() => props.initialProviderId, () => providerState.providers.value], ([target, providers], previous) => {
+  if (target !== previous?.[0]) locatedProviderId = null
+  if (target && locatedProviderId !== target && providers.some(provider => provider.id === target)) {
+    locatedProviderId = target
+    providerState.selectProvider(target)
+  }
+}, { immediate: true })
 const availabilityState = useProviderAvailability()
 const apiKeyManager = useProviderApiKeyManager({
   onSaved: async () => {

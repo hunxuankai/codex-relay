@@ -38,6 +38,7 @@ const updater = useUpdater({
 
 const activeSection = shallowRef<AppSection>('global')
 const pendingCliProfileConnectionId = shallowRef<string | null>(null)
+const referenceLocation = shallowRef<{ scope: 'global' | 'cli'; target: string } | null>(null)
 const healthCheckTarget = shallowRef<{ id: string } | null>(null)
 const onboardingDismissed = shallowRef(false)
 const startCreatingProvider = shallowRef(false)
@@ -158,6 +159,7 @@ async function handleBackupRestored() {
 }
 
 function selectSection(section: AppSection) {
+  referenceLocation.value = null
   activeSection.value = section
   healthCheckTarget.value = null
   if (section !== 'global') startCreatingProvider.value = false
@@ -167,6 +169,11 @@ function selectSection(section: AppSection) {
 function openCliProfileCreator(connectionId: string) {
   pendingCliProfileConnectionId.value = connectionId
   selectSection('profiles')
+}
+
+function locateReference(scope: 'global' | 'cli', target: string) {
+  selectSection(scope === 'global' ? 'global' : 'profiles')
+  referenceLocation.value = { scope, target }
 }
 
 function openSelfCheckErrorDetails() {
@@ -276,6 +283,7 @@ onUnmounted(() => {
               v-if="activeSection === 'global'"
               :key="startCreatingProvider ? 'providers-create' : 'providers-list'"
               :start-creating="startCreatingProvider"
+              :initial-provider-id="referenceLocation?.scope === 'global' ? referenceLocation.target : null"
               :network-proxy-enabled="settingsState.settings.value?.networkProxy.enabled ?? false"
               @provider-created="handleProviderCreated"
               @create-cancelled="handleCreateCancelled"
@@ -283,10 +291,12 @@ onUnmounted(() => {
             <ConnectionsView
               v-else-if="activeSection === 'connections'"
               @create-cli-profiles="openCliProfileCreator"
+              @locate-reference="locateReference"
             />
             <CliProfilesView
               v-else-if="activeSection === 'profiles'"
               :initial-create-connection-id="pendingCliProfileConnectionId"
+              :focus-profile-name="referenceLocation?.scope === 'cli' ? referenceLocation.target : null"
               :network-proxy-enabled="settingsState.settings.value?.networkProxy.enabled ?? false"
               @consumed-create-connection="pendingCliProfileConnectionId = null"
             />

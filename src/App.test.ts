@@ -169,6 +169,32 @@ describe('App', () => {
     mocks.onAppNotification.mockResolvedValue(() => {})
   })
 
+  it('连接引用定位切换到对应页面并传递具体目标，离开后清除定位', async () => {
+    const state = controllers()
+    mocks.useProviders.mockReturnValue(state.providerState)
+    mocks.useHealth.mockReturnValue(state.healthState)
+    mocks.useSettings.mockReturnValue(state.settingsState)
+    const wrapper = mount(App, { global: { stubs: {
+      ...stubs,
+      ConnectionsView: {
+        emits: ['locateReference'],
+        template: `<div><button @click="$emit('locateReference', 'global', 'route-b')">定位全局</button><button @click="$emit('locateReference', 'cli', 'work-b')">定位 CLI</button></div>`,
+      },
+      ProvidersView: { props: ['initialProviderId'], template: '<div data-view="providers">{{ initialProviderId }}</div>' },
+      CliProfilesView: { props: ['focusProfileName'], template: '<div data-view="cli-profiles">{{ focusProfileName }}</div>' },
+    } } })
+    await flushPromises()
+    await wrapper.get('[aria-label="打开连接档案"]').trigger('click')
+    await wrapper.findAll('button').find(button => button.text() === '定位全局')!.trigger('click')
+    expect(wrapper.get('[data-view="providers"]').text()).toBe('route-b')
+    await wrapper.get('[aria-label="打开连接档案"]').trigger('click')
+    await wrapper.findAll('button').find(button => button.text() === '定位 CLI')!.trigger('click')
+    expect(wrapper.get('[data-view="cli-profiles"]').text()).toBe('work-b')
+    await wrapper.get('[aria-label="打开全局配置"]').trigger('click')
+    expect(wrapper.get('[data-view="providers"]').text()).toBe('')
+    wrapper.unmount()
+  })
+
   it('keeps the Provider editor and its draft open when Escape cancels IME composition', async () => {
     const state = controllers()
     mocks.useProviders.mockReturnValue(state.providerState)

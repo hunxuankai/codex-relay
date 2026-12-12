@@ -11,7 +11,7 @@ import type { HealthReport } from '../types/health'
 import type { FileSetFingerprint, ModelCatalogItem, ProviderProfile } from '../types/provider'
 import type { SettingsState } from '../types/settings'
 
-type PreviewScenario = 'default' | 'onboarding' | 'empty' | 'error'
+type PreviewScenario = 'default' | 'onboarding' | 'empty' | 'error' | 'references'
 
 interface PreviewWindow extends Window {
   __TAURI_INTERNALS__?: {
@@ -25,7 +25,7 @@ export function installPreviewMock(rawScenario: string, rawTheme?: string | null
   if (!import.meta.env.DEV) return
 
   const scenario: PreviewScenario =
-    rawScenario === 'onboarding' || rawScenario === 'empty' || rawScenario === 'error'
+    rawScenario === 'onboarding' || rawScenario === 'empty' || rawScenario === 'error' || rawScenario === 'references'
       ? rawScenario
       : 'default'
 
@@ -141,6 +141,7 @@ export function installPreviewMock(rawScenario: string, rawTheme?: string | null
         ]
 
   let connections: ConnectionList = {
+    referenceStates: [],
     profiles:
       scenario === 'empty'
         ? []
@@ -339,6 +340,30 @@ export function installPreviewMock(rawScenario: string, rawTheme?: string | null
           ],
   }
 
+  if (scenario === 'references') {
+    connections = { ...connections,
+      globalBindings: { ...connections.globalBindings, 'preview-missing-global': { connectionId: 'conn-1', baseUrlId: 'url-a1', apiKeyId: 'key-a1' } },
+      cliBindings: { ...connections.cliBindings, 'work-primary-prod': { ...connections.cliBindings['work-primary-prod']!, authMode: 'envKey' } },
+    }
+  }
+  const repairedReferences = new Set<string>()
+  const repairSessions = new Map<string, { scope: 'global' | 'cli'; target: string }>()
+  function connectionSnapshot(): ConnectionList {
+    return {
+      ...connections, fingerprints: makeFingerprints(),
+      referenceStates: (['global', 'cli'] as const).flatMap(scope => Object.entries(scope === 'global' ? connections.globalBindings : connections.cliBindings).map(([target, binding]) => {
+        const actual = scope === 'global' ? providers.find(item => item.id === target) : cliProfiles.profiles.find(item => item.name === target)
+        const changed = scenario === 'references' && scope === 'cli' && target === 'work-primary-prod' && !repairedReferences.has(`${scope}:${target}`)
+        return { scope, target, connectionId: binding.connectionId, targetName: scope === 'global' && actual && 'name' in actual ? actual.name : null,
+          status: !actual ? 'missingTarget' as const : changed ? 'modified' as const : 'matched' as const,
+          reasons: !actual ? ['targetMissing'] : changed ? ['authModeChanged', 'fileChanged'] : [],
+          actualAuthMode: scope === 'cli' && actual && 'keyStatus' in actual ? actual.keyStatus?.authMode ?? null : null,
+          observation: !actual ? 'missing' : `preview-${revision}`,
+        }
+      })),
+    }
+  }
+
   const healthReport: HealthReport = {
     level: scenario === 'error' ? 'error' : 'warning',
     configDirectory: 'D:\\CodexRelay-Preview\\codex',
@@ -520,7 +545,36 @@ export function installPreviewMock(rawScenario: string, rawTheme?: string | null
           return ok({ providers, message: input.enabled ? '已开启 Fast 服务层。' : '已关闭 Fast 服务层。' })
         }
         case 'list_connection_profiles':
-          return ok({ ...connections, fingerprints: makeFingerprints() })
+          return ok(connectionSnapshot())
+        case 'prepare_connection_reference_repair': {
+          const input = args?.input as { scope: 'global' | 'cli'; target: string }
+          const reference = connectionSnapshot().referenceStates.find(row => row.scope === input.scope && row.target === input.target)
+          if (!reference) return { success: false, error: { code: 'EXTERNAL_MODIFICATION_CONFLICT', message: '关联已变化，请重新核对。' } }
+          const repairToken = `preview-repair-${callbackSeq++}`
+          repairSessions.set(repairToken, input)
+          return ok({ repairToken, reference, canClear: reference.status === 'missingTarget', canRebind: reference.status !== 'missingTarget' })
+        }
+        case 'clear_missing_connection_reference': {
+          const session = repairSessions.get(String(args?.repairToken))
+          if (!session) return { success: false, error: { code: 'CONNECTION_REPAIR_EXPIRED', message: '处理会话已失效。' } }
+          repairSessions.delete(String(args?.repairToken))
+          const bindings = { ...(session.scope === 'global' ? connections.globalBindings : connections.cliBindings) }
+          delete bindings[session.target]
+          connections = { ...connections, ...(session.scope === 'global' ? { globalBindings: bindings } : { cliBindings: bindings }) }
+          revision++
+          return ok(connectionSnapshot())
+        }
+        case 'rebind_connection_reference': {
+          const input = args?.input as { repairToken: string; connectionId: string; baseUrlId: string; apiKeyId: string; authMode: 'envKey' | 'bearerToken' | null }
+          const session = repairSessions.get(input.repairToken)
+          if (!session) return { success: false, error: { code: 'CONNECTION_REPAIR_EXPIRED', message: '处理会话已失效。' } }
+          repairSessions.delete(input.repairToken)
+          const binding = { connectionId: input.connectionId, baseUrlId: input.baseUrlId, apiKeyId: input.apiKeyId, ...(input.authMode ? { authMode: input.authMode } : {}) }
+          connections = { ...connections, ...(session.scope === 'global' ? { globalBindings: { ...connections.globalBindings, [session.target]: binding } } : { cliBindings: { ...connections.cliBindings, [session.target]: binding } }) }
+          repairedReferences.add(`${session.scope}:${session.target}`)
+          revision++
+          return ok(connectionSnapshot())
+        }
         case 'create_cli_profiles': {
           const input = args?.input as {
             connectionId: string

@@ -15,6 +15,7 @@ const MAX_CONFIG_BYTES: u64 = 2 * 1024 * 1024;
 
 pub(super) struct ProfileConfig {
     pub name: String,
+    pub source_sha256: Option<String>,
     pub command: Option<String>,
     pub model: Option<String>,
     pub model_source: ProfileModelSource,
@@ -50,7 +51,7 @@ impl CliProfileCatalog {
             )
         })?;
         let mut fingerprint = Sha256::new();
-        let base = read_config(&paths.config_file, true, &mut fingerprint);
+        let base = read_config(&paths.config_file, true, &mut fingerprint).map(|(doc, _)| doc);
         let default_variable = base
             .as_ref()
             .and_then(|document| resolve_profile(String::new(), None, document, None).variable);
@@ -78,8 +79,9 @@ impl CliProfileCatalog {
             });
             let display_name = redact(name);
             let profile = match (&base, &document) {
-                (Some(base), Some(document)) => {
+                (Some(base), Some((document, source_sha256))) => {
                     let mut profile = resolve_profile(display_name, command, base, Some(document));
+                    profile.source_sha256 = source_sha256.clone();
                     if profile.command.is_none() {
                         profile.problem = Some(ProfileProblem::InvalidConfiguration);
                     }
@@ -104,6 +106,7 @@ impl ProfileConfig {
     fn new(name: String, command: Option<String>, problem: ProfileProblem) -> Self {
         Self {
             name,
+            source_sha256: None,
             command,
             model: None,
             model_source: ProfileModelSource::Unavailable,
@@ -195,7 +198,11 @@ fn is_link(metadata: &Metadata) -> bool {
     metadata.file_type().is_symlink()
 }
 
-fn read_config(path: &Path, allow_missing: bool, fingerprint: &mut Sha256) -> Option<DocumentMut> {
+fn read_config(
+    path: &Path,
+    allow_missing: bool,
+    fingerprint: &mut Sha256,
+) -> Option<(DocumentMut, Option<String>)> {
     let name = path.file_name()?.to_str()?;
     fingerprint.update(name.len().to_le_bytes());
     fingerprint.update(name.as_bytes());
@@ -203,7 +210,7 @@ fn read_config(path: &Path, allow_missing: bool, fingerprint: &mut Sha256) -> Op
         Ok(bytes) => bytes,
         Err(error) if error.kind() == io::ErrorKind::NotFound && allow_missing => {
             fingerprint.update([0]);
-            return Some(DocumentMut::new());
+            return Some((DocumentMut::new(), None));
         }
         Err(_) => {
             fingerprint.update([1]);
@@ -212,7 +219,10 @@ fn read_config(path: &Path, allow_missing: bool, fingerprint: &mut Sha256) -> Op
     };
     fingerprint.update([2]);
     fingerprint.update(Sha256::digest(&bytes));
-    std::str::from_utf8(&bytes).ok()?.parse().ok()
+    Some((
+        std::str::from_utf8(&bytes).ok()?.parse().ok()?,
+        Some(super::connection_state::digest(&bytes)),
+    ))
 }
 
 fn read_regular_file(path: &Path) -> io::Result<Vec<u8>> {

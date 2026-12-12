@@ -18,10 +18,12 @@ import type { CreateCliProfileEntry } from '../types/connection'
 const props = withDefaults(
   defineProps<{
     initialCreateConnectionId?: string | null
+    focusProfileName?: string | null
     networkProxyEnabled?: boolean
   }>(),
   {
     initialCreateConnectionId: null,
+    focusProfileName: null,
     networkProxyEnabled: false,
   },
 )
@@ -342,6 +344,7 @@ onMounted(refreshAll)
       <CliProfileList
         v-if="profileGroups.length"
         :groups="profileGroups"
+        :focus-profile-name="focusProfileName"
         :model-options-ready="Boolean(connections.catalog.value)"
         :edit-blocked="totalBusy || Boolean(readError)"
         @copy="copy"

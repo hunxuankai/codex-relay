@@ -34,13 +34,15 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::ErrorKind;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use uuid::Uuid;
 
 const CONSISTENT_READ_ATTEMPTS: usize = 3;
 
 #[derive(Clone)]
 pub struct ProviderService {
+    pub(super) reference_repairs:
+        Arc<Mutex<BTreeMap<String, super::connection_reference::RepairBaseline>>>,
     paths: AppPaths,
     pub(super) transaction_service: TransactionService,
     backup_service: BackupService,
@@ -63,6 +65,7 @@ impl ProviderService {
         let transaction_service =
             TransactionService::with_file_ops(paths.clone(), backup_service.clone(), file_ops);
         Self {
+            reference_repairs: Arc::new(Mutex::new(BTreeMap::new())),
             backup_service,
             secret_service: ProviderSecretService::new(paths.providers_file.clone()),
             preference_service: ProviderPreferenceService::new(

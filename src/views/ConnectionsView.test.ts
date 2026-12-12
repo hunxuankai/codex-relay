@@ -20,7 +20,7 @@ vi.mock('../services/tauri', async (importOriginal) => ({
 
 const missing = { exists: false, len: 0, modifiedUnixMillis: null, sha256: null }
 const initial: ConnectionList = {
-  profiles: [], globalBindings: {}, cliBindings: {}, modelOptions: [],
+  profiles: [], globalBindings: {}, cliBindings: {}, modelOptions: [], referenceStates: [],
   fingerprints: { config: missing, auth: missing, providers: missing, preferences: missing },
 }
 const draftKey = 'test-key-create-form-not-real'
@@ -153,6 +153,7 @@ describe('连接档案创建', () => {
       }],
       globalBindings: {},
       cliBindings: {},
+      referenceStates: [],
       modelOptions: [],
       fingerprints: { config: missing, auth: missing, providers: missing, preferences: missing },
     })
@@ -161,5 +162,52 @@ describe('连接档案创建', () => {
     await wrapper.get('[aria-label="从 共享档案 创建 CLI Profiles"]').trigger('click')
     expect(wrapper.emitted('createCliProfiles')).toEqual([['conn-1']])
     wrapper.unmount()
+  })
+
+  it('将缺失与漂移登记显示为需处理，异常可直接打开对应处理入口', async () => {
+    commands.listConnectionProfiles.mockResolvedValue({
+      ...initial,
+      profiles: [{ id: 'qian', name: 'Qian Dao', revision: 1, baseUrls: [{ id: 'u', name: '主地址', url: 'https://q.test/v1' }], apiKeys: [{ id: 'k', name: '主用' }] }],
+      globalBindings: { qiandao: { connectionId: 'qian', baseUrlId: 'u', apiKeyId: 'k' } },
+      cliBindings: { qiandao: { connectionId: 'qian', baseUrlId: 'u', apiKeyId: 'k', authMode: 'envKey' } },
+      referenceStates: [
+        { scope: 'global', target: 'qiandao', connectionId: 'qian', targetName: null, status: 'missingTarget', reasons: ['targetMissing'], observation: 'g', actualAuthMode: null },
+        { scope: 'cli', target: 'qiandao', connectionId: 'qian', targetName: null, status: 'modified', reasons: ['authModeChanged'], observation: 'p', actualAuthMode: 'bearerToken' },
+      ],
+    })
+    wrapper.unmount()
+    wrapper = mount(ConnectionsView, { global: { stubs: { ConnectionReferenceRepairDialog: true, ProviderApiKeyManagerDialog: true, ProviderBaseUrlManagerDialog: true, ConfirmDialog: true } } })
+    await flushPromises()
+    expect(wrapper.text()).toContain('已登记关联 2 · 需处理 2')
+    expect(wrapper.text()).toContain('全局：qiandao · 目标已不存在')
+    expect(wrapper.text()).toContain('CLI：qiandao · 配置已变化')
+    const trigger = wrapper.get('[aria-label="处理 全局 qiandao 的关联"]')
+    await trigger.trigger('click')
+    const dialog = wrapper.get('connection-reference-repair-dialog-stub')
+    expect(dialog.attributes('reference')).toBeDefined()
+    const deleteButton = wrapper.findAll('button').find(item => item.text() === '删除档案')!
+    expect(deleteButton.attributes('disabled')).toBeDefined()
+    expect(wrapper.text()).toContain('先处理异常关联')
+  })
+
+  it('正常引用显示目标名称和 ID，可定位全局与 CLI，待核验仍阻止删除', async () => {
+    commands.listConnectionProfiles.mockResolvedValue({
+      ...initial,
+      profiles: [{ id: 'shared', name: '共享档案', revision: 1, baseUrls: [], apiKeys: [] }],
+      globalBindings: { route: { connectionId: 'shared', baseUrlId: 'u', apiKeyId: 'k' } },
+      cliBindings: { work: { connectionId: 'shared', baseUrlId: 'u', apiKeyId: 'k' }, unknown: { connectionId: 'shared', baseUrlId: 'u', apiKeyId: 'k' } },
+      referenceStates: [
+        { scope: 'global', target: 'route', targetName: '全局路由', connectionId: 'shared', status: 'matched', reasons: [], actualAuthMode: null, observation: 'g' },
+        { scope: 'cli', target: 'work', targetName: null, connectionId: 'shared', status: 'matched', reasons: [], actualAuthMode: 'bearerToken', observation: 'c' },
+      ],
+    })
+    await wrapper.findAll('button').find(item => item.text() === '刷新')!.trigger('click')
+    await flushPromises()
+    expect(wrapper.text()).toContain('全局：全局路由（route） · 正常关联')
+    expect(wrapper.text()).toContain('已登记关联 3 · 需处理 1')
+    await wrapper.get('[aria-label="定位 全局 route"]').trigger('click')
+    await wrapper.get('[aria-label="定位 CLI work"]').trigger('click')
+    expect(wrapper.emitted('locateReference')).toEqual([['global', 'route'], ['cli', 'work']])
+    expect(wrapper.findAll('button').find(item => item.text() === '删除档案')!.attributes('disabled')).toBeDefined()
   })
 })

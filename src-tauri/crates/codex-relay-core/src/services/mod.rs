@@ -3,6 +3,10 @@ pub mod backup_service;
 mod cli_profile_catalog;
 pub mod cli_profile_service;
 pub mod config_service;
+mod connection_reference;
+#[cfg(test)]
+mod connection_reference_tests;
+mod connection_repair;
 mod connection_restore;
 pub mod connection_service;
 #[cfg(test)]

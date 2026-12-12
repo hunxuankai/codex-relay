@@ -72,6 +72,9 @@ pub fn run() {
         .on_window_event(tray::handle_window_event)
         .invoke_handler(tauri::generate_handler![
             commands::connection_commands::list_connection_profiles,
+            commands::connection_commands::prepare_connection_reference_repair,
+            commands::connection_commands::clear_missing_connection_reference,
+            commands::connection_commands::rebind_connection_reference,
             commands::connection_commands::get_connection_keys_for_management,
             commands::connection_commands::create_connection_profile,
             commands::connection_commands::save_connection_base_urls,

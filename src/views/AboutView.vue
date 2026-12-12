@@ -119,6 +119,7 @@ onBeforeUnmount(() => {
         <h2 id="availability-title">CLI Profiles 与可用性测试</h2>
         <ul class="detail-list">
           <li><strong>CLI 认证与生效</strong>：新建默认配置内 Token，也可选 Windows 用户环境变量；关联连接档案后由档案同步。Token 修改后可在原终端重新启动 Codex，环境变量需刷新终端；已运行的 Codex 不会热更新。</li>
+          <li><strong>关联核对</strong>：连接档案区分正常关联、目标已不存在、配置已变化和暂无法核验。刷新只读取状态；缺失记录可单独清理，变化的配置可在核对差异后重新关联，操作前自动备份。</li>
           <li><strong>按需联网</strong>：只有用户显式启动 API/Codex 测试，或点击已关联 Profile 的“获取模型列表”时才访问 Provider 模型网络；启动、列表刷新和打开页面不会自动获取。</li>
           <li><strong>模型候选</strong>：Profile 显示自身默认模型或继承的全局默认模型。相同连接地址和 Key 的入口共享候选；未关联入口仅手动维护。候选只作为命令选择提示。</li>
           <li><strong>命令覆盖</strong>：原命令保持 <code>codex -p &lt;name&gt;</code>；选择候选后可复制 <code>codex -p &lt;name&gt; -m &lt;model&gt;</code>。复制不会启动 Codex 或修改 Profile，Key 不会进入剪贴板。</li>

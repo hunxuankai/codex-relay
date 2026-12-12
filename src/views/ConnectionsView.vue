@@ -5,22 +5,26 @@ import AppIcon from '../components/AppIcon.vue'
 import AppNotification from '../components/AppNotification.vue'
 import ConfirmDialog from '../components/ConfirmDialog.vue'
 import ConnectionCreateForm from '../components/connections/ConnectionCreateForm.vue'
+import ConnectionReferenceRepairDialog from '../components/connections/ConnectionReferenceRepairDialog.vue'
 import ProviderApiKeyManagerDialog from '../components/ProviderApiKeyManagerDialog.vue'
 import ProviderBaseUrlManagerDialog from '../components/ProviderBaseUrlManagerDialog.vue'
 import { useConnections } from '../composables/useConnections'
 import { useProviderApiKeyManager } from '../composables/useProviderApiKeyManager'
 import * as relay from '../services/tauri'
-import type { ConnectionProfile, CreateConnectionInput } from '../types/connection'
+import type { ConnectionList, ConnectionProfile, ConnectionReferenceState, CreateConnectionInput } from '../types/connection'
+import { referenceReason, referenceStatusLabels } from '../utils/connectionReferences'
 import type { FileSetFingerprint, ProviderBaseUrlDraft } from '../types/provider'
 
 interface ReferenceItem {
   scope: 'global' | 'cli'
   target: string
   label: string
+  state?: ConnectionReferenceState
 }
 
 const emit = defineEmits<{
   createCliProfiles: [connectionId: string]
+  locateReference: [scope: 'global' | 'cli', target: string]
 }>()
 
 const state = useConnections()
@@ -29,6 +33,7 @@ const createAttempted = shallowRef(false)
 const urlTarget = shallowRef<ConnectionProfile | null>(null)
 const keyTarget = shallowRef<ConnectionProfile | null>(null)
 const deleteTarget = shallowRef<ConnectionProfile | null>(null)
+const repairTarget = shallowRef<ConnectionReferenceState | null>(null)
 const renamed = shallowRef('')
 const successMessage = shallowRef<string | null>(null)
 const successMessageId = shallowRef(0)
@@ -138,7 +143,20 @@ function references(id: string): ReferenceItem[] {
   const cliRefs = Object.entries(state.catalog.value?.cliBindings ?? {})
     .filter(([, binding]) => binding.connectionId === id)
     .map(([name]) => ({ scope: 'cli' as const, target: name, label: `CLI：${name}` }))
-  return [...globalRefs, ...cliRefs]
+  return [...globalRefs, ...cliRefs].map(item => {
+    const checked = state.catalog.value?.referenceStates?.find(row => row.scope === item.scope && row.target === item.target)
+    return { ...item, state: checked, label: `${item.scope === 'global' ? '全局' : 'CLI'}：${checked?.targetName ? `${checked.targetName}（${item.target}）` : item.target} · ${checked ? referenceStatusLabels[checked.status] : '暂无法核验'}` }
+  })
+}
+
+function attentionCount(id: string) {
+  return references(id).filter(item => !item.state || item.state.status !== 'matched').length
+}
+
+function repaired(catalog: ConnectionList) {
+  repairTarget.value = null
+  state.acceptSaved(catalog)
+  notifySuccess('关联已处理，连接档案与其他入口已保留。')
 }
 </script>
 
@@ -168,7 +186,7 @@ function references(id: string): ReferenceItem[] {
     </header>
 
     <p class="sync-notice">
-      <strong>同步规则：</strong>保存共享地址或 Key 新值会自动同步全部明确引用；正在运行的终端需重启或刷新环境。被引用的档案与条目须先改选后才能删除。
+      <strong>同步规则：</strong>保存共享地址或 Key 新值会自动同步全部明确引用；正在运行的终端需重启或刷新环境。删除前请先处理异常登记，或在正常入口改选。
     </p>
 
     <AppNotification :message="successMessage" :message-id="successMessageId" level="success" />
@@ -188,6 +206,9 @@ function references(id: string): ReferenceItem[] {
         v-for="profile in profiles"
         :key="profile.id"
         class="connection-card"
+        data-reference-owner
+        tabindex="-1"
+        :aria-label="`连接档案 ${profile.name}`"
         shadow="never"
       >
         <div class="card-head">
@@ -234,7 +255,7 @@ function references(id: string): ReferenceItem[] {
 
         <div class="reference-box">
           <span class="preview-label">
-            {{ references(profile.id).length > 0 ? `被引用（${references(profile.id).length} 处）` : '引用状态' }}
+            {{ references(profile.id).length > 0 ? `已登记关联 ${references(profile.id).length} · 需处理 ${attentionCount(profile.id)}` : '引用状态' }}
           </span>
           <div v-if="references(profile.id).length > 0" class="ref-tags">
             <ElTag
@@ -242,10 +263,23 @@ function references(id: string): ReferenceItem[] {
               :key="`${refItem.scope}-${refItem.target}`"
               size="small"
               effect="plain"
-              :type="refItem.scope === 'global' ? 'primary' : 'success'"
+              :type="!refItem.state || refItem.state.status !== 'matched' ? 'warning' : refItem.scope === 'global' ? 'primary' : 'success'"
+              :title="refItem.state?.reasons.map(referenceReason).join(' ')"
               class="ref-tag"
             >
               {{ refItem.label }}
+              <ElButton
+                v-if="refItem.state?.status === 'matched'"
+                text size="small" native-type="button" :disabled="busy"
+                :aria-label="`定位 ${refItem.scope === 'global' ? '全局' : 'CLI'} ${refItem.target}`"
+                @click="emit('locateReference', refItem.scope, refItem.target)"
+              >定位目标</ElButton>
+              <ElButton
+                v-if="refItem.state && ['missingTarget', 'modified'].includes(refItem.state.status)"
+                text size="small" native-type="button" :disabled="busy"
+                :aria-label="`处理 ${refItem.scope === 'global' ? '全局' : 'CLI'} ${refItem.target} 的关联`"
+                @click="repairTarget = refItem.state"
+              >{{ refItem.state.status === 'missingTarget' ? '清理此记录' : '处理关联' }}</ElButton>
             </ElTag>
           </div>
           <p v-else class="unref-text">暂未被全局配置或 CLI Profiles 引用，可安全删除。</p>
@@ -275,7 +309,7 @@ function references(id: string): ReferenceItem[] {
               native-type="button"
               type="danger"
               plain
-              :title="references(profile.id).length > 0 ? '该档案正在被引用，请先在对应全局配置或 CLI Profile 中改选后再删除' : '删除此连接档案'"
+              :title="references(profile.id).length > 0 ? '该档案仍有登记关联，请先处理异常关联或在对应入口改选后再删除' : '删除此连接档案'"
               :disabled="busy || references(profile.id).length > 0"
               @click="deleteTarget = profile"
             >
@@ -283,7 +317,7 @@ function references(id: string): ReferenceItem[] {
             </ElButton>
           </div>
           <p v-if="references(profile.id).length > 0" class="delete-hint">
-            正被 {{ references(profile.id).length }} 处配置引用，请先改选后再删除。
+            仍有 {{ references(profile.id).length }} 条登记，请先处理异常关联或在对应入口改选后再删除。
           </p>
         </div>
       </ElCard>
@@ -298,6 +332,8 @@ function references(id: string): ReferenceItem[] {
       @cancel="closeCreate"
       @refresh="state.refresh"
     />
+
+    <ConnectionReferenceRepairDialog :reference="repairTarget" :catalog="state.catalog.value" @close="repairTarget = null" @saved="repaired" />
 
     <ProviderBaseUrlManagerDialog
       :open="Boolean(urlTarget)"

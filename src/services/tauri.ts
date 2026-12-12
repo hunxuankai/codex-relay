@@ -36,6 +36,9 @@ import type { UpdateProgress, UpdateSession } from '../types/update'
 import type {
   BindConnectionInput,
   ConnectionList,
+  ConnectionReferenceRepair,
+  PrepareConnectionReferenceRepairInput,
+  RebindConnectionReferenceInput,
   CreateCliProfilesInput,
   CreateConnectionInput,
   FetchCliProfileModelsInput,
@@ -86,6 +89,9 @@ export function listProviders(): Promise<ProviderListState> {
 }
 
 export function listConnectionProfiles(): Promise<ConnectionList> { return call('list_connection_profiles') }
+export function prepareConnectionReferenceRepair(input: PrepareConnectionReferenceRepairInput): Promise<ConnectionReferenceRepair> { return call('prepare_connection_reference_repair', { input }) }
+export function clearMissingConnectionReference(repairToken: string): Promise<ConnectionList> { return call('clear_missing_connection_reference', { repairToken }) }
+export function rebindConnectionReference(input: RebindConnectionReferenceInput): Promise<ConnectionList> { return call('rebind_connection_reference', { input }) }
 export function createConnectionProfile(input: CreateConnectionInput): Promise<ConnectionList> { return call('create_connection_profile', { input }) }
 export function saveConnectionBaseUrls(input: SaveConnectionUrlsInput): Promise<ConnectionList> { return call('save_connection_base_urls', { input }) }
 export function saveConnectionApiKeys(input: SaveConnectionKeysInput): Promise<ConnectionList> { return call('save_connection_api_keys', { input }) }

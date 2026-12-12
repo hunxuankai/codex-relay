@@ -63,13 +63,30 @@ describe('CLI Profiles', () => {
     commands.listCliProfiles.mockResolvedValue(inventory)
     commands.prepareProfileKeyEdit.mockResolvedValue(edit)
     commands.openProfileEnvironmentSettings.mockResolvedValue(undefined)
-    commands.listConnectionProfiles.mockResolvedValue({ profiles: [], globalBindings: {}, cliBindings: {}, modelOptions: [], fingerprints: {} })
+    commands.listConnectionProfiles.mockResolvedValue({ profiles: [], globalBindings: {}, cliBindings: {}, modelOptions: [], referenceStates: [], fingerprints: {} })
     commands.onProvidersChanged.mockResolvedValue(() => {})
     writeText.mockResolvedValue(undefined)
     vi.stubGlobal('navigator', { clipboard: { writeText } })
   })
 
   afterEach(() => vi.unstubAllGlobals())
+
+  it('引用定位只聚焦一次，刷新扫描不抢走工具栏焦点', async () => {
+    const wrapper = mount(CliProfilesView, { attachTo: document.body, props: { focusProfileName: 'agentrouter' } })
+    await flushPromises()
+    expect(document.activeElement).toBe(wrapper.get('[aria-label="CLI Profile agentrouter"]').element)
+    const refresh = wrapper.findAll('button').find(button => button.text() === '刷新')!
+    commands.listCliProfiles.mockResolvedValue({ ...inventory, profiles: inventory.profiles.map(profile => ({ ...profile })) })
+    refresh.element.focus()
+    await refresh.trigger('click')
+    await flushPromises()
+    expect(document.activeElement).toBe(refresh.element)
+    await wrapper.setProps({ focusProfileName: null })
+    await wrapper.setProps({ focusProfileName: 'agentrouter' })
+    await flushPromises()
+    expect(document.activeElement).toBe(wrapper.get('[aria-label="CLI Profile agentrouter"]').element)
+    wrapper.unmount()
+  })
 
   it('配置内 Token 使用对应编辑目标和生效提示，不展示环境变量状态', async () => {
     commands.listCliProfiles.mockResolvedValue({
@@ -159,6 +176,7 @@ describe('CLI Profiles', () => {
       }],
       globalBindings: {},
       cliBindings: { agentrouter: { connectionId: 'connection', baseUrlId: 'url', apiKeyId: 'primary', authMode: 'envKey' } },
+      referenceStates: [{ scope: 'cli', target: 'agentrouter', connectionId: 'connection', targetName: null, status: 'modified', reasons: ['authModeChanged'], actualAuthMode: 'bearerToken', observation: 'changed' }],
       modelOptions: [],
       fingerprints: { config: missing, auth: missing, providers: missing, preferences: missing },
     } satisfies ConnectionList)
@@ -178,11 +196,8 @@ describe('CLI Profiles', () => {
     expect(panel.text()).toContain('主地址')
     expect(panel.text()).not.toContain('共享档案')
     expect(panel.text()).toContain('配置内 Token')
-    await panel.get('[aria-label="修改 agentrouter 的连接档案"]').trigger('click')
-    await flushPromises()
-    const mode = panel.findAllComponents(ElSelect).find(item => item.props('ariaLabel') === '选择关联认证方式')!
-    expect(mode.props('modelValue')).toBe('bearerToken')
-    expect(panel.text()).toContain('Token 以明文写入当前 Profile')
+    expect(panel.text()).toContain('配置已变化')
+    expect(panel.get('[aria-label="处理 agentrouter 的连接档案关联"]').text()).toBe('处理关联')
     expect(commands.bindCliConnection).not.toHaveBeenCalled()
     wrapper.unmount()
   })
@@ -197,6 +212,7 @@ describe('CLI Profiles', () => {
       }],
       globalBindings: {},
       cliBindings: { agentrouter: { connectionId: 'connection', baseUrlId: 'url', apiKeyId: 'primary', authMode: 'envKey' } },
+      referenceStates: [{ scope: 'cli', target: 'agentrouter', connectionId: 'connection', targetName: null, status: 'matched', reasons: [], actualAuthMode: 'envKey', observation: 'current' }],
       modelOptions: [],
       fingerprints: { config: missing, auth: missing, providers: missing, preferences: missing },
     }
@@ -300,6 +316,7 @@ describe('CLI Profiles', () => {
         agentrouter: { connectionId: 'shared-connection', baseUrlId: 'url', apiKeyId: 'primary', authMode: 'envKey' },
         qiandao: { connectionId: 'shared-connection', baseUrlId: 'url', apiKeyId: 'backup', authMode: 'bearerToken' },
       },
+      referenceStates: [],
       modelOptions: [],
       fingerprints: { config: missing, auth: missing, providers: missing, preferences: missing },
     }
@@ -476,6 +493,7 @@ describe('CLI Profiles', () => {
       profiles: [],
       globalBindings: {},
       cliBindings: {},
+      referenceStates: [],
       modelOptions: [],
       fingerprints: { config: missing, auth: missing, providers: missing, preferences: missing },
     }
@@ -484,6 +502,7 @@ describe('CLI Profiles', () => {
       new RelayCommandError('INVALID_MODEL_ID', '模型名称格式无效，请检查后重试。'),
     ).mockResolvedValueOnce({
       ...catalog,
+      referenceStates: [],
       modelOptions: [{
         target: { kind: 'profile', profileName: 'agentrouter' },
         manualModels: ['manual-model'],
@@ -542,6 +561,7 @@ describe('CLI Profiles', () => {
       }],
       globalBindings: {},
       cliBindings: { agentrouter: { connectionId: 'connection', baseUrlId: 'url', apiKeyId: 'primary', authMode: 'bearerToken' } },
+      referenceStates: [],
       modelOptions: [{
         target: { kind: 'connectionKey', connectionId: 'connection', baseUrlId: 'url', apiKeyId: 'primary' },
         manualModels: ['cached-manual'],
@@ -555,6 +575,7 @@ describe('CLI Profiles', () => {
       .mockRejectedValueOnce(new RelayCommandError('MODEL_LIST_TIMEOUT', '获取模型列表超时，请稍后重试或手动添加模型。'))
       .mockResolvedValue({
       ...catalog,
+      referenceStates: [],
       modelOptions: [{
         target: { kind: 'connectionKey', connectionId: 'connection', baseUrlId: 'url', apiKeyId: 'primary' },
         manualModels: ['cached-manual'],
@@ -608,6 +629,7 @@ describe('CLI Profiles', () => {
       }],
       globalBindings: {},
       cliBindings: {},
+      referenceStates: [],
       modelOptions: [],
       fingerprints: { config: missing, auth: missing, providers: missing, preferences: missing },
     }
