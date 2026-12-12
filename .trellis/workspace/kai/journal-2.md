@@ -745,3 +745,36 @@ CLI Profiles 按连接档案分组为组卡并默认展开入口行；未关联�
 ### 下一步
 
 - 无，任务已完成
+
+
+## 会话 81：支持 GPT-6.3 Astra 并打包
+
+**日期**：2026-12-12
+**任务**：支持 GPT-6.3 Astra 并打包
+**分支**：`main`
+
+### 摘要
+
+新增 GPT-6.3 Astra Provider 支持：默认 low，允许 low/medium/high/xhigh/max 与 Fast，严格拒绝 ultra/none，并同步开发预览和模型能力规范。相关 Rust 测试 33 项、路径安全 3 项、前端测试 31 项，以及 TypeScript、rustfmt、core Clippy 通过。npm run build 生成 0.7.0 Release 主程序和 x64 NSIS 安装器，SHA-256 已记入归档 verification.md；两份产物 Authenticode 均为 NotSigned。未运行安装器、未安装或发布。
+
+### 主要改动
+
+- 未提供详细改动清单；请参见上方摘要。
+
+### Git 提交
+
+| 哈希 | 消息 |
+|------|---------|
+| `aacf3dd` | （见 Git 日志） |
+
+### 测试
+
+- 本次会话未记录验证结果。
+
+### 状态
+
+[OK] **已完成**
+
+### 下一步
+
+- 无，任务已完成
