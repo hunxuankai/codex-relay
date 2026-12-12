@@ -1,0 +1,31 @@
+{
+  "id": "package-desktop-fixes",
+  "name": "package-desktop-fixes",
+  "title": "打包桌面交互修复版 Windows 安装包",
+  "description": "按当前 0.7.0 版本构建本地 Release 和 NSIS，验证实际产物与哈希，不发布或安装。",
+  "status": "in_progress",
+  "dev_type": null,
+  "scope": null,
+  "package": null,
+  "priority": "P2",
+  "creator": "kai",
+  "assignee": "kai",
+  "createdAt": "2026-12-12",
+  "completedAt": null,
+  "branch": null,
+  "base_branch": "main",
+  "worktree_path": null,
+  "commit": null,
+  "pr_url": null,
+  "subtasks": [],
+  "children": [],
+  "parent": null,
+  "relatedFiles": [
+    "package.json",
+    "src-tauri/Cargo.toml",
+    "src-tauri/tauri.conf.json",
+    "src-tauri/installer/custom-installer.nsi"
+  ],
+  "notes": "本地 0.7.0 Release/NSIS 已生成，npm run check 与 npm run build 均退出 0，产物和 SHA-256 见 verification.md；未安装、未发布。",
+  "meta": {}
+}
