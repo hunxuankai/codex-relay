@@ -264,6 +264,93 @@ async fn editing_provider_to_gpt_6_2_sol_saves_and_applies_model_preferences() {
     assert_gpt_6_ultra_model_preferences("gpt-6.2-sol").await;
 }
 
+#[tokio::test]
+async fn editing_provider_to_gpt_6_3_astra_saves_and_applies_model_preferences() {
+    let (_directory, paths, service) = setup();
+    let state = service.list_providers().unwrap();
+    let model = state
+        .model_catalog
+        .iter()
+        .find(|model| model.id == "gpt-6.3-astra")
+        .expect("the editor catalog should offer gpt-6.3-astra");
+    assert_eq!(
+        model.reasoning_efforts,
+        ["low", "medium", "high", "xhigh", "max"]
+    );
+    assert_eq!(model.default_reasoning_effort, "low");
+    assert!(model.supports_fast);
+
+    service
+        .update_provider(UpdateProviderInput {
+            id: "provider-a".into(),
+            name: "Provider A".into(),
+            wire_api: "responses".into(),
+            models: vec!["gpt-6.3-astra".into()],
+            fast_enabled: true,
+            sync_if_active: true,
+            expected_files: state.fingerprints,
+        })
+        .await
+        .unwrap();
+
+    let mut state = service.list_providers().unwrap();
+    assert_eq!(
+        state.providers[0].selected_model.as_deref(),
+        Some("gpt-6.3-astra")
+    );
+    assert_eq!(state.providers[0].reasoning_efforts["gpt-6.3-astra"], "low");
+    assert!(state.providers[0].fast_enabled);
+
+    for effort in ["low", "medium", "high", "xhigh", "max"] {
+        service
+            .update_provider_preference(UpdateProviderPreferenceInput {
+                provider_id: "provider-a".into(),
+                model: "gpt-6.3-astra".into(),
+                reasoning_effort: effort.into(),
+                expected_files: state.fingerprints,
+            })
+            .await
+            .unwrap();
+
+        state = service.list_providers().unwrap();
+        assert_eq!(
+            state.providers[0].reasoning_efforts["gpt-6.3-astra"],
+            effort
+        );
+        assert!(state.providers[0].fast_enabled);
+        let config = fs::read_to_string(&paths.config_file).unwrap();
+        let document = config.parse::<toml_edit::DocumentMut>().unwrap();
+        assert_eq!(document["model"].as_str(), Some("gpt-6.3-astra"));
+        assert_eq!(document["model_reasoning_effort"].as_str(), Some(effort));
+        assert_eq!(document["service_tier"].as_str(), Some("fast"));
+    }
+
+    let managed_paths = [
+        &paths.config_file,
+        &paths.auth_file,
+        &paths.providers_file,
+        &paths.provider_preferences_file,
+    ];
+    let original_files = managed_paths.map(|path| fs::read(path).unwrap());
+    for effort in ["ultra", "none"] {
+        let error = service
+            .update_provider_preference(UpdateProviderPreferenceInput {
+                provider_id: "provider-a".into(),
+                model: "gpt-6.3-astra".into(),
+                reasoning_effort: effort.into(),
+                expected_files: service.list_providers().unwrap().fingerprints,
+            })
+            .await
+            .unwrap_err();
+
+        assert_eq!(error.code(), "INVALID_MODEL_REASONING_EFFORT");
+        assert_eq!(
+            managed_paths.map(|path| fs::read(path).unwrap()),
+            original_files
+        );
+    }
+}
+
 async fn assert_gpt_6_ultra_model_preferences(model_id: &str) {
     let (_directory, paths, service) = setup();
     let state = service.list_providers().unwrap();

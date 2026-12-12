@@ -42,6 +42,7 @@ export function installPreviewMock(rawScenario: string, rawTheme?: string | null
   })
 
   const modelCatalog: ModelCatalogItem[] = [
+    { id: 'gpt-6.3-astra', reasoningEfforts: ['low', 'medium', 'high', 'xhigh', 'max'], defaultReasoningEffort: 'low', supportsFast: true },
     { id: 'gpt-6.2-astra', reasoningEfforts: ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'], defaultReasoningEffort: 'low', supportsFast: true },
     { id: 'gpt-6.1-sol', reasoningEfforts: ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'], defaultReasoningEffort: 'low', supportsFast: true },
     { id: 'gpt-5.6-sol', reasoningEfforts: ['none', 'low', 'medium', 'high', 'xhigh', 'max'], defaultReasoningEffort: 'medium', supportsFast: true },

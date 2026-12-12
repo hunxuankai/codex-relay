@@ -140,6 +140,7 @@ pub fn serialize_store(store: &ProviderPreferenceStore) -> Result<Vec<u8>, AppEr
 
 ### 3. 契约
 
+- `gpt-6.3-astra` 仅支持 `low / medium / high / xhigh / max`，默认 `low`，支持 Fast，不支持 `ultra`。
 - `gpt-6-astra` 仅支持 `low / medium / high / xhigh / max`，默认 `low`，支持 Fast。
 - `gpt-6.2-astra`、`gpt-6.2-sol` 和 `gpt-6.1-sol` 支持 `low / medium / high / xhigh / max / ultra`，默认 `low`，支持 Fast；不支持 `none`。
 - 新增模型能力以可核验的模型元数据为依据，不能按名称沿用旧代型号；目录测试必须覆盖完整推理强度集合和默认值。
@@ -153,6 +154,8 @@ pub fn serialize_store(store: &ProviderPreferenceStore) -> Result<Vec<u8>, AppEr
 | 输入或操作 | 结果 |
 |---|---|
 | `gpt-6-astra` 的五个有效强度 | 可保存并按当前/非当前 Provider 语义投影 |
+| `gpt-6.3-astra` 的五个有效强度 | 可保存并按当前/非当前 Provider 语义投影 |
+| `gpt-6.3-astra` 的 `ultra`、`none` | `INVALID_MODEL_REASONING_EFFORT`，受管文件不变 |
 | 新选择 `gpt-6-astra` 的 `ultra`、`none` | `INVALID_MODEL_REASONING_EFFORT`，受管文件不变 |
 | v4 文件中的 `gpt-6-astra` / `ultra` | 读取为 `max`，标记待升级，磁盘不变 |
 | `gpt-6.2-astra`、`gpt-6.2-sol` 或 `gpt-6.1-sol` 的 `ultra` | 正常保存和读取，不做旧型号偏好转换 |
