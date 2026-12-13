@@ -180,6 +180,19 @@ impl AppState {
             )
         })
     }
+
+    pub fn open_cli_profile_file(&self, profile_name: &str) -> Result<(), AppError> {
+        let path = self
+            .cli_profile_service
+            .resolve_profile_file(profile_name)?;
+        notepad_command(&path).spawn().map(|_| ()).map_err(|error| {
+            AppError::new(
+                "OPEN_CLI_PROFILE_FILE_FAILED",
+                "无法使用记事本打开 CLI Profile 配置文件。",
+                error.to_string(),
+            )
+        })
+    }
 }
 
 fn notepad_command(path: &Path) -> Command {

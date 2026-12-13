@@ -78,3 +78,18 @@ pub async fn apply_profile_provider_key(
 pub fn open_profile_environment_settings(state: tauri::State<'_, AppState>) -> CommandResult<()> {
     command_result(state.cli_profile_service.open_settings())
 }
+
+pub(crate) fn open_cli_profile_file_inner(
+    state: &AppState,
+    profile_name: String,
+) -> CommandResult<()> {
+    command_result(state.open_cli_profile_file(&profile_name))
+}
+
+#[tauri::command]
+pub fn open_cli_profile_file(
+    state: tauri::State<'_, AppState>,
+    profile_name: String,
+) -> CommandResult<()> {
+    open_cli_profile_file_inner(&state, profile_name)
+}

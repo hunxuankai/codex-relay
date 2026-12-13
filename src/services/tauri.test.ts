@@ -40,6 +40,7 @@ import {
   keepProfileKey,
   onProvidersChanged,
   openBackupFile,
+  openCliProfileFile,
   openCodexDirectory,
   restoreBackup,
   reorderProviders,
@@ -183,6 +184,9 @@ describe('Tauri service boundary', () => {
     expect(invokeMock).toHaveBeenLastCalledWith('save_profile_key', { input: { profileName: 'one', token: 'lease', newKey: 'test-key-ipc-not-real' } })
     await keepProfileKey('one', 'fresh-lease')
     expect(invokeMock).toHaveBeenLastCalledWith('keep_profile_key', { profileName: 'one', token: 'fresh-lease' })
+    invokeMock.mockResolvedValue(success(null))
+    await openCliProfileFile('one')
+    expect(invokeMock).toHaveBeenLastCalledWith('open_cli_profile_file', { profileName: 'one' })
   })
 
   beforeEach(() => {

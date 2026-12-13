@@ -208,6 +208,14 @@ pub struct FetchCliProfileModelsInput {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ApplyCliProfileModelInput {
+    pub profile_name: String,
+    pub model_id: String,
+    pub expected_files: FileSetFingerprint,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CreateConnectionInput {
     pub name: String,
     pub base_url_name: String,

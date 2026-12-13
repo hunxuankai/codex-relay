@@ -44,6 +44,12 @@ export interface FetchCliProfileModelsInput {
   expectedFiles: FileSetFingerprint
 }
 
+export interface ApplyCliProfileModelInput {
+  profileName: string
+  modelId: string
+  expectedFiles: FileSetFingerprint
+}
+
 export interface ConnectionList {
   profiles: readonly ConnectionProfile[]
   globalBindings: Readonly<Record<string, ConnectionBinding>>

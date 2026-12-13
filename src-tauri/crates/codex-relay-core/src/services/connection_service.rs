@@ -946,6 +946,171 @@ impl ConnectionService {
         self.list()
     }
 
+    pub async fn apply_cli_profile_model(
+        &self,
+        input: ApplyCliProfileModelInput,
+    ) -> Result<ConnectionList, AppError> {
+        if !super::cli_profile_catalog::valid_profile_name(&input.profile_name) {
+            return Err(AppError::new(
+                "INVALID_CLI_PROFILE_NAME",
+                "Profile 名称格式无效。",
+                "invalid profile name for model apply",
+            ));
+        }
+        if !super::cli_profile_catalog::valid_model_id(&input.model_id) {
+            return Err(invalid_model_candidate());
+        }
+        let before = ConnectionState::load(self.providers.paths())?;
+        if input.expected_files != before.fingerprints {
+            return Err(AppError::new(
+                "EXTERNAL_MODIFICATION_CONFLICT",
+                "配置或关联信息已变化，请刷新后重试。",
+                "apply profile model baseline conflict",
+            ));
+        }
+        let paths = self.providers.paths();
+        let original =
+            super::transaction_service::coordinated::read_profile(paths, &input.profile_name)?
+                .ok_or_else(|| {
+                    AppError::new(
+                        "CLI_PROFILE_NOT_FOUND",
+                        "未找到该 CLI Profile，请刷新列表后重试。",
+                        "profile file missing while applying model",
+                    )
+                })?;
+        if let Some(binding) = before
+            .preferences
+            .connections
+            .cli_bindings
+            .get(&input.profile_name)
+            && let Ok((_, key)) = before.resolve(binding)
+            && !key.is_empty()
+            && input.model_id.contains(key)
+        {
+            return Err(invalid_model_candidate());
+        }
+        let source = std::str::from_utf8(&original).map_err(|_| {
+            AppError::new(
+                "INVALID_CONFIG_TOML",
+                "Profile 配置文件不是有效的 UTF-8 文本，未修改。",
+                "cli profile config is not valid utf-8",
+            )
+        })?;
+        let mut doc = super::config_service::parse_document(source)?;
+        if document_contains_secret_in_model(&doc, &input.model_id) {
+            return Err(invalid_model_candidate());
+        }
+        doc["model"] = toml_edit::value(&input.model_id);
+        let replacement = doc.to_string().into_bytes();
+
+        let original_hash = super::connection_state::digest(&original);
+        let replacement_hash = super::connection_state::digest(&replacement);
+        // 仅从磁盘原始偏好读取基线，不把内存补全的旧 Provider 投影单独写回。
+        let mut disk_preferences =
+            ProviderPreferenceService::new(paths.provider_preferences_file.clone()).load()?;
+        let expected_binding = disk_preferences
+            .connections
+            .cli_bindings
+            .get(&input.profile_name)
+            .cloned();
+        let sync_binding_hash = expected_binding.as_ref().is_some_and(|binding| {
+            binding.profile_sha256.as_deref() == Some(original_hash.as_str())
+        });
+        let preferences_change = if sync_binding_hash {
+            if let Some(binding) = disk_preferences
+                .connections
+                .cli_bindings
+                .get_mut(&input.profile_name)
+            {
+                binding.profile_sha256 = Some(replacement_hash.clone());
+            }
+            super::transaction_service::FileChange::Write(
+                super::provider_preference_service::serialize_store(&disk_preferences)?,
+            )
+        } else {
+            super::transaction_service::FileChange::Unchanged
+        };
+
+        let profile_name = input.profile_name;
+        let model_id = input.model_id;
+        let preflight_paths = paths.clone();
+        let preflight_name = profile_name.clone();
+        let verify_name = profile_name.clone();
+        let verify_model = model_id;
+        let verify_hash = replacement_hash;
+
+        self.providers
+            .transaction_service
+            .execute_coordinated_with_preflight(
+                super::transaction_service::coordinated::CoordinatedRequest {
+                    files: super::transaction_service::TransactionRequest {
+                        operation: crate::models::transaction::TransactionOperation::UpdateProvider,
+                        provider_id: None,
+                        expected_files: Some(input.expected_files),
+                        changes: super::transaction_service::FileChanges {
+                            config: super::transaction_service::FileChange::Unchanged,
+                            auth: super::transaction_service::FileChange::Unchanged,
+                            providers: super::transaction_service::FileChange::Unchanged,
+                            preferences: preferences_change,
+                        },
+                    },
+                    profiles: vec![super::transaction_service::coordinated::ProfileFileChange {
+                        name: profile_name,
+                        expected: Some(original),
+                        replacement: Some(replacement),
+                    }],
+                    environment: Vec::new(),
+                },
+                None,
+                move || {
+                    let latest = ProviderPreferenceService::new(
+                        preflight_paths.provider_preferences_file.clone(),
+                    )
+                    .load()?;
+                    if latest.connections.cli_bindings.get(&preflight_name)
+                        != expected_binding.as_ref()
+                    {
+                        return Err(connection_conflict());
+                    }
+                    Ok(())
+                },
+                move |paths| {
+                    let actual = super::transaction_service::coordinated::read_profile(
+                        paths,
+                        &verify_name,
+                    )?
+                    .ok_or_else(connection_conflict)?;
+                    let text = std::str::from_utf8(&actual).map_err(|_| connection_conflict())?;
+                    let parsed = super::config_service::parse_document(text)?;
+                    if parsed.get("model").and_then(toml_edit::Item::as_str)
+                        != Some(verify_model.as_str())
+                    {
+                        return Err(connection_conflict());
+                    }
+                    if sync_binding_hash {
+                        let actual_hash = super::connection_state::digest(&actual);
+                        let saved = ProviderPreferenceService::new(
+                            paths.provider_preferences_file.clone(),
+                        )
+                        .load()?;
+                        if actual_hash != verify_hash
+                            || saved
+                                .connections
+                                .cli_bindings
+                                .get(&verify_name)
+                                .and_then(|binding| binding.profile_sha256.as_deref())
+                                != Some(verify_hash.as_str())
+                        {
+                            return Err(connection_conflict());
+                        }
+                    }
+                    Ok(())
+                },
+            )
+            .await?;
+        self.list()
+    }
+
     pub async fn delete_cli_profile(
         &self,
         profile_name: &str,
@@ -1213,6 +1378,19 @@ fn profile_base_url<'a>(
         .as_table_like()?
         .get("base_url")?
         .as_str()
+}
+
+fn document_contains_secret_in_model(doc: &toml_edit::DocumentMut, model_id: &str) -> bool {
+    doc.get("model_providers")
+        .and_then(toml_edit::Item::as_table_like)
+        .is_some_and(|providers| {
+            providers.iter().any(|(_, item)| {
+                item.as_table_like()
+                    .and_then(|table| table.get("experimental_bearer_token"))
+                    .and_then(toml_edit::Item::as_str)
+                    .is_some_and(|token| !token.is_empty() && model_id.contains(token))
+            })
+        })
 }
 
 fn profile_connection_required() -> AppError {

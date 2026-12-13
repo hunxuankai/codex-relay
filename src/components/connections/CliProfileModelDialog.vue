@@ -23,13 +23,15 @@ const props = withDefaults(defineProps<{
   networkProxyEnabled: boolean
   busy: boolean
   errorMessage?: string | null
-}>(), { errorMessage: null })
+  successMessage?: string | null
+}>(), { errorMessage: null, successMessage: null })
 
 const emit = defineEmits<{
   cancel: []
   add: [modelId: string]
   remove: [modelId: string]
   fetch: [useProxy: boolean]
+  apply: [modelId: string]
   copy: [command: string]
 }>()
 
@@ -86,6 +88,12 @@ watch(() => props.open, async (open) => {
 })
 
 watch(() => [props.profileName, props.candidateScope], resetDraft)
+watch(() => props.currentModel, (model) => {
+  if (model && selectedModel.value === model) {
+    selectedModel.value = ''
+    clearCopyFeedback()
+  }
+})
 watch(selectedModel, clearCopyFeedback)
 
 onBeforeUnmount(() => {
@@ -142,11 +150,12 @@ function copyCommand() {
           <ElTag v-if="modelSource === 'default'" type="info" effect="plain" size="small">继承默认配置</ElTag>
         </div>
         <p class="model-dialog-help">
-          选择候选后复制的命令只对本次启动使用模型覆盖，不会修改 Profile。
+          点击候选后的「应用到配置」可直接将该模型写入当前 Profile 的配置文件；选中后「复制命令」仅本次启动覆盖，不修改文件。
         </p>
       </div>
 
       <div v-if="errorMessage" class="model-dialog-error" role="alert">{{ errorMessage }}</div>
+      <div v-if="successMessage" class="model-dialog-success" role="status">{{ successMessage }}</div>
 
       <form class="model-add-form" aria-label="手动添加模型候选" @submit.prevent="addModel">
         <label class="model-field">
@@ -196,19 +205,33 @@ function copyCommand() {
                 <ElTag v-if="candidate.fetched" type="success" effect="plain" size="small">获取</ElTag>
               </span>
             </button>
-            <ElButton
-              v-if="candidate.manual"
-              class="remove-model-button"
-              type="danger"
-              plain
-              size="small"
-              native-type="button"
-              :aria-label="`移除手动模型 ${candidate.id}`"
-              :disabled="busy"
-              @click="emit('remove', candidate.id)"
-            >
-              移除
-            </ElButton>
+            <div class="candidate-row-actions">
+              <ElButton
+                class="apply-model-button"
+                type="primary"
+                plain
+                size="small"
+                native-type="button"
+                :aria-label="`将模型 ${candidate.id} 应用到 ${profileName} 配置`"
+                :disabled="busy"
+                @click="emit('apply', candidate.id)"
+              >
+                应用到配置
+              </ElButton>
+              <ElButton
+                v-if="candidate.manual"
+                class="remove-model-button"
+                type="danger"
+                plain
+                size="small"
+                native-type="button"
+                :aria-label="`移除手动模型 ${candidate.id}`"
+                :disabled="busy"
+                @click="emit('remove', candidate.id)"
+              >
+                移除
+              </ElButton>
+            </div>
           </li>
         </ul>
       </section>
@@ -320,6 +343,15 @@ function copyCommand() {
   font-size: 0.82rem;
 }
 
+.model-dialog-success {
+  padding: 0.55rem 0.75rem;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--success-border);
+  background: var(--success-soft);
+  color: var(--success);
+  font-size: 0.82rem;
+}
+
 .model-add-form {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
@@ -425,6 +457,19 @@ function copyCommand() {
   font-size: 0.82rem;
 }
 
+.candidate-row-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem;
+  flex-shrink: 0;
+}
+
+.candidate-row-actions :deep(.el-button + .el-button) {
+  margin-left: 0;
+}
+
+.apply-model-button,
 .remove-model-button {
   min-height: 32px;
 }

@@ -42,4 +42,11 @@ describe('连接档案 IPC', () => {
     expect(invoke).toHaveBeenLastCalledWith('rebind_connection_reference', { input })
     expect(JSON.stringify(invoke.mock.calls)).not.toContain('apiKey"')
   })
+  it('应用 CLI Profile 模型命令只传 profileName、modelId 与文件基线', async () => {
+    invoke.mockResolvedValue({ success: true, data: { profiles: [] } })
+    const input = { profileName: 'agentrouter', modelId: 'gpt-6.2-astra', expectedFiles: {} as never }
+    await relay.applyCliProfileModel(input)
+    expect(invoke).toHaveBeenLastCalledWith('apply_cli_profile_model', { input })
+    expect(JSON.stringify(invoke.mock.calls)).not.toContain('apiKey"')
+  })
 })

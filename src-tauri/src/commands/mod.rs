@@ -349,6 +349,69 @@ env_key = "FIXTURE_VENDOR_TOKEN"
     }
 
     #[test]
+    fn cli_profile_open_command_rejects_traversal_and_missing_without_leaking_paths() {
+        let (_directory, state) = create_state();
+
+        let traversal =
+            cli_profile_commands::open_cli_profile_file_inner(&state, "..\\outside".into());
+        let traversal_json = serde_json::to_string(&traversal).unwrap();
+        assert!(!traversal.success);
+        assert_eq!(traversal.error.unwrap().code, "INVALID_CLI_PROFILE_NAME");
+        assert!(!traversal_json.contains("outside"));
+        assert!(!traversal_json.contains("CodexRelay"));
+
+        let missing = cli_profile_commands::open_cli_profile_file_inner(&state, "absent".into());
+        assert!(!missing.success);
+        assert_eq!(missing.error.unwrap().code, "CLI_PROFILE_NOT_FOUND");
+    }
+
+    #[tokio::test]
+    async fn cli_profile_apply_model_command_updates_profile_without_leaking_secrets() {
+        let (_directory, state) = create_state();
+        let profile = state.paths.codex_home.join("manual.config.toml");
+        let config = "# keep comment\nmodel_provider = 'provider-a'\n[model_providers.provider-a]\nbase_url = 'https://provider-a.example.test/v1'\nexperimental_bearer_token = 'test-key-cli-apply-not-real'\n";
+        fs::write(&profile, config).unwrap();
+
+        let result = connection_commands::apply_cli_profile_model_inner(
+            &state,
+            crate::models::connection::ApplyCliProfileModelInput {
+                profile_name: "manual".into(),
+                model_id: "gpt-6.2-astra".into(),
+                expected_files: state
+                    .provider_service
+                    .connection_service()
+                    .list()
+                    .unwrap()
+                    .fingerprints,
+            },
+        )
+        .await;
+        assert!(result.success);
+        let json = serde_json::to_string(&result).unwrap();
+        assert!(!json.contains("test-key-cli-apply-not-real"));
+        assert!(!json.contains("test-key-a-not-real"));
+        let saved = fs::read_to_string(&profile).unwrap();
+        assert!(saved.contains("# keep comment"));
+        assert!(saved.contains("model = \"gpt-6.2-astra\""));
+        assert!(saved.contains("test-key-cli-apply-not-real"));
+
+        let listed = cli_profile_commands::list_cli_profiles_inner(&state);
+        assert!(listed.success);
+        let item = listed
+            .data
+            .unwrap()
+            .profiles
+            .into_iter()
+            .find(|item| item.name == "manual")
+            .unwrap();
+        assert_eq!(item.model.as_deref(), Some("gpt-6.2-astra"));
+        assert_eq!(
+            item.model_source,
+            crate::models::cli_profile::ProfileModelSource::Profile
+        );
+    }
+
+    #[test]
     fn backup_open_command_rejects_traversal_without_exposing_a_path() {
         let (_directory, state) = create_state();
 

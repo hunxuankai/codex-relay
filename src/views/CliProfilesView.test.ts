@@ -16,12 +16,14 @@ const commands = vi.hoisted(() => ({
   saveProfileKey: vi.fn(),
   applyProfileProviderKey: vi.fn(),
   openProfileEnvironmentSettings: vi.fn(),
+  openCliProfileFile: vi.fn(),
   listConnectionProfiles: vi.fn(),
   bindCliConnection: vi.fn(),
   createCliProfiles: vi.fn(),
   deleteCliProfile: vi.fn(),
   updateCliProfileModelOptions: vi.fn(),
   fetchCliProfileModels: vi.fn(),
+  applyCliProfileModel: vi.fn(),
   onProvidersChanged: vi.fn(),
 }))
 
@@ -63,6 +65,7 @@ describe('CLI Profiles', () => {
     commands.listCliProfiles.mockResolvedValue(inventory)
     commands.prepareProfileKeyEdit.mockResolvedValue(edit)
     commands.openProfileEnvironmentSettings.mockResolvedValue(undefined)
+    commands.openCliProfileFile.mockResolvedValue(undefined)
     commands.listConnectionProfiles.mockResolvedValue({ profiles: [], globalBindings: {}, cliBindings: {}, modelOptions: [], referenceStates: [], fingerprints: {} })
     commands.onProvidersChanged.mockResolvedValue(() => {})
     writeText.mockResolvedValue(undefined)
@@ -703,6 +706,88 @@ describe('CLI Profiles', () => {
 
     await wrapper.get('[aria-label="清空 CLI Profile 筛选"]').trigger('click')
     expect(wrapper.findAll('article[aria-label^="CLI Profile "]')).toHaveLength(2)
+    wrapper.unmount()
+  })
+
+  it('支持在卡片中点击用记事本打开配置文件，并在打开失败时展示安全错误', async () => {
+    const wrapper = mount(CliProfilesView)
+    await flushPromises()
+
+    await wrapper.get('[aria-label="使用记事本打开 agentrouter 的配置文件"]').trigger('click')
+    await flushPromises()
+    expect(commands.openCliProfileFile).toHaveBeenCalledWith('agentrouter')
+
+    commands.openCliProfileFile.mockRejectedValueOnce(
+      new RelayCommandError('OPEN_CLI_PROFILE_FILE_FAILED', '无法使用记事本打开 CLI Profile 配置文件。'),
+    )
+    await wrapper.get('[aria-label="使用记事本打开 qiandao 的配置文件"]').trigger('click')
+    await flushPromises()
+    expect(commands.openCliProfileFile).toHaveBeenLastCalledWith('qiandao')
+    expect(wrapper.text()).toContain('无法使用记事本打开 CLI Profile 配置文件。')
+    wrapper.unmount()
+  })
+
+  it('在模型命令弹窗获取模型后支持一键应用到当前 Profile 配置文件并刷新默认模型', async () => {
+    const missing = { exists: false, len: 0, modifiedUnixMillis: null, sha256: null }
+    const catalog: ConnectionList = {
+      profiles: [{
+        id: 'connection',
+        name: '共享档案',
+        revision: 1,
+        baseUrls: [{ id: 'url', name: '主地址', url: 'https://shared.example.test/v1' }],
+        apiKeys: [{ id: 'primary', name: '主用' }],
+      }],
+      globalBindings: {},
+      cliBindings: {
+        agentrouter: { connectionId: 'connection', baseUrlId: 'url', apiKeyId: 'primary', authMode: 'bearerToken' },
+      },
+      referenceStates: [],
+      modelOptions: [],
+      fingerprints: { config: missing, auth: missing, providers: missing, preferences: missing },
+    }
+    const fetchedCatalog: ConnectionList = {
+      ...catalog,
+      modelOptions: [{
+        target: { kind: 'connectionKey', connectionId: 'connection', baseUrlId: 'url', apiKeyId: 'primary' },
+        manualModels: [],
+        fetchedModels: ['gpt-6.3-astra', 'gpt-6.2-sol'],
+        fetchedAt: '2026-12-13T00:00:00Z',
+      }],
+    }
+    commands.listConnectionProfiles.mockResolvedValue(catalog)
+    commands.fetchCliProfileModels.mockResolvedValueOnce(fetchedCatalog)
+    commands.applyCliProfileModel.mockResolvedValueOnce(fetchedCatalog)
+    commands.listCliProfiles
+      .mockResolvedValueOnce(inventory)
+      .mockResolvedValueOnce({
+        ...inventory,
+        profiles: [
+          { ...inventory.profiles[0], model: 'gpt-6.3-astra', modelSource: 'profile' },
+          inventory.profiles[1],
+        ],
+      })
+
+    const wrapper = mount(CliProfilesView, { attachTo: document.body })
+    await flushPromises()
+
+    await wrapper.get('[aria-label="管理 agentrouter 的模型候选"]').trigger('click')
+    await flushPromises()
+    const dialog = wrapper.getComponent(CliProfileModelDialog)
+    await dialog.get('[aria-label="获取模型列表"]').trigger('click')
+    await flushPromises()
+
+    await dialog.get('[aria-label="将模型 gpt-6.3-astra 应用到 agentrouter 配置"]').trigger('click')
+    await flushPromises()
+
+    expect(commands.applyCliProfileModel).toHaveBeenCalledWith({
+      profileName: 'agentrouter',
+      modelId: 'gpt-6.3-astra',
+      expectedFiles: fetchedCatalog.fingerprints,
+    })
+    expect(dialog.text()).toContain('已将默认模型「gpt-6.3-astra」应用到 Profile「agentrouter」')
+    expect(dialog.props('currentModel')).toBe('gpt-6.3-astra')
+    expect(dialog.props('modelSource')).toBe('profile')
+    expect(wrapper.get('[aria-label="CLI Profile agentrouter"]').text()).toContain('gpt-6.3-astra')
     wrapper.unmount()
   })
 })

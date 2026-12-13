@@ -678,6 +678,19 @@ export function installPreviewMock(rawScenario: string, rawTheme?: string | null
           revision += 1
           return ok(connections)
         }
+        case 'apply_cli_profile_model': {
+          const input = args?.input as { profileName: string; modelId: string }
+          cliProfiles = {
+            ...cliProfiles,
+            profiles: cliProfiles.profiles.map((item) =>
+              item.name === input.profileName ? { ...item, model: input.modelId, modelSource: 'profile' as const } : item,
+            ),
+          }
+          revision += 1
+          return ok(connectionSnapshot())
+        }
+        case 'open_cli_profile_file':
+          return ok(undefined)
         case 'delete_cli_profile': {
           const targetName = String(args?.profileName ?? '')
           const nextBindings = { ...connections.cliBindings }

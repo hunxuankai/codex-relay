@@ -1971,3 +1971,287 @@ async fn delete_cli_profile_removes_file_and_binding_preserves_env_and_restores_
         unmanaged_content
     );
 }
+
+#[tokio::test]
+async fn apply_cli_profile_model_updates_toml_syncs_intact_binding_and_supports_backup_restore() {
+    let (_root, service, _environment, profile) = restore_fixture().await;
+    let paths = service.providers.paths().clone();
+    let bound_path = paths.codex_home.join("one.config.toml");
+    let initial_bound = "# keep header comment\ncustom_flag = true\nmodel_provider = \"old\"\n[model_providers.old]\nbase_url = \"https://old.example.test/v1\"\n";
+    fs::write(&bound_path, initial_bound).unwrap();
+
+    let bound = service
+        .bind_cli(BindConnectionInput {
+            auth_mode: Some(ProfileAuthMode::BearerToken),
+            target: "one".into(),
+            connection_id: profile.id.clone(),
+            base_url_id: profile.base_urls[0].id.clone(),
+            api_key_id: profile.api_keys[0].id.clone(),
+            expected_files: service.list().unwrap().fingerprints,
+        })
+        .await
+        .unwrap();
+    let before_apply_bytes = fs::read(&bound_path).unwrap();
+    let backups_before = service.providers.list_backups().unwrap().backups;
+
+    // 1. 已绑定且未漂移 Profile：更新 model、保留未知字段、同步 profile_sha256 保持 Matched
+    let applied = service
+        .apply_cli_profile_model(ApplyCliProfileModelInput {
+            profile_name: "one".into(),
+            model_id: "vendor/gpt-6.2:stable".into(),
+            expected_files: bound.fingerprints,
+        })
+        .await
+        .unwrap();
+    let updated_text = fs::read_to_string(&bound_path).unwrap();
+    assert!(updated_text.contains("# keep header comment"));
+    assert!(updated_text.contains("custom_flag = true"));
+    assert!(updated_text.contains("model = \"vendor/gpt-6.2:stable\""));
+    let ref_state = applied
+        .reference_states
+        .iter()
+        .find(|row| row.scope == ConnectionReferenceScope::Cli && row.target == "one")
+        .unwrap();
+    assert_eq!(ref_state.status, ConnectionReferenceStatus::Matched);
+    assert_eq!(
+        applied.cli_bindings["one"].profile_sha256.as_deref(),
+        Some(super::connection_state::digest(updated_text.as_bytes()).as_str())
+    );
+
+    // 通过动态备份可完整回滚到应用前的精确字节
+    let backup = service
+        .providers
+        .list_backups()
+        .unwrap()
+        .backups
+        .into_iter()
+        .find(|item| {
+            !backups_before
+                .iter()
+                .any(|old| old.directory_name == item.directory_name)
+        })
+        .unwrap();
+    assert!(
+        backup
+            .files
+            .contains(&crate::models::backup::BackupFileName::Profiles)
+    );
+    assert!(service.restore(&backup.directory_name).await.unwrap());
+    assert_eq!(fs::read(&bound_path).unwrap(), before_apply_bytes);
+
+    // 2. 已绑定但已有外部漂移的 Profile：仅更新 model，保留外部编辑且不伪造 Matched 指纹
+    let after_restore = service.list().unwrap();
+    let original_sha = after_restore.cli_bindings["one"].profile_sha256.clone();
+    let externally_edited = format!(
+        "{}\n# edited in notepad\nmodel_reasoning_effort = \"high\"\n",
+        String::from_utf8(before_apply_bytes).unwrap()
+    );
+    fs::write(&bound_path, &externally_edited).unwrap();
+    let drifted = service
+        .apply_cli_profile_model(ApplyCliProfileModelInput {
+            profile_name: "one".into(),
+            model_id: "gpt-6.3-astra".into(),
+            expected_files: service.list().unwrap().fingerprints,
+        })
+        .await
+        .unwrap();
+    let drifted_text = fs::read_to_string(&bound_path).unwrap();
+    assert!(drifted_text.contains("# edited in notepad"));
+    assert!(drifted_text.contains("model_reasoning_effort = \"high\""));
+    assert!(drifted_text.contains("model = \"gpt-6.3-astra\""));
+    assert_eq!(drifted.cli_bindings["one"].profile_sha256, original_sha);
+    let drifted_ref = drifted
+        .reference_states
+        .iter()
+        .find(|row| row.scope == ConnectionReferenceScope::Cli && row.target == "one")
+        .unwrap();
+    assert_eq!(drifted_ref.status, ConnectionReferenceStatus::Modified);
+
+    // 3. 未绑定 Profile：仅修改顶层 model，不生成多余绑定
+    let unlinked_path = paths.codex_home.join("standalone.config.toml");
+    fs::write(
+        &unlinked_path,
+        "# standalone\nmodel = \"old-model\"\nmodel_provider = \"custom\"\n",
+    )
+    .unwrap();
+    let after_unlinked = service
+        .apply_cli_profile_model(ApplyCliProfileModelInput {
+            profile_name: "standalone".into(),
+            model_id: "new-standalone-model".into(),
+            expected_files: drifted.fingerprints,
+        })
+        .await
+        .unwrap();
+    let unlinked_text = fs::read_to_string(&unlinked_path).unwrap();
+    assert!(unlinked_text.contains("# standalone"));
+    assert!(unlinked_text.contains("model = \"new-standalone-model\""));
+    assert!(!unlinked_text.contains("old-model"));
+    assert!(!after_unlinked.cli_bindings.contains_key("standalone"));
+}
+
+#[tokio::test]
+async fn apply_cli_profile_model_rejects_invalid_inputs_secrets_and_broken_toml_without_writing() {
+    let (_root, service, _environment, profile) = restore_fixture().await;
+    let paths = service.providers.paths().clone();
+    let target = paths.codex_home.join("guarded.config.toml");
+    fs::write(
+        &target,
+        "model_provider = \"vendor\"\n[model_providers.vendor]\nbase_url = \"https://vendor.example.test/v1\"\nexperimental_bearer_token = \"test-key-inline-secret-not-real\"\n",
+    )
+    .unwrap();
+    let broken = paths.codex_home.join("broken.config.toml");
+    fs::write(&broken, "[model_providers\n").unwrap();
+    fs::create_dir(paths.codex_home.join("dir-profile.config.toml")).unwrap();
+
+    let bound = service
+        .bind_cli(BindConnectionInput {
+            auth_mode: Some(ProfileAuthMode::BearerToken),
+            target: "guarded".into(),
+            connection_id: profile.id.clone(),
+            base_url_id: profile.base_urls[0].id.clone(),
+            api_key_id: profile.api_keys[0].id.clone(),
+            expected_files: service.list().unwrap().fingerprints,
+        })
+        .await
+        .unwrap();
+    let before_bytes = fs::read(&target).unwrap();
+    let backups_before = service.providers.list_backups().unwrap().backups.len();
+
+    // 非法 Profile 名称
+    let bad_name = service
+        .apply_cli_profile_model(ApplyCliProfileModelInput {
+            profile_name: "../outside".into(),
+            model_id: "gpt-6.2-astra".into(),
+            expected_files: bound.fingerprints.clone(),
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(bad_name.code(), "INVALID_CLI_PROFILE_NAME");
+
+    // 非法模型 ID 与含凭据模型 ID
+    for model_id in [
+        "",
+        "-flag",
+        "model;exit",
+        "test-key-restore-not-real",
+        "prefix-test-key-restore-not-real",
+    ] {
+        let err = service
+            .apply_cli_profile_model(ApplyCliProfileModelInput {
+                profile_name: "guarded".into(),
+                model_id: model_id.into(),
+                expected_files: bound.fingerprints.clone(),
+            })
+            .await
+            .unwrap_err();
+        assert_eq!(err.code(), "INVALID_MODEL_ID");
+    }
+
+    // 未绑定但含内联 Token 的模型 ID 同样拒绝
+    let unlinked_secret = paths.codex_home.join("secret-inline.config.toml");
+    fs::write(
+        &unlinked_secret,
+        "model_provider = \"vendor\"\n[model_providers.vendor]\nbase_url = \"https://vendor.example.test/v1\"\nexperimental_bearer_token = \"test-key-inline-secret-not-real\"\n",
+    )
+    .unwrap();
+    let inline_err = service
+        .apply_cli_profile_model(ApplyCliProfileModelInput {
+            profile_name: "secret-inline".into(),
+            model_id: "test-key-inline-secret-not-real".into(),
+            expected_files: bound.fingerprints.clone(),
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(inline_err.code(), "INVALID_MODEL_ID");
+
+    // 缺失文件
+    let missing = service
+        .apply_cli_profile_model(ApplyCliProfileModelInput {
+            profile_name: "does-not-exist".into(),
+            model_id: "gpt-6.2-astra".into(),
+            expected_files: bound.fingerprints.clone(),
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(missing.code(), "CLI_PROFILE_NOT_FOUND");
+
+    // 目录伪装
+    let unsafe_dir = service
+        .apply_cli_profile_model(ApplyCliProfileModelInput {
+            profile_name: "dir-profile".into(),
+            model_id: "gpt-6.2-astra".into(),
+            expected_files: bound.fingerprints.clone(),
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(unsafe_dir.code(), "UNSAFE_PROFILE_PATH");
+
+    // 损坏 TOML 不覆写、不建备份
+    let parse_err = service
+        .apply_cli_profile_model(ApplyCliProfileModelInput {
+            profile_name: "broken".into(),
+            model_id: "gpt-6.2-astra".into(),
+            expected_files: bound.fingerprints.clone(),
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(parse_err.code(), "INVALID_CONFIG_TOML");
+    assert_eq!(fs::read_to_string(&broken).unwrap(), "[model_providers\n");
+
+    // 过期指纹冲突
+    let mut stale = bound.fingerprints.clone();
+    stale.preferences.sha256 = Some("stale-hash".into());
+    let conflict = service
+        .apply_cli_profile_model(ApplyCliProfileModelInput {
+            profile_name: "guarded".into(),
+            model_id: "gpt-6.2-astra".into(),
+            expected_files: stale,
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(conflict.code(), "EXTERNAL_MODIFICATION_CONFLICT");
+
+    assert_eq!(fs::read(&target).unwrap(), before_bytes);
+    assert_eq!(
+        service.providers.list_backups().unwrap().backups.len(),
+        backups_before
+    );
+}
+
+#[tokio::test]
+async fn apply_cli_profile_model_preserves_legacy_provider_key_projection() {
+    let root = tempfile::tempdir().unwrap();
+    let paths = AppPaths::for_test(root.path().join("codex"), root.path().join("relay")).unwrap();
+    fs::create_dir_all(&paths.codex_home).unwrap();
+    fs::create_dir_all(&paths.app_data_dir).unwrap();
+    fs::write(
+        &paths.config_file,
+        "[model_providers.legacy]\nname = 'Legacy'\nbase_url = 'https://legacy.test/v1'\nwire_api = 'responses'\n",
+    )
+    .unwrap();
+    let secrets = br#"{"version":1,"providers":{"legacy":{"apiKey":"test-key-legacy-not-real"}}}"#;
+    fs::write(&paths.providers_file, secrets).unwrap();
+    let profile_path = paths.codex_home.join("one.config.toml");
+    fs::write(&profile_path, "# unlinked\n").unwrap();
+    let service = ProviderService::new(paths.clone(), "test").connection_service();
+    let before = service.list().unwrap();
+    assert_eq!(before.profiles[0].api_keys.len(), 1);
+
+    let after = service
+        .apply_cli_profile_model(ApplyCliProfileModelInput {
+            profile_name: "one".into(),
+            model_id: "gpt-6.2-astra".into(),
+            expected_files: before.fingerprints,
+        })
+        .await
+        .unwrap();
+
+    assert_eq!(after.profiles[0].api_keys, before.profiles[0].api_keys);
+    assert_eq!(after.global_bindings, before.global_bindings);
+    assert_eq!(fs::read(&paths.providers_file).unwrap(), secrets);
+    assert!(
+        fs::read_to_string(&profile_path)
+            .unwrap()
+            .contains("model = \"gpt-6.2-astra\"")
+    );
+}

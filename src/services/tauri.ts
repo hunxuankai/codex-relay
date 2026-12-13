@@ -34,6 +34,7 @@ import type {
 import type { Settings, SettingsState } from '../types/settings'
 import type { UpdateProgress, UpdateSession } from '../types/update'
 import type {
+  ApplyCliProfileModelInput,
   BindConnectionInput,
   ConnectionList,
   ConnectionReferenceRepair,
@@ -102,6 +103,7 @@ export function createCliProfiles(input: CreateCliProfilesInput): Promise<Connec
 export function deleteCliProfile(profileName: string, expectedFiles: FileSetFingerprint): Promise<ConnectionList> { return call('delete_cli_profile', { profileName, expectedFiles }) }
 export function updateCliProfileModelOptions(input: UpdateCliProfileModelOptionsInput): Promise<ConnectionList> { return call('update_cli_profile_model_options', { input }) }
 export function fetchCliProfileModels(input: FetchCliProfileModelsInput): Promise<ConnectionList> { return call('fetch_cli_profile_models', { input }) }
+export function applyCliProfileModel(input: ApplyCliProfileModelInput): Promise<ConnectionList> { return call('apply_cli_profile_model', { input }) }
 export function deleteConnectionProfile(connectionId: string, expectedFiles: FileSetFingerprint): Promise<ConnectionList> { return call('delete_connection_profile', { connectionId, expectedFiles }) }
 
 export function listCliProfiles(): Promise<CliProfileList> {
@@ -126,6 +128,10 @@ export function applyProfileProviderKey(input: ApplyProfileProviderKeyInput): Pr
 
 export function openProfileEnvironmentSettings(): Promise<void> {
   return call('open_profile_environment_settings')
+}
+
+export function openCliProfileFile(profileName: string): Promise<void> {
+  return call('open_cli_profile_file', { profileName })
 }
 
 export function reorderProviders(

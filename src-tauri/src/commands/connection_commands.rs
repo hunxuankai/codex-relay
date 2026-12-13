@@ -317,6 +317,38 @@ pub async fn fetch_cli_profile_models(
     Ok(result)
 }
 
+pub(crate) async fn apply_cli_profile_model_inner(
+    state: &AppState,
+    input: ApplyCliProfileModelInput,
+) -> CommandResult<ConnectionList> {
+    let guard = match state.begin_application_write() {
+        Ok(guard) => guard,
+        Err(error) => return CommandResult::failure(&error),
+    };
+    let result = command_result(
+        state
+            .provider_service
+            .connection_service()
+            .apply_cli_profile_model(input)
+            .await,
+    );
+    drop(guard);
+    result
+}
+
+#[tauri::command]
+pub async fn apply_cli_profile_model(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, AppState>,
+    input: ApplyCliProfileModelInput,
+) -> Result<CommandResult<ConnectionList>, InvokeError> {
+    let result = apply_cli_profile_model_inner(&state, input).await;
+    if result.success {
+        crate::tray::after_provider_mutation(&app, "CLI Profile 默认模型已更新。", false);
+    }
+    Ok(result)
+}
+
 #[tauri::command]
 pub async fn delete_connection_profile(
     app: tauri::AppHandle,

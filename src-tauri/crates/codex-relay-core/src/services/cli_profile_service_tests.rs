@@ -1119,3 +1119,61 @@ async fn verifies_failed_saves_and_keeps_the_recovery_marker_when_outcome_is_unk
         }
     }
 }
+
+#[test]
+fn resolves_only_safe_exact_profile_files_inside_codex_home() {
+    let (_temporary, paths) = temporary_paths();
+    let service = service_at(paths.clone(), Arc::new(FakeEnvironment::default()));
+
+    // 目录尚不存在时返回 CLI_PROFILE_NOT_FOUND
+    fs::remove_dir_all(&paths.codex_home).unwrap();
+    assert_eq!(
+        service.resolve_profile_file("missing").unwrap_err().code(),
+        "CLI_PROFILE_NOT_FOUND"
+    );
+
+    fs::create_dir_all(&paths.codex_home).unwrap();
+    let valid_file = paths.codex_home.join("AgentRouter.config.toml");
+    fs::write(&valid_file, "[model_providers\n# broken toml still openable").unwrap();
+    let resolved = service.resolve_profile_file("AgentRouter").unwrap();
+    assert_eq!(resolved, fs::canonicalize(&valid_file).unwrap());
+
+    // 仅大小写不同不应被当作目标文件打开
+    assert_eq!(
+        service
+            .resolve_profile_file("agentrouter")
+            .unwrap_err()
+            .code(),
+        "CLI_PROFILE_NOT_FOUND"
+    );
+
+    // 缺失文件
+    assert_eq!(
+        service.resolve_profile_file("absent").unwrap_err().code(),
+        "CLI_PROFILE_NOT_FOUND"
+    );
+
+    // 目录伪装为配置文件
+    fs::create_dir(paths.codex_home.join("dirslot.config.toml")).unwrap();
+    assert_eq!(
+        service.resolve_profile_file("dirslot").unwrap_err().code(),
+        "UNSAFE_PROFILE_PATH"
+    );
+
+    // 非法名称与路径穿越，且错误不回显恶意路径
+    for invalid in [
+        "",
+        ".",
+        "..",
+        "..\\outside",
+        "../outside",
+        "nested/slot",
+        "bad name",
+        "AgentRouter.config.toml",
+    ] {
+        let error = service.resolve_profile_file(invalid).unwrap_err();
+        assert_eq!(error.code(), "INVALID_CLI_PROFILE_NAME");
+        assert!(!error.public_message().contains("outside"));
+        assert!(!format!("{error:?}").contains("outside"));
+    }
+}

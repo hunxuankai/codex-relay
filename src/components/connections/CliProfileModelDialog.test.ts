@@ -26,3 +26,41 @@ it('允许将获取的候选另存为手动项，切换绑定时清除旧命令'
   expect(wrapper.text()).not.toContain(' -m vendor/model:stable')
   wrapper.unmount()
 })
+
+it('支持对候选模型一键触发应用到配置，并在应用成为默认模型后清除旧命令预览', async () => {
+  const wrapper = mount(CliProfileModelDialog, {
+    attachTo: document.body,
+    props: {
+      open: true,
+      profileName: 'agentrouter',
+      candidateScope: 'binding-one',
+      command: 'codex -p agentrouter',
+      currentModel: 'old-model',
+      modelSource: 'default',
+      linked: true,
+      networkProxyEnabled: false,
+      busy: false,
+      candidates: [
+        { id: 'gpt-6.2-astra', manual: false, fetched: true },
+        { id: 'manual-model', manual: true, fetched: false },
+      ],
+    },
+  })
+  await flushPromises()
+  await wrapper.get('[aria-label="选择模型 gpt-6.2-astra"]').trigger('click')
+  expect(wrapper.text()).toContain('codex -p agentrouter -m gpt-6.2-astra')
+
+  await wrapper.get('[aria-label="将模型 gpt-6.2-astra 应用到 agentrouter 配置"]').trigger('click')
+  expect(wrapper.emitted('apply')).toEqual([['gpt-6.2-astra']])
+
+  await wrapper.setProps({
+    currentModel: 'gpt-6.2-astra',
+    modelSource: 'profile',
+    candidates: [{ id: 'manual-model', manual: true, fetched: false }],
+    successMessage: '已将默认模型「gpt-6.2-astra」应用到 Profile「agentrouter」。',
+  })
+  expect(wrapper.text()).toContain('gpt-6.2-astra')
+  expect(wrapper.text()).toContain('已将默认模型「gpt-6.2-astra」应用到 Profile「agentrouter」。')
+  expect(wrapper.get<HTMLButtonElement>('[aria-label="复制带模型的启动命令"]').element.disabled).toBe(true)
+  wrapper.unmount()
+})

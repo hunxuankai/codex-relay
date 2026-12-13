@@ -59,6 +59,61 @@ impl CliProfileService {
         open_environment_settings()
     }
 
+    pub fn resolve_profile_file(&self, profile_name: &str) -> Result<std::path::PathBuf, AppError> {
+        if !super::cli_profile_catalog::valid_profile_name(profile_name) {
+            return Err(AppError::new(
+                "INVALID_CLI_PROFILE_NAME",
+                "Profile 名称无效。",
+                "invalid cli profile name for open",
+            ));
+        }
+        for ancestor in self.paths.codex_home.ancestors() {
+            match std::fs::symlink_metadata(ancestor) {
+                Ok(metadata)
+                    if !metadata.is_dir() || super::cli_profile_catalog::is_link(&metadata) =>
+                {
+                    return Err(unsafe_profile_open_path());
+                }
+                Ok(_) => (),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => (),
+                Err(_) => return Err(unsafe_profile_open_path()),
+            }
+        }
+        let root = match std::fs::symlink_metadata(&self.paths.codex_home) {
+            Ok(metadata)
+                if metadata.is_dir() && !super::cli_profile_catalog::is_link(&metadata) =>
+            {
+                std::fs::canonicalize(&self.paths.codex_home)
+                    .map_err(|_| unsafe_profile_open_path())?
+            }
+            Ok(_) => return Err(unsafe_profile_open_path()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                return Err(profile_file_not_found());
+            }
+            Err(_) => return Err(unsafe_profile_open_path()),
+        };
+        let file_name = format!("{profile_name}.config.toml");
+        let candidate = self.paths.codex_home.join(&file_name);
+        match std::fs::symlink_metadata(&candidate) {
+            Ok(metadata)
+                if metadata.is_file() && !super::cli_profile_catalog::is_link(&metadata) => {}
+            Ok(_) => return Err(unsafe_profile_open_path()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                return Err(profile_file_not_found());
+            }
+            Err(_) => return Err(unsafe_profile_open_path()),
+        }
+        let resolved =
+            std::fs::canonicalize(&candidate).map_err(|_| unsafe_profile_open_path())?;
+        if resolved.parent() != Some(root.as_path()) || !resolved.is_file() {
+            return Err(unsafe_profile_open_path());
+        }
+        if resolved.file_name().and_then(|name| name.to_str()) != Some(file_name.as_str()) {
+            return Err(profile_file_not_found());
+        }
+        Ok(resolved)
+    }
+
     fn with_environment(
         transactions: TransactionService,
         environment: Arc<dyn UserEnvironment>,
@@ -687,6 +742,22 @@ fn expired_edit() -> AppError {
         "PROFILE_KEY_EDIT_EXPIRED",
         "编辑已失效，请重新打开 Key 设置。",
         "profile environment edit token is stale",
+    )
+}
+
+fn profile_file_not_found() -> AppError {
+    AppError::new(
+        "CLI_PROFILE_NOT_FOUND",
+        "未找到该 CLI Profile 配置文件，请刷新列表后重试。",
+        "cli profile config file not found",
+    )
+}
+
+fn unsafe_profile_open_path() -> AppError {
+    AppError::new(
+        "UNSAFE_PROFILE_PATH",
+        "Profile 配置文件路径或文件状态不安全，无法打开。",
+        "unsafe cli profile path for open",
     )
 }
 

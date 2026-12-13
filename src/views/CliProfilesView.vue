@@ -50,6 +50,7 @@ const {
   changeAuthMode,
   copy,
   openWindowsSettings,
+  openProfileFile,
 } = useCliProfiles()
 
 const connections = useConnections()
@@ -59,6 +60,7 @@ const createAttempted = shallowRef(false)
 const deleteTarget = shallowRef<string | null>(null)
 const modelDialogProfileName = shallowRef<string | null>(null)
 const modelAttempted = shallowRef(false)
+const modelSuccess = shallowRef<string | null>(null)
 const searchQuery = shallowRef('')
 const copiedHome = shallowRef(false)
 const localSuccess = shallowRef<{ message: string; id: number } | null>(null)
@@ -249,18 +251,21 @@ function openModelDialog(profile: CliProfile) {
   if (totalBusy.value || !connections.catalog.value || !profile.command) return
   modelDialogProfileName.value = profile.name
   modelAttempted.value = false
+  modelSuccess.value = null
 }
 
 function closeModelDialog() {
-  if (connections.busy.value) return
+  if (totalBusy.value) return
   modelDialogProfileName.value = null
   modelAttempted.value = false
+  modelSuccess.value = null
 }
 
 async function updateModelOption(modelId: string, action: 'add' | 'remove') {
   const profileName = modelDialogProfileName.value
   if (!profileName) return
   modelAttempted.value = true
+  modelSuccess.value = null
   const saved = await connections.mutate((current) =>
     relay.updateCliProfileModelOptions({
       profileName,
@@ -269,13 +274,18 @@ async function updateModelOption(modelId: string, action: 'add' | 'remove') {
       expectedFiles: current.fingerprints,
     }),
   )
-  if (saved) notifyLocalSuccess(action === 'add' ? `已保存模型候选「${modelId}」。` : `已移除手动模型候选「${modelId}」。`)
+  if (saved) {
+    const message = action === 'add' ? `已保存模型候选「${modelId}」。` : `已移除手动模型候选「${modelId}」。`
+    if (modelDialogProfileName.value === profileName) modelSuccess.value = message
+    notifyLocalSuccess(message)
+  }
 }
 
 async function fetchModelOptions(useProxy: boolean) {
   const profileName = modelDialogProfileName.value
   if (!profileName || !modelDialogLinked.value) return
   modelAttempted.value = true
+  modelSuccess.value = null
   const fetched = await connections.mutate((current) =>
     relay.fetchCliProfileModels({
       profileName,
@@ -283,7 +293,29 @@ async function fetchModelOptions(useProxy: boolean) {
       expectedFiles: current.fingerprints,
     }),
   )
-  if (fetched) notifyLocalSuccess('已更新模型候选。')
+  if (fetched) {
+    if (modelDialogProfileName.value === profileName) modelSuccess.value = '已更新模型候选。'
+    notifyLocalSuccess('已更新模型候选。')
+  }
+}
+
+async function applyModelOption(modelId: string) {
+  const profileName = modelDialogProfileName.value
+  if (!profileName || totalBusy.value) return
+  modelAttempted.value = true
+  modelSuccess.value = null
+  const applied = await connections.mutate((current) =>
+    relay.applyCliProfileModel({
+      profileName,
+      modelId,
+      expectedFiles: current.fingerprints,
+    }),
+  )
+  if (!applied) return
+  await refresh()
+  const message = `已将默认模型「${modelId}」应用到 Profile「${profileName}」（${profileName}.config.toml）。`
+  if (modelDialogProfileName.value === profileName) modelSuccess.value = message
+  notifyLocalSuccess(message)
 }
 
 function requestDelete(profileName: string) {
@@ -421,6 +453,7 @@ onMounted(refreshAll)
         :edit-blocked="totalBusy || Boolean(readError)"
         @copy="copy"
         @edit="prepare"
+        @open-file="openProfileFile"
         @delete="requestDelete"
         @model="openModelDialog"
       >
@@ -480,12 +513,14 @@ onMounted(refreshAll)
       :candidates="modelDialogCandidates"
       :linked="modelDialogLinked"
       :network-proxy-enabled="props.networkProxyEnabled"
-      :busy="connections.busy.value"
+      :busy="totalBusy"
       :error-message="modelAttempted ? connections.error.value : null"
+      :success-message="modelSuccess"
       @cancel="closeModelDialog"
       @add="(modelId) => updateModelOption(modelId, 'add')"
       @remove="(modelId) => updateModelOption(modelId, 'remove')"
       @fetch="fetchModelOptions"
+      @apply="applyModelOption"
       @copy="copy($event, 'command')"
     />
 

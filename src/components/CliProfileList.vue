@@ -38,6 +38,7 @@ onBeforeUnmount(() => { locationSequence++ })
 const emit = defineEmits<{
   copy: [text: string, kind: 'command' | 'variable']
   edit: [name: string, mode?: ProfileAuthMode]
+  openFile: [name: string]
   delete: [name: string]
   model: [profile: CliProfile]
 }>()
@@ -258,6 +259,17 @@ const restrictionText: Record<KeyRestriction, string> = {
                   @click="emit('model', profile)"
                 >
                   模型命令
+                </ElButton>
+                <ElButton
+                  v-if="profile.command"
+                  native-type="button"
+                  size="small"
+                  :disabled="editBlocked"
+                  :title="editBlocked ? '当前有操作进行中或扫描出错，暂时无法打开' : `使用记事本打开 ${profile.name}.config.toml`"
+                  :aria-label="`使用记事本打开 ${profile.name} 的配置文件`"
+                  @click="emit('openFile', profile.name)"
+                >
+                  打开配置
                 </ElButton>
                 <ElButton
                   v-if="profile.name"

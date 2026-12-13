@@ -10,7 +10,7 @@ export function useCliProfiles() {
   const inventory = shallowRef<CliProfileList | null>(null)
   const edit = shallowRef<ProfileKeyEdit | null>(null)
   const loading = shallowRef(false)
-  const action = shallowRef<'prepare' | 'save' | null>(null)
+  const action = shallowRef<'prepare' | 'save' | 'open' | null>(null)
   const readError = shallowRef<string | null>(null)
   const actionError = shallowRef<string | null>(null)
   const success = shallowRef<{ message: string; id: number } | null>(null)
@@ -133,6 +133,19 @@ export function useCliProfiles() {
     }
   }
 
+  async function openProfileFile(profileName: string) {
+    if (!active || busy.value || readError.value) return
+    action.value = 'open'
+    actionError.value = null
+    try {
+      await relay.openCliProfileFile(profileName)
+    } catch (error) {
+      if (active) showError(error, '无法使用记事本打开 CLI Profile 配置文件。')
+    } finally {
+      if (active) action.value = null
+    }
+  }
+
   return {
     inventory: readonly(inventory),
     edit: readonly(edit),
@@ -151,5 +164,6 @@ export function useCliProfiles() {
     changeAuthMode,
     copy,
     openWindowsSettings,
+    openProfileFile,
   }
 }
