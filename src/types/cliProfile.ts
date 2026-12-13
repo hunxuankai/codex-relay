@@ -38,6 +38,9 @@ export interface CliProfile {
   command: string | null
   model: string | null
   modelSource: ProfileModelSource
+  reasoningEffort: string | null
+  reasoningEffortSource: ProfileModelSource
+  reasoningEffortOptions: readonly string[]
   providerId: string | null
   host: string | null
   variable: string | null

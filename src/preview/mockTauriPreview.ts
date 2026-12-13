@@ -268,6 +268,9 @@ export function installPreviewMock(rawScenario: string, rawTheme?: string | null
               command: 'codex -p work-primary-prod',
               model: 'gpt-6.2-sol',
               modelSource: 'default',
+              reasoningEffort: 'high',
+              reasoningEffortSource: 'default',
+              reasoningEffortOptions: ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'],
               providerId: 'provider-a',
               host: 'relay-gateway-primary-ap-southeast-1.corp-proxy.example.test',
               variable: null,
@@ -288,6 +291,9 @@ export function installPreviewMock(rawScenario: string, rawTheme?: string | null
               command: 'codex -p fallback-staging-env',
               model: 'gpt-5.6-sol',
               modelSource: 'profile',
+              reasoningEffort: 'medium',
+              reasoningEffortSource: 'profile',
+              reasoningEffortOptions: ['none', 'low', 'medium', 'high', 'xhigh', 'max'],
               providerId: 'provider-b',
               host: 'standby.example.test',
               variable: 'RELAY_PROFILE_FALLBACK_STAGING_API_KEY',
@@ -311,6 +317,9 @@ export function installPreviewMock(rawScenario: string, rawTheme?: string | null
               command: 'codex -p standalone-token-cli',
               model: null,
               modelSource: 'unset',
+              reasoningEffort: null,
+              reasoningEffortSource: 'unset',
+              reasoningEffortOptions: ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'],
               providerId: 'provider-a',
               host: 'us-west.relay.example.test',
               variable: null,
@@ -331,6 +340,9 @@ export function installPreviewMock(rawScenario: string, rawTheme?: string | null
               command: 'codex -p legacy-shared-env',
               model: null,
               modelSource: 'unavailable',
+              reasoningEffort: null,
+              reasoningEffortSource: 'unavailable',
+              reasoningEffortOptions: ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'],
               providerId: 'provider-a',
               host: 'eu-central.relay.example.test',
               variable: 'TEAM_SHARED_OPENAI_KEY',
@@ -658,6 +670,11 @@ export function installPreviewMock(rawScenario: string, rawTheme?: string | null
               command: entry.profileName.startsWith('-') ? `codex --profile=${entry.profileName}` : `codex -p ${entry.profileName}`,
               model: entry.model ?? null,
               modelSource: entry.model ? 'profile' as const : 'unset' as const,
+              reasoningEffort: null,
+              reasoningEffortSource: 'unset' as const,
+              reasoningEffortOptions:
+                modelCatalog.find((item) => item.id === entry.model)?.reasoningEfforts
+                ?? ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'],
               providerId: `relay-${entry.profileName}`,
               host,
               variable: authMode === 'envKey' ? `RELAY_PROFILE_${entry.profileName.toUpperCase()}_API_KEY` : null,
@@ -728,10 +745,32 @@ export function installPreviewMock(rawScenario: string, rawTheme?: string | null
         }
         case 'apply_cli_profile_model': {
           const input = args?.input as { profileName: string; modelId: string }
+          const nextOptions =
+            modelCatalog.find((entry) => entry.id === input.modelId)?.reasoningEfforts
+            ?? ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra']
           cliProfiles = {
             ...cliProfiles,
             profiles: cliProfiles.profiles.map((item) =>
-              item.name === input.profileName ? { ...item, model: input.modelId, modelSource: 'profile' as const } : item,
+              item.name === input.profileName
+                ? { ...item, model: input.modelId, modelSource: 'profile' as const, reasoningEffortOptions: nextOptions }
+                : item,
+            ),
+          }
+          revision += 1
+          return ok(connectionSnapshot())
+        }
+        case 'apply_cli_profile_reasoning_effort': {
+          const input = args?.input as { profileName: string; reasoningEffort: string | null }
+          cliProfiles = {
+            ...cliProfiles,
+            profiles: cliProfiles.profiles.map((item) =>
+              item.name === input.profileName
+                ? {
+                    ...item,
+                    reasoningEffort: input.reasoningEffort,
+                    reasoningEffortSource: input.reasoningEffort ? ('profile' as const) : ('unset' as const),
+                  }
+                : item,
             ),
           }
           revision += 1

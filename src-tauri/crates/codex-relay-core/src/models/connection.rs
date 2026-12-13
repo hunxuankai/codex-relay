@@ -216,6 +216,15 @@ pub struct ApplyCliProfileModelInput {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ApplyCliProfileReasoningEffortInput {
+    pub profile_name: String,
+    #[serde(default)]
+    pub reasoning_effort: Option<String>,
+    pub expected_files: FileSetFingerprint,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CreateConnectionInput {
     pub name: String,
     pub base_url_name: String,

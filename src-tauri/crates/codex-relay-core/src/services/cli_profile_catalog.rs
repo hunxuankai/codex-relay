@@ -12,6 +12,9 @@ use zeroize::Zeroizing;
 
 const PROFILE_SUFFIX: &str = ".config.toml";
 const MAX_CONFIG_BYTES: u64 = 2 * 1024 * 1024;
+pub const CLI_PROFILE_REASONING_EFFORTS: &[&str] = &[
+    "none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra",
+];
 
 pub(super) struct ProfileConfig {
     pub name: String,
@@ -19,6 +22,8 @@ pub(super) struct ProfileConfig {
     pub command: Option<String>,
     pub model: Option<String>,
     pub model_source: ProfileModelSource,
+    pub reasoning_effort: Option<String>,
+    pub reasoning_effort_source: ProfileModelSource,
     pub provider_id: Option<String>,
     pub provider_defined_in_base: bool,
     pub host: Option<String>,
@@ -110,6 +115,8 @@ impl ProfileConfig {
             command,
             model: None,
             model_source: ProfileModelSource::Unavailable,
+            reasoning_effort: None,
+            reasoning_effort_source: ProfileModelSource::Unavailable,
             provider_id: None,
             provider_defined_in_base: false,
             host: None,
@@ -144,6 +151,28 @@ pub(super) fn valid_model_id(model: &str) -> bool {
             byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'/' | b':')
         })
         && redact(model) == model
+}
+
+pub(super) fn valid_cli_reasoning_effort(effort: &str) -> bool {
+    CLI_PROFILE_REASONING_EFFORTS.contains(&effort)
+}
+
+pub(super) fn reasoning_effort_options_for_model(model: Option<&str>) -> Vec<String> {
+    if let Some(model_id) = model
+        && let Some(entry) = super::provider_preference_service::model_catalog()
+            .iter()
+            .find(|item| item.id == model_id)
+    {
+        return entry
+            .reasoning_efforts
+            .iter()
+            .map(|effort| (*effort).to_owned())
+            .collect();
+    }
+    CLI_PROFILE_REASONING_EFFORTS
+        .iter()
+        .map(|effort| (*effort).to_owned())
+        .collect()
 }
 
 pub(super) fn valid_variable_name(name: &str) -> bool {
@@ -310,6 +339,26 @@ fn resolve_model(settings: &Layers<'_>) -> (Option<String>, ProfileModelSource) 
     )
 }
 
+fn resolve_reasoning_effort(settings: &Layers<'_>) -> (Option<String>, ProfileModelSource) {
+    let Some((item, inherited)) = settings.get("model_reasoning_effort") else {
+        return (None, ProfileModelSource::Unset);
+    };
+    let Some(effort) = item.as_str().filter(|value| !value.trim().is_empty()) else {
+        return (None, ProfileModelSource::Unavailable);
+    };
+    if redact(effort) != effort {
+        return (None, ProfileModelSource::Unavailable);
+    }
+    (
+        Some(effort.to_owned()),
+        if inherited {
+            ProfileModelSource::Default
+        } else {
+            ProfileModelSource::Profile
+        },
+    )
+}
+
 pub(super) fn resolve_profile(
     name: String,
     command: Option<String>,
@@ -322,6 +371,7 @@ pub(super) fn resolve_profile(
         base: Some(base.as_table()),
     };
     (output.model, output.model_source) = resolve_model(&settings);
+    (output.reasoning_effort, output.reasoning_effort_source) = resolve_reasoning_effort(&settings);
     let Some((provider_id, provider_inherited)) = settings.value("model_provider") else {
         return output;
     };
@@ -338,6 +388,9 @@ pub(super) fn resolve_profile(
     output.inherits_default = provider_inherited
         || settings
             .get("model")
+            .is_some_and(|(_, inherited)| inherited)
+        || settings
+            .get("model_reasoning_effort")
             .is_some_and(|(_, inherited)| inherited);
     if matches!(
         provider_id,
@@ -538,6 +591,74 @@ env_key = "INDEPENDENT_API_KEY"
         let unavailable = resolve_profile("sensitive".into(), None, &empty, Some(&sensitive));
         assert_eq!(unavailable.model, None);
         assert_eq!(unavailable.model_source, ProfileModelSource::Unavailable);
+    }
+
+    #[test]
+    fn resolves_reasoning_effort_layering_redaction_and_model_options() {
+        let base: DocumentMut = "model = 'gpt-6.3-astra'\nmodel_reasoning_effort = 'medium'\n"
+            .parse()
+            .unwrap();
+        let explicit: DocumentMut = "model_reasoning_effort = 'high'\n".parse().unwrap();
+        let profile_effort = resolve_profile(
+            "explicit".into(),
+            Some("codex -p explicit".into()),
+            &base,
+            Some(&explicit),
+        );
+        assert_eq!(profile_effort.reasoning_effort.as_deref(), Some("high"));
+        assert_eq!(
+            profile_effort.reasoning_effort_source,
+            ProfileModelSource::Profile
+        );
+
+        let inherited_effort = resolve_profile(
+            "inherited".into(),
+            Some("codex -p inherited".into()),
+            &base,
+            Some(&DocumentMut::new()),
+        );
+        assert_eq!(inherited_effort.reasoning_effort.as_deref(), Some("medium"));
+        assert_eq!(
+            inherited_effort.reasoning_effort_source,
+            ProfileModelSource::Default
+        );
+
+        let empty = DocumentMut::new();
+        let unset = resolve_profile("unset".into(), None, &empty, Some(&empty));
+        assert_eq!(unset.reasoning_effort, None);
+        assert_eq!(unset.reasoning_effort_source, ProfileModelSource::Unset);
+
+        let invalid_type: DocumentMut = "model_reasoning_effort = 42\n".parse().unwrap();
+        let unavailable_type = resolve_profile("bad".into(), None, &empty, Some(&invalid_type));
+        assert_eq!(unavailable_type.reasoning_effort, None);
+        assert_eq!(
+            unavailable_type.reasoning_effort_source,
+            ProfileModelSource::Unavailable
+        );
+
+        let sensitive: DocumentMut =
+            r#"model_reasoning_effort = "Authorization = test-key-effort-not-real""#
+                .parse()
+                .unwrap();
+        let unavailable_secret = resolve_profile("secret".into(), None, &empty, Some(&sensitive));
+        assert_eq!(unavailable_secret.reasoning_effort, None);
+        assert_eq!(
+            unavailable_secret.reasoning_effort_source,
+            ProfileModelSource::Unavailable
+        );
+
+        assert_eq!(
+            reasoning_effort_options_for_model(Some("gpt-6.3-astra")),
+            vec!["low", "medium", "high", "xhigh", "max"]
+        );
+        assert_eq!(
+            reasoning_effort_options_for_model(Some("custom-relay/model")),
+            CLI_PROFILE_REASONING_EFFORTS
+        );
+        assert_eq!(
+            reasoning_effort_options_for_model(None),
+            CLI_PROFILE_REASONING_EFFORTS
+        );
     }
 
     #[test]

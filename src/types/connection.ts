@@ -50,6 +50,12 @@ export interface ApplyCliProfileModelInput {
   expectedFiles: FileSetFingerprint
 }
 
+export interface ApplyCliProfileReasoningEffortInput {
+  profileName: string
+  reasoningEffort: string | null
+  expectedFiles: FileSetFingerprint
+}
+
 export interface ConnectionList {
   profiles: readonly ConnectionProfile[]
   globalBindings: Readonly<Record<string, ConnectionBinding>>

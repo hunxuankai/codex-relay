@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, shallowRef, watch } from 'vue'
-import { ElButton, ElCheckbox, ElDialog, ElInput, ElTag } from 'element-plus'
+import { ElButton, ElCheckbox, ElDialog, ElInput, ElSegmented, ElTag } from 'element-plus'
 import type { ProfileModelSource } from '../../types/cliProfile'
 import { MODEL_ID_PATTERN } from '../../utils/cliProfileNaming'
 import AppIcon from '../AppIcon.vue'
@@ -18,13 +18,22 @@ const props = withDefaults(defineProps<{
   command: string | null
   currentModel: string | null
   modelSource: ProfileModelSource
+  currentReasoningEffort?: string | null
+  reasoningEffortSource?: ProfileModelSource
+  reasoningEffortOptions?: readonly string[]
   candidates: readonly CliModelCandidate[]
   linked: boolean
   networkProxyEnabled: boolean
   busy: boolean
   errorMessage?: string | null
   successMessage?: string | null
-}>(), { errorMessage: null, successMessage: null })
+}>(), {
+  currentReasoningEffort: null,
+  reasoningEffortSource: 'unset',
+  reasoningEffortOptions: () => [],
+  errorMessage: null,
+  successMessage: null,
+})
 
 const emit = defineEmits<{
   cancel: []
@@ -32,6 +41,7 @@ const emit = defineEmits<{
   remove: [modelId: string]
   fetch: [useProxy: boolean]
   apply: [modelId: string]
+  applyEffort: [reasoningEffort: string | null]
   copy: [command: string]
 }>()
 
@@ -57,6 +67,41 @@ const commandPreview = computed(() => {
   const candidate = props.candidates.find((item) => item.id === selectedModel.value)
   return props.command && candidate ? `${props.command} -m ${candidate.id}` : null
 })
+const effortBadgeText = computed(() => {
+  if (
+    (props.reasoningEffortSource === 'profile' || props.reasoningEffortSource === 'default')
+    && props.currentReasoningEffort
+  ) {
+    return props.currentReasoningEffort
+  }
+  if (props.reasoningEffortSource === 'unavailable') return '等级无法安全显示'
+  return '未设置'
+})
+const segmentedEffortOptions = computed(() => {
+  const options = [...props.reasoningEffortOptions]
+  if (
+    (props.reasoningEffortSource === 'profile' || props.reasoningEffortSource === 'default')
+    && props.currentReasoningEffort
+    && !options.includes(props.currentReasoningEffort)
+  ) {
+    options.unshift(props.currentReasoningEffort)
+  }
+  return options
+})
+const selectedEffortValue = computed(() =>
+  (props.reasoningEffortSource === 'profile' || props.reasoningEffortSource === 'default')
+  && props.currentReasoningEffort
+    ? props.currentReasoningEffort
+    : undefined,
+)
+
+function selectEffort(value: string | number | boolean) {
+  if (props.busy) return
+  const next = String(value)
+  if (!next) return
+  if (props.reasoningEffortSource === 'profile' && props.currentReasoningEffort === next) return
+  emit('applyEffort', next)
+}
 
 function clearCopyFeedback() {
   if (copyTimer !== null) {
@@ -145,12 +190,39 @@ function copyCommand() {
         <div class="default-model-row">
           <span class="default-label">当前默认模型</span>
           <strong class="mono default-value">
-            {{ modelSource === 'unavailable' ? '无法安全显示' : currentModel ?? '未设置' }}
+            {{ modelSource === 'unavailable' ? '无法安全显示' : currentModel ?? '未设置' }}<span v-if="modelSource !== 'unavailable'" class="default-effort-inline"> ({{ effortBadgeText }})</span>
           </strong>
           <ElTag v-if="modelSource === 'default'" type="info" effect="plain" size="small">继承默认配置</ElTag>
         </div>
+        <div v-if="segmentedEffortOptions.length > 0" class="default-effort-row">
+          <span class="default-label">当前等级</span>
+          <div class="effort-segmented-wrap">
+            <ElSegmented
+              size="small"
+              :model-value="selectedEffortValue"
+              :options="segmentedEffortOptions"
+              :disabled="busy"
+              :aria-label="`更改 ${profileName} 的当前等级`"
+              @change="selectEffort"
+            />
+          </div>
+          <ElTag v-if="reasoningEffortSource === 'default' && currentReasoningEffort" type="info" effect="plain" size="small">
+            等级继承默认配置
+          </ElTag>
+          <ElButton
+            v-if="reasoningEffortSource === 'profile'"
+            native-type="button"
+            size="small"
+            text
+            :disabled="busy"
+            :aria-label="`清除 ${profileName} 的独立等级并继承默认`"
+            @click="emit('applyEffort', null)"
+          >
+            恢复继承默认
+          </ElButton>
+        </div>
         <p class="model-dialog-help">
-          点击候选后的「应用到配置」可直接将该模型写入当前 Profile 的配置文件；选中后「复制命令」仅本次启动覆盖，不修改文件。
+          点击候选后的「应用到配置」可直接将该模型写入当前 Profile 的配置文件；上方可直接更改当前等级；选中后「复制命令」仅本次启动覆盖，不修改文件。
         </p>
       </div>
 
@@ -298,6 +370,7 @@ function copyCommand() {
 }
 
 .default-model-row,
+.default-effort-row,
 .section-head,
 .candidate-name-wrap,
 .btn-inner {
@@ -306,6 +379,22 @@ function copyCommand() {
   align-items: center;
   gap: 0.4rem;
   min-width: 0;
+}
+
+.default-effort-inline {
+  color: var(--text-secondary);
+  font-weight: 500;
+}
+
+.effort-segmented-wrap {
+  min-width: 0;
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+.effort-segmented-wrap :deep(.el-segmented) {
+  width: max-content;
+  min-height: 2rem;
 }
 
 .section-head {

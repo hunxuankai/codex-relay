@@ -2257,6 +2257,188 @@ async fn apply_cli_profile_model_preserves_legacy_provider_key_projection() {
 }
 
 #[tokio::test]
+async fn apply_cli_profile_reasoning_effort_updates_clears_syncs_binding_and_supports_restore() {
+    let (_root, service, _environment, profile) = restore_fixture().await;
+    let paths = service.providers.paths().clone();
+    let bound_path = paths.codex_home.join("one.config.toml");
+    let initial_bound = "# keep header comment\ncustom_flag = true\nmodel = \"gpt-6.3-astra\"\nmodel_provider = \"old\"\n[model_providers.old]\nbase_url = \"https://old.example.test/v1\"\n";
+    fs::write(&bound_path, initial_bound).unwrap();
+
+    let bound = service
+        .bind_cli(BindConnectionInput {
+            auth_mode: Some(ProfileAuthMode::BearerToken),
+            target: "one".into(),
+            connection_id: profile.id.clone(),
+            base_url_id: profile.base_urls[0].id.clone(),
+            api_key_id: profile.api_keys[0].id.clone(),
+            expected_files: service.list().unwrap().fingerprints,
+        })
+        .await
+        .unwrap();
+    let before_apply_bytes = fs::read(&bound_path).unwrap();
+    let backups_before = service.providers.list_backups().unwrap().backups;
+
+    // 1. 已绑定且未漂移 Profile：设置推理等级、保留未知字段与注释、同步 profile_sha256 保持 Matched
+    let applied = service
+        .apply_cli_profile_reasoning_effort(ApplyCliProfileReasoningEffortInput {
+            profile_name: "one".into(),
+            reasoning_effort: Some("high".into()),
+            expected_files: bound.fingerprints,
+        })
+        .await
+        .unwrap();
+    let updated_text = fs::read_to_string(&bound_path).unwrap();
+    assert!(updated_text.contains("# keep header comment"));
+    assert!(updated_text.contains("custom_flag = true"));
+    assert!(updated_text.contains("model = \"gpt-6.3-astra\""));
+    assert!(updated_text.contains("model_reasoning_effort = \"high\""));
+    let ref_state = applied
+        .reference_states
+        .iter()
+        .find(|row| row.scope == ConnectionReferenceScope::Cli && row.target == "one")
+        .unwrap();
+    assert_eq!(ref_state.status, ConnectionReferenceStatus::Matched);
+    assert_eq!(
+        applied.cli_bindings["one"].profile_sha256.as_deref(),
+        Some(super::connection_state::digest(updated_text.as_bytes()).as_str())
+    );
+    let backup_before_apply = service
+        .providers
+        .list_backups()
+        .unwrap()
+        .backups
+        .into_iter()
+        .find(|item| {
+            !backups_before
+                .iter()
+                .any(|old| old.directory_name == item.directory_name)
+        })
+        .unwrap();
+
+    // 2. 支持清空为 None（移除 model_reasoning_effort 恢复继承全局默认），且继续同步未漂移指纹
+    let cleared = service
+        .apply_cli_profile_reasoning_effort(ApplyCliProfileReasoningEffortInput {
+            profile_name: "one".into(),
+            reasoning_effort: None,
+            expected_files: applied.fingerprints,
+        })
+        .await
+        .unwrap();
+    let cleared_text = fs::read_to_string(&bound_path).unwrap();
+    assert!(!cleared_text.contains("model_reasoning_effort"));
+    assert!(cleared_text.contains("# keep header comment"));
+    assert_eq!(
+        cleared.cli_bindings["one"].profile_sha256.as_deref(),
+        Some(super::connection_state::digest(cleared_text.as_bytes()).as_str())
+    );
+
+    // 通过动态备份可完整回滚到首次应用前的精确字节
+    assert!(
+        backup_before_apply
+            .files
+            .contains(&crate::models::backup::BackupFileName::Profiles)
+    );
+    assert!(
+        service
+            .restore(&backup_before_apply.directory_name)
+            .await
+            .unwrap()
+    );
+    assert_eq!(fs::read(&bound_path).unwrap(), before_apply_bytes);
+
+    // 3. 已外部漂移的绑定：仅更新 model_reasoning_effort，不伪造 Matched 指纹
+    let after_restore = service.list().unwrap();
+    let original_sha = after_restore.cli_bindings["one"].profile_sha256.clone();
+    let externally_edited = format!(
+        "{}\n# manual edit\n",
+        String::from_utf8(before_apply_bytes).unwrap()
+    );
+    fs::write(&bound_path, &externally_edited).unwrap();
+    let drifted = service
+        .apply_cli_profile_reasoning_effort(ApplyCliProfileReasoningEffortInput {
+            profile_name: "one".into(),
+            reasoning_effort: Some("xhigh".into()),
+            expected_files: service.list().unwrap().fingerprints,
+        })
+        .await
+        .unwrap();
+    let drifted_text = fs::read_to_string(&bound_path).unwrap();
+    assert!(drifted_text.contains("# manual edit"));
+    assert!(drifted_text.contains("model_reasoning_effort = \"xhigh\""));
+    assert_eq!(drifted.cli_bindings["one"].profile_sha256, original_sha);
+    let drifted_ref = drifted
+        .reference_states
+        .iter()
+        .find(|row| row.scope == ConnectionReferenceScope::Cli && row.target == "one")
+        .unwrap();
+    assert_eq!(drifted_ref.status, ConnectionReferenceStatus::Modified);
+
+    // 4. 非法等级、非法名称、损坏 TOML、缺失 Profile 与过期指纹均拒绝且不写入
+    let backups_before_errors = service.providers.list_backups().unwrap().backups.len();
+    let before_err_bytes = fs::read(&bound_path).unwrap();
+    for bad_effort in ["", "HIGH", "extreme", "test-key-secret-not-real"] {
+        let error = service
+            .apply_cli_profile_reasoning_effort(ApplyCliProfileReasoningEffortInput {
+                profile_name: "one".into(),
+                reasoning_effort: Some(bad_effort.into()),
+                expected_files: drifted.fingerprints.clone(),
+            })
+            .await
+            .unwrap_err();
+        assert_eq!(error.code(), "INVALID_MODEL_REASONING_EFFORT");
+    }
+    let bad_name = service
+        .apply_cli_profile_reasoning_effort(ApplyCliProfileReasoningEffortInput {
+            profile_name: "../escape".into(),
+            reasoning_effort: Some("low".into()),
+            expected_files: drifted.fingerprints.clone(),
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(bad_name.code(), "INVALID_CLI_PROFILE_NAME");
+
+    let missing = service
+        .apply_cli_profile_reasoning_effort(ApplyCliProfileReasoningEffortInput {
+            profile_name: "missing".into(),
+            reasoning_effort: Some("low".into()),
+            expected_files: drifted.fingerprints.clone(),
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(missing.code(), "CLI_PROFILE_NOT_FOUND");
+
+    let broken = paths.codex_home.join("broken.config.toml");
+    fs::write(&broken, "[model_providers\n").unwrap();
+    let parse_err = service
+        .apply_cli_profile_reasoning_effort(ApplyCliProfileReasoningEffortInput {
+            profile_name: "broken".into(),
+            reasoning_effort: Some("low".into()),
+            expected_files: drifted.fingerprints.clone(),
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(parse_err.code(), "INVALID_CONFIG_TOML");
+
+    let mut stale = drifted.fingerprints.clone();
+    stale.preferences.sha256 = Some("stale-hash".into());
+    let conflict = service
+        .apply_cli_profile_reasoning_effort(ApplyCliProfileReasoningEffortInput {
+            profile_name: "one".into(),
+            reasoning_effort: Some("low".into()),
+            expected_files: stale,
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(conflict.code(), "EXTERNAL_MODIFICATION_CONFLICT");
+
+    assert_eq!(fs::read(&bound_path).unwrap(), before_err_bytes);
+    assert_eq!(
+        service.providers.list_backups().unwrap().backups.len(),
+        backups_before_errors
+    );
+}
+
+#[tokio::test]
 async fn deleting_cli_profile_and_connection_cleans_saved_cli_profile_orders() {
     let (_root, service, _environment, profile) = restore_fixture().await;
     let paths = service.providers.paths().clone();

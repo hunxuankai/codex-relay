@@ -354,6 +354,38 @@ pub async fn apply_cli_profile_model(
     Ok(result)
 }
 
+pub(crate) async fn apply_cli_profile_reasoning_effort_inner(
+    state: &AppState,
+    input: ApplyCliProfileReasoningEffortInput,
+) -> CommandResult<ConnectionList> {
+    let guard = match state.begin_application_write() {
+        Ok(guard) => guard,
+        Err(error) => return CommandResult::failure(&error),
+    };
+    let result = command_result(
+        state
+            .provider_service
+            .connection_service()
+            .apply_cli_profile_reasoning_effort(input)
+            .await,
+    );
+    guard.finish(result.success);
+    result
+}
+
+#[tauri::command]
+pub async fn apply_cli_profile_reasoning_effort(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, AppState>,
+    input: ApplyCliProfileReasoningEffortInput,
+) -> Result<CommandResult<ConnectionList>, InvokeError> {
+    let result = apply_cli_profile_reasoning_effort_inner(&state, input).await;
+    if result.success {
+        crate::tray::after_provider_mutation(&app, "CLI Profile 推理等级已更新。", false);
+    }
+    Ok(result)
+}
+
 #[tauri::command]
 pub async fn delete_connection_profile(
     app: tauri::AppHandle,

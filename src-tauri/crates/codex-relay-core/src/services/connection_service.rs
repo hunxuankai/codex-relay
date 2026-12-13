@@ -960,35 +960,115 @@ impl ConnectionService {
         if !super::cli_profile_catalog::valid_model_id(&input.model_id) {
             return Err(invalid_model_candidate());
         }
+        let model_id = input.model_id;
+        let verify_model = model_id.clone();
+        self.apply_cli_profile_document_update(
+            input.profile_name,
+            input.expected_files,
+            "apply profile model baseline conflict",
+            |before, profile_name, doc| {
+                if let Some(binding) = before
+                    .preferences
+                    .connections
+                    .cli_bindings
+                    .get(profile_name)
+                    && let Ok((_, key)) = before.resolve(binding)
+                    && !key.is_empty()
+                    && model_id.contains(key)
+                {
+                    return Err(invalid_model_candidate());
+                }
+                if document_contains_secret_in_model(doc, &model_id) {
+                    return Err(invalid_model_candidate());
+                }
+                doc["model"] = toml_edit::value(&model_id);
+                Ok(())
+            },
+            move |parsed| {
+                parsed.get("model").and_then(toml_edit::Item::as_str) == Some(verify_model.as_str())
+            },
+        )
+        .await
+    }
+
+    pub async fn apply_cli_profile_reasoning_effort(
+        &self,
+        input: ApplyCliProfileReasoningEffortInput,
+    ) -> Result<ConnectionList, AppError> {
+        if !super::cli_profile_catalog::valid_profile_name(&input.profile_name) {
+            return Err(AppError::new(
+                "INVALID_CLI_PROFILE_NAME",
+                "Profile 名称格式无效。",
+                "invalid profile name for reasoning effort apply",
+            ));
+        }
+        if let Some(effort) = input.reasoning_effort.as_deref()
+            && !super::cli_profile_catalog::valid_cli_reasoning_effort(effort)
+        {
+            return Err(AppError::new(
+                "INVALID_MODEL_REASONING_EFFORT",
+                "推理等级无效，请选择受支持的等级。",
+                "invalid cli profile reasoning effort",
+            ));
+        }
+        let reasoning_effort = input.reasoning_effort;
+        let verify_effort = reasoning_effort.clone();
+        self.apply_cli_profile_document_update(
+            input.profile_name,
+            input.expected_files,
+            "apply profile reasoning effort baseline conflict",
+            |_before, _profile_name, doc| {
+                match reasoning_effort.as_deref() {
+                    Some(effort) => super::config_service::set_value_preserving_decor(
+                        doc.as_table_mut(),
+                        "model_reasoning_effort",
+                        toml_edit::value(effort),
+                    ),
+                    None => {
+                        doc.remove("model_reasoning_effort");
+                    }
+                }
+                Ok(())
+            },
+            move |parsed| {
+                parsed
+                    .get("model_reasoning_effort")
+                    .and_then(toml_edit::Item::as_str)
+                    == verify_effort.as_deref()
+            },
+        )
+        .await
+    }
+
+    async fn apply_cli_profile_document_update<F, V>(
+        &self,
+        profile_name: String,
+        expected_files: crate::infrastructure::file_fingerprint::FileSetFingerprint,
+        conflict_detail: &str,
+        mutate_doc: F,
+        verify_doc: V,
+    ) -> Result<ConnectionList, AppError>
+    where
+        F: FnOnce(&ConnectionState, &str, &mut toml_edit::DocumentMut) -> Result<(), AppError>,
+        V: Fn(&toml_edit::DocumentMut) -> bool + Send + Sync + 'static,
+    {
         let before = ConnectionState::load(self.providers.paths())?;
-        if input.expected_files != before.fingerprints {
+        if expected_files != before.fingerprints {
             return Err(AppError::new(
                 "EXTERNAL_MODIFICATION_CONFLICT",
                 "配置或关联信息已变化，请刷新后重试。",
-                "apply profile model baseline conflict",
+                conflict_detail,
             ));
         }
         let paths = self.providers.paths();
-        let original =
-            super::transaction_service::coordinated::read_profile(paths, &input.profile_name)?
-                .ok_or_else(|| {
-                    AppError::new(
-                        "CLI_PROFILE_NOT_FOUND",
-                        "未找到该 CLI Profile，请刷新列表后重试。",
-                        "profile file missing while applying model",
-                    )
-                })?;
-        if let Some(binding) = before
-            .preferences
-            .connections
-            .cli_bindings
-            .get(&input.profile_name)
-            && let Ok((_, key)) = before.resolve(binding)
-            && !key.is_empty()
-            && input.model_id.contains(key)
-        {
-            return Err(invalid_model_candidate());
-        }
+        let original = super::transaction_service::coordinated::read_profile(paths, &profile_name)?
+            .ok_or_else(|| {
+                AppError::new(
+                    "CLI_PROFILE_NOT_FOUND",
+                    "未找到该 CLI Profile，请刷新列表后重试。",
+                    "profile file missing while updating profile configuration",
+                )
+            })?;
         let source = std::str::from_utf8(&original).map_err(|_| {
             AppError::new(
                 "INVALID_CONFIG_TOML",
@@ -997,10 +1077,7 @@ impl ConnectionService {
             )
         })?;
         let mut doc = super::config_service::parse_document(source)?;
-        if document_contains_secret_in_model(&doc, &input.model_id) {
-            return Err(invalid_model_candidate());
-        }
-        doc["model"] = toml_edit::value(&input.model_id);
+        mutate_doc(&before, &profile_name, &mut doc)?;
         let replacement = doc.to_string().into_bytes();
 
         let original_hash = super::connection_state::digest(&original);
@@ -1011,7 +1088,7 @@ impl ConnectionService {
         let expected_binding = disk_preferences
             .connections
             .cli_bindings
-            .get(&input.profile_name)
+            .get(&profile_name)
             .cloned();
         let sync_binding_hash = expected_binding.as_ref().is_some_and(|binding| {
             binding.profile_sha256.as_deref() == Some(original_hash.as_str())
@@ -1020,7 +1097,7 @@ impl ConnectionService {
             if let Some(binding) = disk_preferences
                 .connections
                 .cli_bindings
-                .get_mut(&input.profile_name)
+                .get_mut(&profile_name)
             {
                 binding.profile_sha256 = Some(replacement_hash.clone());
             }
@@ -1031,12 +1108,9 @@ impl ConnectionService {
             super::transaction_service::FileChange::Unchanged
         };
 
-        let profile_name = input.profile_name;
-        let model_id = input.model_id;
         let preflight_paths = paths.clone();
         let preflight_name = profile_name.clone();
         let verify_name = profile_name.clone();
-        let verify_model = model_id;
         let verify_hash = replacement_hash;
 
         self.providers
@@ -1046,7 +1120,7 @@ impl ConnectionService {
                     files: super::transaction_service::TransactionRequest {
                         operation: crate::models::transaction::TransactionOperation::UpdateProvider,
                         provider_id: None,
-                        expected_files: Some(input.expected_files),
+                        expected_files: Some(expected_files),
                         changes: super::transaction_service::FileChanges {
                             config: super::transaction_service::FileChange::Unchanged,
                             auth: super::transaction_service::FileChange::Unchanged,
@@ -1080,9 +1154,7 @@ impl ConnectionService {
                             .ok_or_else(connection_conflict)?;
                     let text = std::str::from_utf8(&actual).map_err(|_| connection_conflict())?;
                     let parsed = super::config_service::parse_document(text)?;
-                    if parsed.get("model").and_then(toml_edit::Item::as_str)
-                        != Some(verify_model.as_str())
-                    {
+                    if !verify_doc(&parsed) {
                         return Err(connection_conflict());
                     }
                     if sync_binding_hash {

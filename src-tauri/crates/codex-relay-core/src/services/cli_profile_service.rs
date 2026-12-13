@@ -576,11 +576,20 @@ impl CliProfileService {
                     }
                 }
                 let (model, model_source) = display_model(profile, user_key);
+                let (reasoning_effort, reasoning_effort_source) =
+                    display_reasoning_effort(profile, user_key);
+                let reasoning_effort_options =
+                    super::cli_profile_catalog::reasoning_effort_options_for_model(
+                        model.as_deref(),
+                    );
                 CliProfile {
                     name: profile.name.clone(),
                     command: profile.command.clone(),
                     model,
                     model_source,
+                    reasoning_effort,
+                    reasoning_effort_source,
+                    reasoning_effort_options,
                     provider_id: profile.provider_id.clone(),
                     host: profile.host.clone(),
                     variable: profile.variable.clone(),
@@ -787,6 +796,23 @@ impl CliProfileService {
     }
 }
 
+fn contains_profile_secret(
+    candidate: &str,
+    profile: &ProfileConfig,
+    user_value: Option<&UserValue>,
+) -> bool {
+    let token = profile
+        .effective_provider
+        .as_ref()
+        .and_then(|provider| provider.get("experimental_bearer_token"))
+        .and_then(|item| item.as_str());
+    let user_key = user_value.and_then(UserValue::secret_text);
+    [token, user_key.as_deref().map(String::as_str)]
+        .into_iter()
+        .flatten()
+        .any(|key| !key.is_empty() && candidate.contains(key))
+}
+
 fn display_model(
     profile: &ProfileConfig,
     user_value: Option<&UserValue>,
@@ -794,20 +820,23 @@ fn display_model(
     let Some(model) = &profile.model else {
         return (None, profile.model_source);
     };
-    let token = profile
-        .effective_provider
-        .as_ref()
-        .and_then(|provider| provider.get("experimental_bearer_token"))
-        .and_then(|item| item.as_str());
-    let user_key = user_value.and_then(UserValue::secret_text);
-    if [token, user_key.as_deref().map(String::as_str)]
-        .into_iter()
-        .flatten()
-        .any(|key| !key.is_empty() && model.contains(key))
-    {
+    if contains_profile_secret(model, profile, user_value) {
         return (None, ProfileModelSource::Unavailable);
     }
     (Some(model.clone()), profile.model_source)
+}
+
+fn display_reasoning_effort(
+    profile: &ProfileConfig,
+    user_value: Option<&UserValue>,
+) -> (Option<String>, ProfileModelSource) {
+    let Some(effort) = &profile.reasoning_effort else {
+        return (None, profile.reasoning_effort_source);
+    };
+    if contains_profile_secret(effort, profile, user_value) {
+        return (None, ProfileModelSource::Unavailable);
+    }
+    (Some(effort.clone()), profile.reasoning_effort_source)
 }
 
 fn provider_key_fingerprint(entry: &NamedApiKey) -> [u8; 32] {

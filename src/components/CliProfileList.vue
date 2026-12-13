@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, shallowRef, watch } from 'vue'
-import { ElButton, ElCard, ElTag } from 'element-plus'
+import { ElButton, ElCard, ElOption, ElSelect, ElTag } from 'element-plus'
 import type {
   CliProfile,
   CliProfileGroup,
@@ -50,9 +50,59 @@ const emit = defineEmits<{
   openFile: [name: string]
   delete: [name: string]
   model: [profile: CliProfile]
+  changeReasoningEffort: [profileName: string, reasoningEffort: string | null]
   reorderProfiles: [groupId: string, profileNames: string[]]
   reorderGroups: [groupIds: string[]]
 }>()
+
+const INHERIT_DEFAULT_EFFORT = '__inherit__'
+
+function effortBadgeText(profile: CliProfile): string {
+  if (
+    (profile.reasoningEffortSource === 'profile' || profile.reasoningEffortSource === 'default')
+    && profile.reasoningEffort
+  ) {
+    return profile.reasoningEffort
+  }
+  if (profile.reasoningEffortSource === 'unset') return '未设置'
+  return '等级无法安全显示'
+}
+
+function effortSelectOptions(profile: CliProfile): string[] {
+  const options = [...(profile.reasoningEffortOptions ?? [])]
+  if (
+    (profile.reasoningEffortSource === 'profile' || profile.reasoningEffortSource === 'default')
+    && profile.reasoningEffort
+    && !options.includes(profile.reasoningEffort)
+  ) {
+    options.unshift(profile.reasoningEffort)
+  }
+  return options
+}
+
+function currentEffortSelectValue(profile: CliProfile): string {
+  if (
+    (profile.reasoningEffortSource === 'profile' || profile.reasoningEffortSource === 'default')
+    && profile.reasoningEffort
+  ) {
+    return profile.reasoningEffort
+  }
+  return ''
+}
+
+function handleEffortChange(profile: CliProfile, value: string | number | boolean) {
+  if (props.editBlocked) return
+  const next = String(value)
+  if (next === INHERIT_DEFAULT_EFFORT) {
+    if (profile.reasoningEffortSource === 'profile') {
+      emit('changeReasoningEffort', profile.name, null)
+    }
+    return
+  }
+  if (!next) return
+  if (profile.reasoningEffortSource === 'profile' && profile.reasoningEffort === next) return
+  emit('changeReasoningEffort', profile.name, next)
+}
 
 const copiedKey = shallowRef<string | null>(null)
 let copyTimer: ReturnType<typeof setTimeout> | null = null
@@ -412,14 +462,38 @@ const restrictionText: Record<KeyRestriction, string> = {
                   <span>{{ profile.providerId }}<template v-if="profile.host"> · {{ profile.host }}</template></span>
                 </span>
                 <span v-if="profile.modelSource === 'profile' && profile.model" class="meta-pill meta-pill--model mono">
-                  当前模型：<code>{{ profile.model }}</code>
+                  当前模型：<code>{{ profile.model }}</code><span class="model-effort"> ({{ effortBadgeText(profile) }})</span>
                 </span>
                 <template v-else-if="profile.modelSource === 'default' && profile.model">
-                  <span class="meta-pill meta-pill--model mono">当前模型：<code>{{ profile.model }}</code></span>
+                  <span class="meta-pill meta-pill--model mono">
+                    当前模型：<code>{{ profile.model }}</code><span class="model-effort"> ({{ effortBadgeText(profile) }})</span>
+                  </span>
                   <ElTag disable-transitions type="info" effect="plain" size="small">模型继承默认配置</ElTag>
                 </template>
-                <span v-else-if="profile.modelSource === 'unset'" class="meta-pill meta-pill--muted">默认模型：未设置</span>
-                <span v-else class="meta-pill meta-pill--muted" role="note">模型配置无法安全显示</span>
+                <span v-else-if="profile.modelSource === 'unset'" class="meta-pill meta-pill--muted">
+                  默认模型：未设置<span class="model-effort"> ({{ effortBadgeText(profile) }})</span>
+                </span>
+                <template v-else>
+                  <span class="meta-pill meta-pill--muted" role="note">模型配置无法安全显示</span>
+                  <span
+                    v-if="(profile.reasoningEffortSource === 'profile' || profile.reasoningEffortSource === 'default') && profile.reasoningEffort"
+                    class="meta-pill mono"
+                  >
+                    当前等级：<code>{{ profile.reasoningEffort }}</code>
+                  </span>
+                  <span v-else-if="profile.reasoningEffortSource === 'unavailable'" class="meta-pill meta-pill--muted" role="note">
+                    等级配置无法安全显示
+                  </span>
+                </template>
+                <ElTag
+                  v-if="profile.reasoningEffortSource === 'default' && profile.reasoningEffort"
+                  disable-transitions
+                  type="info"
+                  effect="plain"
+                  size="small"
+                >
+                  等级继承默认配置
+                </ElTag>
               </div>
 
               <p v-if="profile.problem" class="profile-problem" role="note">{{ problemText[profile.problem] }}</p>
@@ -526,6 +600,31 @@ const restrictionText: Record<KeyRestriction, string> = {
                 >
                   模型命令
                 </ElButton>
+                <ElSelect
+                  v-if="profile.command"
+                  class="profile-effort-select"
+                  size="small"
+                  :model-value="currentEffortSelectValue(profile)"
+                  :disabled="editBlocked"
+                  :aria-label="`更改 ${profile.name} 的当前等级`"
+                  placeholder="选择等级"
+                  @change="(value) => handleEffortChange(profile, value)"
+                >
+                  <template #prefix>
+                    <span class="effort-select-prefix">等级</span>
+                  </template>
+                  <ElOption
+                    v-for="effort in effortSelectOptions(profile)"
+                    :key="effort"
+                    :label="effort"
+                    :value="effort"
+                  />
+                  <ElOption
+                    v-if="profile.reasoningEffortSource === 'profile'"
+                    :value="INHERIT_DEFAULT_EFFORT"
+                    label="恢复继承默认"
+                  />
+                </ElSelect>
                 <ElButton
                   v-if="profile.command"
                   native-type="button"
@@ -753,6 +852,25 @@ const restrictionText: Record<KeyRestriction, string> = {
 .meta-pill--model code {
   color: var(--text-primary);
   font-weight: 600;
+}
+
+.model-effort {
+  color: var(--text-secondary);
+  font-weight: 500;
+}
+
+.profile-effort-select {
+  width: 9.75rem;
+  flex-shrink: 0;
+}
+
+.profile-effort-select :deep(.el-select__wrapper) {
+  min-height: 32px;
+}
+
+.effort-select-prefix {
+  font-size: 0.76rem;
+  color: var(--text-tertiary);
 }
 
 .meta-pill--muted {

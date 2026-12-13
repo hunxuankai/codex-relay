@@ -86,6 +86,7 @@ pub fn run() {
             commands::connection_commands::update_cli_profile_model_options,
             commands::connection_commands::fetch_cli_profile_models,
             commands::connection_commands::apply_cli_profile_model,
+            commands::connection_commands::apply_cli_profile_reasoning_effort,
             commands::connection_commands::delete_connection_profile,
             commands::cli_profile_commands::list_cli_profiles,
             commands::cli_profile_commands::prepare_profile_key_edit,

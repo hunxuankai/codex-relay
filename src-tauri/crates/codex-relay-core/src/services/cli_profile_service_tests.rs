@@ -223,6 +223,84 @@ fn model_projection_hides_tokens_and_user_keys_in_configured_model_names() {
 }
 
 #[test]
+fn reasoning_effort_projection_exposes_options_and_hides_profile_secrets() {
+    let (_temporary, paths) = temporary_paths();
+    let config = r#"
+model = "gpt-6.3-astra"
+model_reasoning_effort = "medium"
+model_provider = "vendor"
+
+[model_providers.vendor]
+base_url = "https://vendor.example.test/v1"
+env_key = "VENDOR_API_KEY"
+"#;
+    fs::write(&paths.config_file, config).unwrap();
+    let environment = Arc::new(FakeEnvironment::default());
+    environment.users.lock().unwrap().insert(
+        "EFFORT_API_KEY".into(),
+        UserValue::text("test-key-effort-env-not-real"),
+    );
+    fs::write(
+        paths.codex_home.join("inherited.config.toml"),
+        "model_provider = 'vendor'\n",
+    )
+    .unwrap();
+    fs::write(
+        paths.codex_home.join("explicit.config.toml"),
+        "model = 'custom-model'\nmodel_reasoning_effort = 'xhigh'\nmodel_provider = 'vendor'\n",
+    )
+    .unwrap();
+    fs::write(
+        paths.codex_home.join("secret-effort.config.toml"),
+        "model = 'gpt-6.3-astra'\nmodel_reasoning_effort = 'prefix-test-key-effort-env-not-real'\nmodel_provider = 'vendor'\n[model_providers.vendor]\nenv_key = 'EFFORT_API_KEY'\n",
+    )
+    .unwrap();
+
+    let list = service_at(paths, environment).list().unwrap();
+    let inherited = list
+        .profiles
+        .iter()
+        .find(|item| item.name == "inherited")
+        .unwrap();
+    assert_eq!(inherited.reasoning_effort.as_deref(), Some("medium"));
+    assert_eq!(
+        inherited.reasoning_effort_source,
+        crate::models::cli_profile::ProfileModelSource::Default
+    );
+    assert_eq!(
+        inherited.reasoning_effort_options,
+        vec!["low", "medium", "high", "xhigh", "max"]
+    );
+
+    let explicit = list
+        .profiles
+        .iter()
+        .find(|item| item.name == "explicit")
+        .unwrap();
+    assert_eq!(explicit.reasoning_effort.as_deref(), Some("xhigh"));
+    assert_eq!(
+        explicit.reasoning_effort_source,
+        crate::models::cli_profile::ProfileModelSource::Profile
+    );
+    assert!(
+        explicit
+            .reasoning_effort_options
+            .contains(&"ultra".to_owned())
+    );
+
+    let secret = list
+        .profiles
+        .iter()
+        .find(|item| item.name == "secret-effort")
+        .unwrap();
+    assert!(secret.reasoning_effort.is_none());
+    assert_eq!(
+        secret.reasoning_effort_source,
+        crate::models::cli_profile::ProfileModelSource::Unavailable
+    );
+}
+
+#[test]
 fn lists_direct_bearer_tokens_and_env_precedence_without_exposing_values() {
     let (_temporary, paths) = temporary_paths();
     write_default_provider_fixture(&paths);

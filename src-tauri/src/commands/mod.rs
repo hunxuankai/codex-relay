@@ -441,6 +441,43 @@ env_key = "FIXTURE_VENDOR_TOKEN"
             item.model_source,
             crate::models::cli_profile::ProfileModelSource::Profile
         );
+
+        let effort_result = connection_commands::apply_cli_profile_reasoning_effort_inner(
+            &state,
+            crate::models::connection::ApplyCliProfileReasoningEffortInput {
+                profile_name: "manual".into(),
+                reasoning_effort: Some("high".into()),
+                expected_files: result.data.unwrap().fingerprints,
+            },
+        )
+        .await;
+        assert!(effort_result.success);
+        let effort_json = serde_json::to_string(&effort_result).unwrap();
+        assert!(!effort_json.contains("test-key-cli-apply-not-real"));
+        assert!(!effort_json.contains("test-key-a-not-real"));
+        let saved_effort = fs::read_to_string(&profile).unwrap();
+        assert!(saved_effort.contains("# keep comment"));
+        assert!(saved_effort.contains("model = \"gpt-6.2-astra\""));
+        assert!(saved_effort.contains("model_reasoning_effort = \"high\""));
+
+        let listed_after_effort = cli_profile_commands::list_cli_profiles_inner(&state);
+        assert!(listed_after_effort.success);
+        let updated_item = listed_after_effort
+            .data
+            .unwrap()
+            .profiles
+            .into_iter()
+            .find(|item| item.name == "manual")
+            .unwrap();
+        assert_eq!(updated_item.reasoning_effort.as_deref(), Some("high"));
+        assert_eq!(
+            updated_item.reasoning_effort_source,
+            crate::models::cli_profile::ProfileModelSource::Profile
+        );
+        assert_eq!(
+            updated_item.reasoning_effort_options,
+            vec!["low", "medium", "high", "xhigh", "max", "ultra"]
+        );
     }
 
     #[test]

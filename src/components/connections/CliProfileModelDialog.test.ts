@@ -64,3 +64,35 @@ it('支持对候选模型一键触发应用到配置，并在应用成为默认�
   expect(wrapper.get<HTMLButtonElement>('[aria-label="复制带模型的启动命令"]').element.disabled).toBe(true)
   wrapper.unmount()
 })
+
+it('在当前模型后括号显示当前等级，并支持切换等级与恢复继承默认', async () => {
+  const wrapper = mount(CliProfileModelDialog, {
+    attachTo: document.body,
+    props: {
+      open: true,
+      profileName: 'agentrouter',
+      candidateScope: 'binding-one',
+      command: 'codex -p agentrouter',
+      currentModel: 'gpt-6.3-astra',
+      modelSource: 'profile',
+      currentReasoningEffort: 'high',
+      reasoningEffortSource: 'profile',
+      reasoningEffortOptions: ['low', 'medium', 'high', 'xhigh', 'max'],
+      linked: true,
+      networkProxyEnabled: false,
+      busy: false,
+      candidates: [],
+    },
+  })
+  await flushPromises()
+  expect(wrapper.text()).toContain('gpt-6.3-astra (high)')
+
+  const xhighLabel = wrapper.findAll('label').find((item) => item.text().trim() === 'xhigh')!
+  await xhighLabel.get('input[type="radio"]').trigger('change')
+  await flushPromises()
+  expect(wrapper.emitted('applyEffort')).toEqual([['xhigh']])
+
+  await wrapper.get('[aria-label="清除 agentrouter 的独立等级并继承默认"]').trigger('click')
+  expect(wrapper.emitted('applyEffort')).toEqual([['xhigh'], [null]])
+  wrapper.unmount()
+})

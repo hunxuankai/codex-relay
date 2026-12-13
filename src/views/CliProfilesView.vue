@@ -101,6 +101,7 @@ const filteredProfiles = computed(() => {
       profile.providerId ?? '',
       profile.host ?? '',
       profile.model ?? '',
+      profile.reasoningEffort ?? '',
       profile.variable ?? '',
     ].join(' ').toLowerCase()
     return haystack.includes(query)
@@ -356,6 +357,29 @@ async function applyModelOption(modelId: string) {
   notifyLocalSuccess(message)
 }
 
+async function applyReasoningEffort(profileName: string, reasoningEffort: string | null) {
+  if (!profileName || totalBusy.value) return
+  const inDialog = modelDialogProfileName.value === profileName
+  if (inDialog) {
+    modelAttempted.value = true
+    modelSuccess.value = null
+  }
+  const applied = await connections.mutate((current) =>
+    relay.applyCliProfileReasoningEffort({
+      profileName,
+      reasoningEffort,
+      expectedFiles: current.fingerprints,
+    }),
+  )
+  if (!applied) return
+  await refresh()
+  const message = reasoningEffort
+    ? `已将「${profileName}」的当前等级更改为「${reasoningEffort}」（${profileName}.config.toml）。`
+    : `已清除「${profileName}」的独立等级设置，改为继承全局默认配置（${profileName}.config.toml）。`
+  if (modelDialogProfileName.value === profileName) modelSuccess.value = message
+  notifyLocalSuccess(message)
+}
+
 function requestDelete(profileName: string) {
   if (totalBusy.value) return
   modelDialogProfileName.value = null
@@ -524,6 +548,7 @@ onMounted(refreshAll)
         @open-file="openProfileFile"
         @delete="requestDelete"
         @model="openModelDialog"
+        @change-reasoning-effort="(profileName, effort) => void applyReasoningEffort(profileName, effort)"
         @reorder-profiles="(groupId, names) => void handleReorderProfiles(groupId, names)"
         @reorder-groups="(groupIds) => void handleReorderGroups(groupIds)"
       >
@@ -580,6 +605,9 @@ onMounted(refreshAll)
       :command="modelDialogProfile?.command ?? null"
       :current-model="modelDialogProfile?.model ?? null"
       :model-source="modelDialogProfile?.modelSource ?? 'unavailable'"
+      :current-reasoning-effort="modelDialogProfile?.reasoningEffort ?? null"
+      :reasoning-effort-source="modelDialogProfile?.reasoningEffortSource ?? 'unset'"
+      :reasoning-effort-options="modelDialogProfile?.reasoningEffortOptions ?? []"
       :candidates="modelDialogCandidates"
       :linked="modelDialogLinked"
       :network-proxy-enabled="props.networkProxyEnabled"
@@ -591,6 +619,7 @@ onMounted(refreshAll)
       @remove="(modelId) => updateModelOption(modelId, 'remove')"
       @fetch="fetchModelOptions"
       @apply="applyModelOption"
+      @apply-effort="(effort) => modelDialogProfileName && void applyReasoningEffort(modelDialogProfileName, effort)"
       @copy="copy($event, 'command')"
     />
 

@@ -49,4 +49,14 @@ describe('连接档案 IPC', () => {
     expect(invoke).toHaveBeenLastCalledWith('apply_cli_profile_model', { input })
     expect(JSON.stringify(invoke.mock.calls)).not.toContain('apiKey"')
   })
+  it('应用 CLI Profile 推理等级命令支持设置与恢复继承默认，只传安全参数', async () => {
+    invoke.mockResolvedValue({ success: true, data: { profiles: [] } })
+    const setInput = { profileName: 'agentrouter', reasoningEffort: 'high', expectedFiles: {} as never }
+    await relay.applyCliProfileReasoningEffort(setInput)
+    expect(invoke).toHaveBeenLastCalledWith('apply_cli_profile_reasoning_effort', { input: setInput })
+    const clearInput = { profileName: 'agentrouter', reasoningEffort: null, expectedFiles: {} as never }
+    await relay.applyCliProfileReasoningEffort(clearInput)
+    expect(invoke).toHaveBeenLastCalledWith('apply_cli_profile_reasoning_effort', { input: clearInput })
+    expect(JSON.stringify(invoke.mock.calls)).not.toContain('apiKey"')
+  })
 })

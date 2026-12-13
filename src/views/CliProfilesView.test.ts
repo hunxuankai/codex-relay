@@ -25,6 +25,7 @@ const commands = vi.hoisted(() => ({
   updateCliProfileModelOptions: vi.fn(),
   fetchCliProfileModels: vi.fn(),
   applyCliProfileModel: vi.fn(),
+  applyCliProfileReasoningEffort: vi.fn(),
   onProvidersChanged: vi.fn(),
 }))
 
@@ -38,12 +39,16 @@ const inventory = {
   pendingWrite: false,
   profiles: [
     {
-      name: 'agentrouter', command: 'codex -p agentrouter', model: 'regional-custom-model', modelSource: 'profile', providerId: 'regional-route',
+      name: 'agentrouter', command: 'codex -p agentrouter', model: 'regional-custom-model', modelSource: 'profile',
+      reasoningEffort: 'high', reasoningEffortSource: 'profile', reasoningEffortOptions: ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'],
+      providerId: 'regional-route',
       host: 'regional.example.test', variable: 'REGIONAL_API_KEY', inheritsDefault: false,
       problem: null, keyStatus: { authMode: 'envKey', presence: 'notDetected', matchedKeyName: null, inherited: false, shadowedToken: false, user: 'notDetected', relayProcess: 'set', matchedUserKeyName: null, restriction: null, sharedWith: [] },
     },
     {
-      name: 'qiandao', command: 'codex -p qiandao', model: 'global-default-model', modelSource: 'default', providerId: 'shared-route',
+      name: 'qiandao', command: 'codex -p qiandao', model: 'global-default-model', modelSource: 'default',
+      reasoningEffort: 'medium', reasoningEffortSource: 'default', reasoningEffortOptions: ['low', 'medium', 'high', 'xhigh', 'max'],
+      providerId: 'shared-route',
       host: 'shared.example.test', variable: 'SHARED_TOKEN', inheritsDefault: true,
       problem: null, keyStatus: { authMode: 'envKey', presence: 'set', matchedKeyName: '共享备用', inherited: true, shadowedToken: false, user: 'set', relayProcess: 'unavailable', matchedUserKeyName: '共享备用', restriction: 'sharedVariable', sharedWith: ['全局配置'] },
     },
@@ -909,6 +914,94 @@ describe('CLI Profiles', () => {
     })
     expect(groupIds()).toEqual(['unlinked', 'connection:conn-a'])
     expect(wrapper.text()).toContain('CLI Profile 分组顺序已保存。')
+    wrapper.unmount()
+  })
+
+  it('在模型后括号显示当前等级，并支持从卡片和模型对话框更改或恢复继承默认等级', async () => {
+    const missing = { exists: false, len: 0, modifiedUnixMillis: null, sha256: null }
+    const fingerprints = { config: missing, auth: missing, providers: missing, preferences: missing }
+    const catalog: ConnectionList = {
+      profiles: [],
+      globalBindings: {},
+      cliBindings: {},
+      referenceStates: [],
+      modelOptions: [],
+      fingerprints,
+    }
+    commands.listConnectionProfiles.mockResolvedValue(catalog)
+    commands.applyCliProfileReasoningEffort.mockResolvedValue(catalog)
+    commands.listCliProfiles
+      .mockResolvedValueOnce(inventory)
+      .mockResolvedValueOnce({
+        ...inventory,
+        profiles: [
+          { ...inventory.profiles[0], reasoningEffort: 'xhigh', reasoningEffortSource: 'profile' },
+          inventory.profiles[1],
+        ],
+      })
+      .mockResolvedValueOnce({
+        ...inventory,
+        profiles: [
+          { ...inventory.profiles[0], reasoningEffort: 'medium', reasoningEffortSource: 'default' },
+          inventory.profiles[1],
+        ],
+      })
+      .mockResolvedValueOnce({
+        ...inventory,
+        profiles: [
+          { ...inventory.profiles[0], reasoningEffort: 'max', reasoningEffortSource: 'profile' },
+          inventory.profiles[1],
+        ],
+      })
+
+    const wrapper = mount(CliProfilesView, { attachTo: document.body })
+    await flushPromises()
+
+    const firstCard = wrapper.get('[aria-label="CLI Profile agentrouter"]')
+    const secondCard = wrapper.get('[aria-label="CLI Profile qiandao"]')
+    expect(firstCard.text()).toContain('当前模型：regional-custom-model (high)')
+    expect(secondCard.text()).toContain('当前模型：global-default-model (medium)')
+    expect(secondCard.text()).toContain('等级继承默认配置')
+
+    // 1. 卡片内下拉直接更改等级
+    const effortSelect = wrapper.findAllComponents(ElSelect).find(
+      (select) => select.props('ariaLabel') === '更改 agentrouter 的当前等级',
+    )!
+    effortSelect.vm.$emit('change', 'xhigh')
+    await flushPromises()
+    expect(commands.applyCliProfileReasoningEffort).toHaveBeenNthCalledWith(1, {
+      profileName: 'agentrouter',
+      reasoningEffort: 'xhigh',
+      expectedFiles: fingerprints,
+    })
+    expect(wrapper.get('[aria-label="CLI Profile agentrouter"]').text()).toContain('当前模型：regional-custom-model (xhigh)')
+    expect(wrapper.text()).toContain('已将「agentrouter」的当前等级更改为「xhigh」')
+
+    // 2. 卡片内选择恢复继承默认
+    effortSelect.vm.$emit('change', '__inherit__')
+    await flushPromises()
+    expect(commands.applyCliProfileReasoningEffort).toHaveBeenNthCalledWith(2, {
+      profileName: 'agentrouter',
+      reasoningEffort: null,
+      expectedFiles: fingerprints,
+    })
+    expect(wrapper.get('[aria-label="CLI Profile agentrouter"]').text()).toContain('当前模型：regional-custom-model (medium)')
+    expect(wrapper.text()).toContain('已清除「agentrouter」的独立等级设置')
+
+    // 3. 在模型对话框内切换等级
+    await wrapper.get('[aria-label="管理 agentrouter 的模型候选"]').trigger('click')
+    await flushPromises()
+    const dialog = wrapper.getComponent(CliProfileModelDialog)
+    expect(dialog.text()).toContain('regional-custom-model (medium)')
+    dialog.vm.$emit('applyEffort', 'max')
+    await flushPromises()
+    expect(commands.applyCliProfileReasoningEffort).toHaveBeenNthCalledWith(3, {
+      profileName: 'agentrouter',
+      reasoningEffort: 'max',
+      expectedFiles: fingerprints,
+    })
+    expect(dialog.props('currentReasoningEffort')).toBe('max')
+    expect(dialog.text()).toContain('已将「agentrouter」的当前等级更改为「max」')
     wrapper.unmount()
   })
 })

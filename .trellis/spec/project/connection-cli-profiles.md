@@ -25,12 +25,13 @@ delete_connection_profile(connectionId, expectedFiles) -> ConnectionList
 update_cli_profile_model_options(input: UpdateCliProfileModelOptionsInput) -> ConnectionList
 fetch_cli_profile_models(input: FetchCliProfileModelsInput) -> ConnectionList
 apply_cli_profile_model(input: ApplyCliProfileModelInput) -> ConnectionList
+apply_cli_profile_reasoning_effort(input: ApplyCliProfileReasoningEffortInput) -> ConnectionList
 open_cli_profile_file(profileName) -> ()
 reorder_cli_profiles(input: ReorderCliProfilesInput) -> CliProfileList
 ```
 
 `BindConnectionInput` 为 `{ target, connectionId, baseUrlId, apiKeyId, expectedFiles, authMode? }`；authMode 只用于 CLI，取 envKey/bearerToken。
-`CreateCliProfilesInput` 为 `{ connectionId, baseUrlId, entries: { profileName, apiKeyId, authMode?, model?, overwriteExisting }[], expectedFiles }`；每条 entry 对应一个独立 `<name>.config.toml`，支持单次事务为同一连接档案的多把 Key 批量创建并行 Profile。`UpdateCliProfileModelOptionsInput` 为 `{ profileName, modelId, action: add|remove, expectedFiles }`；`FetchCliProfileModelsInput` 为 `{ profileName, useProxy, expectedFiles }`；`ApplyCliProfileModelInput` 为 `{ profileName, modelId, expectedFiles }`；`ReorderCliProfilesInput` 为 `{ profileNames?, groupOrder?, expectedFiles }`。候选 owner 由后端当前绑定确定，前端不传 Key、Token、代理 URL 或绝对文件路径。
+`CreateCliProfilesInput` 为 `{ connectionId, baseUrlId, entries: { profileName, apiKeyId, authMode?, model?, overwriteExisting }[], expectedFiles }`；每条 entry 对应一个独立 `<name>.config.toml`，支持单次事务为同一连接档案的多把 Key 批量创建并行 Profile。`UpdateCliProfileModelOptionsInput` 为 `{ profileName, modelId, action: add|remove, expectedFiles }`；`FetchCliProfileModelsInput` 为 `{ profileName, useProxy, expectedFiles }`；`ApplyCliProfileModelInput` 为 `{ profileName, modelId, expectedFiles }`；`ApplyCliProfileReasoningEffortInput` 为 `{ profileName, reasoningEffort: string | null, expectedFiles }`；`ReorderCliProfilesInput` 为 `{ profileNames?, groupOrder?, expectedFiles }`。候选 owner 由后端当前绑定确定，前端不传 Key、Token、代理 URL 或绝对文件路径。
 Rust 和 TypeScript 字段统一 camelCase，command 仅委托共享服务并在成功后发送安全刷新事件。
 
 ## 3. 请求、存储与环境契约
@@ -55,13 +56,13 @@ Rust 和 TypeScript 字段统一 camelCase，command 仅委托共享服务并在
   被引用条目不能删除，有效档案至少一条地址和一把 Key。已有 Profile 只有显式关联或显式勾选确认覆盖（`create_cli_profiles` 的 `overwriteExisting: true`）才改写；改写前均纳入动态 `profiles.json` 备份并用 `toml_edit` 保留未知字段，且仅 ASCII 大小写不同的重名继续拒绝。
 - `delete_cli_profile` 经 `TransactionService::execute_coordinated` 先将目标 `<name>.config.toml` 写入 `profiles.json` 备份，再原子删除目标文件并清理对应 `cli_bindings` / `model_groups` 引用；不自动删除连接档案 Key 或 Windows 用户环境变量，可通过备份恢复完整还原。
 - `create_cli_profiles` 可在普通 Profile 创建表单中显式指定可选默认模型；不读取旧模型组快照推导默认值。模型 ID 仅允许安全 ASCII 字母数字和 `- _ . / :`，禁止前导 `-`，上限 240 字节；拒绝脱敏器识别出的敏感值。
-- `CliProfile` 模型投影独立于 Provider/认证解析：Profile 文件 `model` 优先，其次全局 `config.toml.model`；来源为 `profile` / `default` / `unset` / `unavailable`。TOML 可解析但缺少 Provider 时仍显示安全模型；疑似敏感模型只显示不可用，不回传原文。此投影不代表项目配置、CLI 参数或策略解析后的最终模型。
+- `CliProfile` 模型与推理等级投影独立于 Provider/认证解析：Profile 文件顶层 `model` / `model_reasoning_effort` 优先，其次全局 `config.toml` 同名顶层字段；来源均为 `profile` / `default` / `unset` / `unavailable`。TOML 可解析但缺少 Provider 时仍显示安全模型与等级；疑似敏感值或包含已知 Token/用户变量密钥时只显示不可用，不回传原文。`reasoningEffortOptions` 优先取当前有效模型在内置目录中的推理等级集合，未命中目录时提供受支持的通用 Codex 推理等级集合（`none / minimal / low / medium / high / xhigh / max / ultra`）。此投影不代表项目配置、CLI 参数或策略解析后的最终模型与等级。
 - `ConnectionCatalog.modelOptions` 保存 `connectionKey(connectionId, baseUrlId, apiKeyId)` 或 `profile(profileName)` owner；同 tuple 入口共享 `manualModels` 与 `fetchedModels`。未关联 owner 不得包含自动获取结果。候选仅作提示，不证明实际可用。
 - 候选事务从磁盘偏好读取基线，只合入 `modelOptions`。旧 Provider 的连接与 Key 在内存中成对补全；单独写回补全后的连接会使下次读取丢失 Key 投影。列表跳过已不存在的连接、地址或 Key 引用，保留文件原样。
 - 模型对话框从当前绑定的已保存候选生成预览并复制同一条命令。按当前 Profile 的有效默认值过滤重复项，其他 Profile 仍可看到共享候选。已获取的候选可以同时保存为手动项，以便下次获取时保留。
 - 只有用户点击获取时才发出 `GET <bound-base-url>/models`；后端校验 Profile 文件、binding 与当前 Token/用户变量。默认直连；代理仅使用已启用设置与本次显式选择。请求失败保留旧候选；成功空列表替换旧的 fetched 部分。Key/URL 真实值变化或删除时，同事务清理其 tuple；改名不清理。
 - 普通列表只回传安全模型 ID、manual/fetched 来源与时间，不回传凭据、请求/响应正文、Header 或完整错误原文。复制其他模型只生成 `codex -p <name> -m <model>`（特殊 Profile 名遵循 `--profile=<name>`），不运行 CLI、不改写配置；原启动命令继续不带 `-m`。
-- 模型对话框支持将任意候选模型通过 `apply_cli_profile_model` 一键应用为当前 Profile 的默认模型：后端经 `TransactionService::execute_coordinated_with_preflight` 以 `toml_edit` 仅局部更新目标 `<name>.config.toml` 的顶层 `model`（保留未知字段、注释与认证配置）、校验模型 ID 不含已知连接 Key 或文件内 Token、纳入动态 `profiles.json` 备份并在写后验证；若目标 Profile 已绑定且写入前 `profile_sha256` 与原文件精确匹配，则同事务从磁盘原始偏好同步更新 `cli_bindings[name].profile_sha256`（不落盘内存补全的旧 Provider 投影），若原本已外部漂移则保持原 `profile_sha256` 不变以免掩盖外部修改。
+- 模型对话框支持将任意候选模型通过 `apply_cli_profile_model` 一键应用为当前 Profile 的默认模型，同时 CLI Profile 卡片与模型对话框支持在当前模型后以括号展示当前推理等级并通过 `apply_cli_profile_reasoning_effort` 更改等级（或传入 `null` 移除独立 `model_reasoning_effort` 以恢复继承全局默认配置）：两者共用 `TransactionService::execute_coordinated_with_preflight` 事务路径，以 `toml_edit` 仅局部更新目标 `<name>.config.toml` 的对应顶层键（保留未知字段、注释与认证配置）、模型路径校验模型 ID 不含已知连接 Key 或文件内 Token、等级路径严格校验小写白名单、纳入动态 `profiles.json` 备份并在写后验证；若目标 Profile 已绑定且写入前 `profile_sha256` 与原文件精确匹配，则同事务从磁盘原始偏好同步更新 `cli_bindings[name].profile_sha256`（不落盘内存补全的旧 Provider 投影），若原本已外部漂移则保持原 `profile_sha256` 不变以免掩盖外部修改。
 - CLI Profiles 卡片支持通过 `open_cli_profile_file` 使用 `notepad.exe` 打开指定 `<name>.config.toml` 进行人工编辑：前端仅传 `profileName`，后端经 `CliProfileService::resolve_profile_file` 校验 `valid_profile_name`、`codex_home` 及已存在祖先目录非符号链接/重解析点、目标为规范化目录内精确大小写匹配的普通文件，并仅将该规范化路径作为 `notepad.exe` 的单个参数；不向前端、日志或错误消息回显绝对路径或文件内容。
 - CLI Profiles 支持分组顺序与组内 Profile 排序：顺序通过 `provider-preferences.json` v7 可选字段 `cliProfileOrder`（按有效 Profile 名）与 `cliProfileGroupOrder`（`connection:<id>` / `unavailable` / `unlinked`）持久化。`reorder_cli_profiles` 须从磁盘原始偏好读取基线（不落盘内存补全的旧 Provider 投影），经 `TransactionService::execute_coordinated_with_preflight`（`reorder_cli_profiles`）校对四文件指纹、持锁内复核当前可排序 Profile 或活动分组的精确排列并做写后验证。前端提供手柄拖拽与键盘 `↑/↓`，筛选、busy 或读取错误时禁用，失败自动回滚乐观顺序；删除 CLI Profile / 连接档案 / Provider 时清理对应排序残留。
 - `provider-preferences.json` v7 中的 `connections.modelGroups` / `SavedModelGroup` 仅作为旧版数据保留：读取和普通写入保留已知字段，不执行启动清理或 schema 迁移；旧快照不展示、不枚举远程模型，也不驱动新 Profile 写入。显式删除关联 Profile、连接档案或 Provider 时，现有事务仍清理对应引用。
@@ -90,7 +91,7 @@ Rust 和 TypeScript 字段统一 camelCase，command 仅委托共享服务并在
 | 手动候选排队期间目标 Profile 被替换或删除 | 写锁内复核 Profile 指纹，返回 `EXTERNAL_MODIFICATION_CONFLICT` 并保留原偏好 |
 | 未关联 Profile 尝试自动获取 | `PROFILE_CONNECTION_REQUIRED`，不读取外部 Token/变量、不发请求 |
 | Profile 文件、env 用户变量、绑定或文件指纹在获取期间变化 | `EXTERNAL_MODIFICATION_CONFLICT`，不保存响应结果 |
-| 应用默认模型时 Profile 不存在、TOML 损坏、路径不安全或模型含凭据 | 分别返回 `CLI_PROFILE_NOT_FOUND` / `INVALID_CONFIG_TOML` / `UNSAFE_PROFILE_PATH` / `INVALID_MODEL_ID`，不写入、不建备份 |
+| 应用默认模型或推理等级时 Profile 不存在、TOML 损坏、路径不安全、模型含凭据或等级不在白名单 | 分别返回 `CLI_PROFILE_NOT_FOUND` / `INVALID_CONFIG_TOML` / `UNSAFE_PROFILE_PATH` / `INVALID_MODEL_ID` / `INVALID_MODEL_REASONING_EFFORT`，不写入、不建备份 |
 | 打开 Profile 文件时名称非法、路径穿越、大小写不匹配、符号链接或缺失 | 分别返回 `INVALID_CLI_PROFILE_NAME` / `UNSAFE_PROFILE_PATH` / `CLI_PROFILE_NOT_FOUND` / `OPEN_CLI_PROFILE_FILE_FAILED`，不回显路径 |
 | CLI Profiles 排序列表为空、缺项、重复、含未知分组或与磁盘漂移 | 返回 `INVALID_CLI_PROFILE_ORDER` 或 `EXTERNAL_MODIFICATION_CONFLICT`，不写入；前端回滚乐观顺序并提示安全错误 |
 | Models 接口不支持、401/403、429、无效响应或超限 | 稳定安全错误；保留已保存候选，允许手动维护 |
@@ -121,8 +122,8 @@ Rust 和 TypeScript 字段统一 camelCase，command 仅委托共享服务并在
 - `provider-preferences`：v6→v7 只读迁移、旧 modelGroups 保留、tuple/profile owner 校验与候选 round-trip。
 - `connection_service_tests`：tuple 共享、URL/Key 变更失效、Profile/连接删除清理、未关联手动候选、绑定复核、显式获取和失败保留。
 - 旧版 Provider 仅保存候选后仍能列出原命名 Key；陈旧连接、地址、Key 候选不妨碍其他入口读取。全局 Provider 删除入口与连接删除入口同时覆盖候选清理。
-- `CliProfileModelDialog.test.ts` / `CliProfilesView.test.ts`：模型来源显示、手动增删、带 `-m` 复制、一键应用模型到当前 Profile 配置并刷新默认模型、卡片记事本打开配置及错误提示、分组与组内 Profile 拖拽/键盘排序、筛选禁用与失败回滚、未关联不出现获取按钮、显式代理选择、获取失败保留列表、busy/关闭/晚响应。
-- `cli_profile_service_tests` / `connection_service_tests` / `commands::tests`：`resolve_profile_file` 与 `open_cli_profile_file` 路径穿越/大小写/目录伪装/缺失拒绝；`apply_cli_profile_model` 的 `toml_edit` 局部写入、未漂移绑定 `profile_sha256` 同步、已漂移绑定不伪造匹配、旧 Provider 投影保留、动态备份恢复与凭据/损坏 TOML 拒绝；`reorder_cli_profiles` 的 Profile/分组排序持久化、事务备份、精确排列与指纹冲突校验、外部新增平滑追加及删除残留清理。
+- `CliProfileModelDialog.test.ts` / `CliProfilesView.test.ts`：模型与括号内当前等级来源显示、手动增删、带 `-m` 复制、一键应用模型到当前 Profile 配置并刷新默认模型、卡片与模型对话框更改推理等级及恢复继承默认、卡片记事本打开配置及错误提示、分组与组内 Profile 拖拽/键盘排序、筛选禁用与失败回滚、未关联不出现获取按钮、显式代理选择、获取失败保留列表、busy/关闭/晚响应。
+- `cli_profile_service_tests` / `connection_service_tests` / `commands::tests`：`resolve_profile_file` 与 `open_cli_profile_file` 路径穿越/大小写/目录伪装/缺失拒绝；`CliProfileCatalog` / `CliProfileService` 推理等级分层投影、目录/通用选项与凭据隐藏；`apply_cli_profile_model` 与 `apply_cli_profile_reasoning_effort` 的 `toml_edit` 局部写入/清除、未漂移绑定 `profile_sha256` 同步、已漂移绑定不伪造匹配、旧 Provider 投影保留、动态备份恢复与凭据/非法等级/损坏 TOML 拒绝；`reorder_cli_profiles` 的 Profile/分组排序持久化、事务备份、精确排列与指纹冲突校验、外部新增平滑追加及删除残留清理。
 - 路径安全和 Provider 工作流继续覆盖默认路径哨兵；实际 CLI 执行、人工安装、升级和 Authenticode 均需独立证据。
 
 ## 7. 错误与正确做法
