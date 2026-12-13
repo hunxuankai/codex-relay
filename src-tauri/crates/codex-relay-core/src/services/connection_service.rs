@@ -1075,11 +1075,9 @@ impl ConnectionService {
                     Ok(())
                 },
                 move |paths| {
-                    let actual = super::transaction_service::coordinated::read_profile(
-                        paths,
-                        &verify_name,
-                    )?
-                    .ok_or_else(connection_conflict)?;
+                    let actual =
+                        super::transaction_service::coordinated::read_profile(paths, &verify_name)?
+                            .ok_or_else(connection_conflict)?;
                     let text = std::str::from_utf8(&actual).map_err(|_| connection_conflict())?;
                     let parsed = super::config_service::parse_document(text)?;
                     if parsed.get("model").and_then(toml_edit::Item::as_str)
@@ -1089,10 +1087,9 @@ impl ConnectionService {
                     }
                     if sync_binding_hash {
                         let actual_hash = super::connection_state::digest(&actual);
-                        let saved = ProviderPreferenceService::new(
-                            paths.provider_preferences_file.clone(),
-                        )
-                        .load()?;
+                        let saved =
+                            ProviderPreferenceService::new(paths.provider_preferences_file.clone())
+                                .load()?;
                         if actual_hash != verify_hash
                             || saved
                                 .connections

@@ -1134,7 +1134,11 @@ fn resolves_only_safe_exact_profile_files_inside_codex_home() {
 
     fs::create_dir_all(&paths.codex_home).unwrap();
     let valid_file = paths.codex_home.join("AgentRouter.config.toml");
-    fs::write(&valid_file, "[model_providers\n# broken toml still openable").unwrap();
+    fs::write(
+        &valid_file,
+        "[model_providers\n# broken toml still openable",
+    )
+    .unwrap();
     let resolved = service.resolve_profile_file("AgentRouter").unwrap();
     assert_eq!(resolved, fs::canonicalize(&valid_file).unwrap());
 

@@ -103,8 +103,7 @@ impl CliProfileService {
             }
             Err(_) => return Err(unsafe_profile_open_path()),
         }
-        let resolved =
-            std::fs::canonicalize(&candidate).map_err(|_| unsafe_profile_open_path())?;
+        let resolved = std::fs::canonicalize(&candidate).map_err(|_| unsafe_profile_open_path())?;
         if resolved.parent() != Some(root.as_path()) || !resolved.is_file() {
             return Err(unsafe_profile_open_path());
         }
