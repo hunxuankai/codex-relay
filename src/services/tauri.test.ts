@@ -24,6 +24,7 @@ import type {
 import type { Settings, SettingsState } from '../types/settings'
 import {
   RelayCommandError,
+  acknowledgeSelfCheckBaseline,
   createProvider,
   deleteProvider,
   checkForUpdate,
@@ -221,6 +222,7 @@ describe('Tauri service boundary', () => {
       .mockResolvedValueOnce(success(mutation))
       .mockResolvedValueOnce(success(health))
       .mockResolvedValueOnce(success(health))
+      .mockResolvedValueOnce(success(health))
       .mockResolvedValueOnce(success(undefined))
 
     const createInput: CreateProviderInput = {
@@ -299,6 +301,7 @@ describe('Tauri service boundary', () => {
     await restoreBackup('backup-1')
     await runCriticalSelfCheck()
     await runExtendedSelfCheck()
+    await acknowledgeSelfCheckBaseline()
     await exitApplication()
 
     expect(redactApiKeys(invokeMock.mock.calls)).toEqual([
@@ -325,6 +328,7 @@ describe('Tauri service boundary', () => {
       ['restore_backup', { directoryName: 'backup-1' }],
       ['run_critical_self_check'],
       ['run_extended_self_check'],
+      ['acknowledge_self_check_baseline'],
       ['exit_application'],
     ])
     expect(apiResult.trace).toEqual(availabilityTrace)

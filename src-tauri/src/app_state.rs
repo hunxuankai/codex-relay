@@ -1,4 +1,5 @@
 use crate::error::AppError;
+use crate::infrastructure::file_fingerprint::FileSetFingerprint;
 use crate::infrastructure::path_service::AppPaths;
 use crate::infrastructure::safe_log::LogGuard;
 use crate::models::backup::BackupFileName;
@@ -88,18 +89,44 @@ impl AppState {
         Ok(())
     }
 
-    pub fn begin_application_write(&self) -> Result<Option<ApplicationWriteGuard>, AppError> {
-        let service = self.file_watch_service.lock().map_err(|_| {
-            AppError::new(
-                "FILE_WATCH_STATE_FAILED",
-                "无法更新配置文件监控状态。",
-                "file-watch service lock poisoned",
-            )
-        })?;
-        service
-            .as_ref()
-            .map(FileWatchService::begin_application_write)
-            .transpose()
+    pub fn begin_application_write(&self) -> Result<ManagedWriteGuard, AppError> {
+        let watch_guard = {
+            let service = self.file_watch_service.lock().map_err(|_| {
+                AppError::new(
+                    "FILE_WATCH_STATE_FAILED",
+                    "无法更新配置文件监控状态。",
+                    "file-watch service lock poisoned",
+                )
+            })?;
+            service
+                .as_ref()
+                .map(FileWatchService::begin_application_write)
+                .transpose()?
+        };
+        let before = self.current_managed_file_fingerprints();
+        Ok(ManagedWriteGuard {
+            watch_guard,
+            before,
+            self_check_service: self.self_check_service.clone(),
+            paths: self.paths.clone(),
+        })
+    }
+
+    pub fn current_managed_file_fingerprints(&self) -> Option<FileSetFingerprint> {
+        FileSetFingerprint::from_paths(
+            &self.paths.config_file,
+            &self.paths.auth_file,
+            &self.paths.providers_file,
+            &self.paths.provider_preferences_file,
+        )
+        .ok()
+    }
+
+    pub fn sync_self_check_baseline_after_write(&self, before: Option<&FileSetFingerprint>) {
+        if let Some(after) = self.current_managed_file_fingerprints() {
+            self.self_check_service
+                .sync_baseline_for_application_write(before, &after);
+        }
     }
 
     pub fn shutdown_runtime_services(&self) {
@@ -192,6 +219,44 @@ impl AppState {
                 error.to_string(),
             )
         })
+    }
+}
+
+pub struct ManagedWriteGuard {
+    watch_guard: Option<ApplicationWriteGuard>,
+    before: Option<FileSetFingerprint>,
+    self_check_service: SelfCheckService,
+    paths: AppPaths,
+}
+
+impl ManagedWriteGuard {
+    pub fn finish(self, succeeded: bool) {
+        if succeeded
+            && let Ok(after) = FileSetFingerprint::from_paths(
+                &self.paths.config_file,
+                &self.paths.auth_file,
+                &self.paths.providers_file,
+                &self.paths.provider_preferences_file,
+            )
+        {
+            self.self_check_service
+                .sync_baseline_for_application_write(self.before.as_ref(), &after);
+        }
+        drop(self.watch_guard);
+    }
+
+    pub fn finish_full_sync(self, succeeded: bool) {
+        if succeeded
+            && let Ok(after) = FileSetFingerprint::from_paths(
+                &self.paths.config_file,
+                &self.paths.auth_file,
+                &self.paths.providers_file,
+                &self.paths.provider_preferences_file,
+            )
+        {
+            self.self_check_service.sync_baseline_full(&after);
+        }
+        drop(self.watch_guard);
     }
 }
 

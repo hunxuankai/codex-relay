@@ -517,7 +517,7 @@ fn start_provider_switch(app: &tauri::AppHandle, provider_id: String) {
     let _ = refresh_tray_from_disk(&app);
     tauri::async_runtime::spawn(async move {
         let result = service.switch_provider(&provider_id).await;
-        drop(application_write);
+        application_write.finish(result.is_ok());
         drop(guard);
         match result {
             Ok(outcome) => after_provider_mutation(&app, outcome.message, true),

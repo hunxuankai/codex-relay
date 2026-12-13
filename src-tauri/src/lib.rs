@@ -121,6 +121,7 @@ pub fn run() {
             commands::backup_commands::restore_backup,
             commands::self_check_commands::run_critical_self_check,
             commands::self_check_commands::run_extended_self_check,
+            commands::self_check_commands::acknowledge_self_check_baseline,
         ])
         .build(tauri::generate_context!())
         .expect("failed to build Codex Relay");

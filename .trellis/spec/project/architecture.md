@@ -86,6 +86,6 @@ Provider 时再把目标布尔偏好投影为顶层 `service_tier`。前端只�
 ## 事件边界
 
 - 监控 `config.toml`、`auth.json`、`providers.json`、`provider-preferences.json`，对突发变化防抖。
-- 应用事务通过写入守卫和最终指纹只抑制自身事件；外部修改必须刷新状态并触发扩展自检。
+- 应用事务通过 `ManagedWriteGuard` 在释放文件监控写入守卫前按写前后内容差异同步自检基线，并抑制四文件自身事件；真实外部修改触发扩展自检并逐文件报告变更类型，直到用户显式确认基线（`acknowledge_self_check_baseline`）或应用事务实际重写对应文件。
 - 事件 payload 只包含 DTO、指纹、状态或安全消息，不含文件全文和密钥。
 - `settings-changed` 只表示设置/自启变化；`app-notification` 只表示显式操作结果。

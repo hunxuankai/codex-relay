@@ -2,7 +2,7 @@
 import { computed, nextTick, useTemplateRef, watch } from 'vue'
 import { ElButton, ElTag } from 'element-plus'
 import type { DeepReadonly } from 'vue'
-import type { HealthReport } from '../types/health'
+import type { HealthCheck, HealthCheckActionKind, HealthReport } from '../types/health'
 import { formatLocalDateTime } from '../utils/formatters'
 import AppIcon from './AppIcon.vue'
 
@@ -17,6 +17,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   rerun: []
   openProviders: []
+  action: [kind: HealthCheckActionKind]
 }>()
 
 const summaryLabel = computed(() => {
@@ -36,14 +37,45 @@ const counts = computed(() => {
   }
 })
 
-const checkElements = useTemplateRef<HTMLElement[]>('checkElements')
+const attentionChecks = computed(() => {
+  const checks = props.report?.checks ?? []
+  const errors = checks.filter((item) => item.level === 'error')
+  const warnings = checks.filter((item) => item.level === 'warning')
+  return [...errors, ...warnings]
+})
+
+const normalChecks = computed(() =>
+  (props.report?.checks ?? []).filter((item) => item.level === 'normal'),
+)
+
+function hasExpandedContent(check: DeepReadonly<HealthCheck>): boolean {
+  return Boolean(
+    check.level !== 'normal' &&
+      ((check.details && check.details.length > 0) ||
+        check.suggestion ||
+        (check.actions && check.actions.length > 0)),
+  )
+}
+
+function actionButtonType(kind: HealthCheckActionKind): 'primary' | 'warning' | 'default' {
+  if (kind === 'acknowledge-external-modification') return 'warning'
+  if (kind === 'open-global-config' || kind === 'open-backups') return 'primary'
+  return 'default'
+}
+
+const attentionElements = useTemplateRef<HTMLElement[]>('attentionElements')
+const normalElements = useTemplateRef<HTMLElement[]>('normalElements')
 
 watch(
   () => props.targetCheck,
   async (targetCheck) => {
     if (!targetCheck) return
     await nextTick()
-    const target = checkElements.value?.find(
+    const elements = [
+      ...(attentionElements.value ?? []),
+      ...(normalElements.value ?? []),
+    ]
+    const target = elements.find(
       (element) => element.dataset.checkId === targetCheck.id && element.dataset.level === 'error',
     )
     if (!target) return
@@ -115,30 +147,85 @@ watch(
     <p v-if="errorMessage" class="health-error" role="alert">{{ errorMessage }}</p>
     <p v-if="loading && !report" class="loading-text" role="status">正在执行启动自检…</p>
 
-    <ul v-if="report" class="health-checks">
-      <li
-        v-for="check in report.checks"
-        :key="check.id"
-        ref="checkElements"
-        class="health-check"
-        tabindex="-1"
-        :data-check-id="check.id"
-        :data-level="check.level"
-        :data-targeted="check.id === targetCheck?.id && check.level === 'error' ? 'true' : undefined"
-      >
-        <div class="check-heading">
-          <strong>{{ check.label }}</strong>
-          <ElTag
-            size="small"
-            effect="plain"
-            :type="check.level === 'normal' ? 'success' : check.level === 'warning' ? 'warning' : 'danger'"
+    <template v-if="report">
+      <div v-if="attentionChecks.length > 0" class="health-group">
+        <h2 class="health-group-title">需要关注的检查项（{{ attentionChecks.length }}）</h2>
+        <ul class="health-checks health-checks--attention">
+          <li
+            v-for="check in attentionChecks"
+            :key="check.id"
+            ref="attentionElements"
+            class="health-check health-check--attention"
+            tabindex="-1"
+            :data-check-id="check.id"
+            :data-level="check.level"
+            :data-targeted="check.id === targetCheck?.id && check.level === 'error' ? 'true' : undefined"
           >
-            {{ check.level === 'normal' ? '正常' : check.level === 'warning' ? '警告' : '错误' }}
-          </ElTag>
-        </div>
-        <p class="check-message">{{ check.message }}</p>
-      </li>
-    </ul>
+            <div class="check-heading">
+              <strong>{{ check.label }}</strong>
+              <ElTag
+                size="small"
+                effect="plain"
+                :type="check.level === 'warning' ? 'warning' : 'danger'"
+              >
+                {{ check.level === 'warning' ? '警告' : '错误' }}
+              </ElTag>
+            </div>
+            <p class="check-message">{{ check.message }}</p>
+
+            <template v-if="hasExpandedContent(check)">
+              <ul v-if="check.details && check.details.length > 0" class="check-details">
+                <li v-for="(detail, index) in check.details" :key="`${check.id}-detail-${index}`">
+                  {{ detail }}
+                </li>
+              </ul>
+              <p v-if="check.suggestion" class="check-suggestion">
+                <span class="check-suggestion-label">处理建议：</span>{{ check.suggestion }}
+              </p>
+              <div v-if="check.actions && check.actions.length > 0" class="check-actions">
+                <ElButton
+                  v-for="item in check.actions"
+                  :key="`${check.id}-${item.kind}`"
+                  size="small"
+                  plain
+                  native-type="button"
+                  :type="actionButtonType(item.kind)"
+                  :data-action-kind="item.kind"
+                  :disabled="busy"
+                  :loading="busy && item.kind === 'acknowledge-external-modification'"
+                  @click="emit('action', item.kind)"
+                >
+                  {{ item.label }}
+                </ElButton>
+              </div>
+            </template>
+          </li>
+        </ul>
+      </div>
+
+      <div v-if="normalChecks.length > 0" class="health-group">
+        <h2 v-if="attentionChecks.length > 0" class="health-group-title">
+          正常检查项（{{ normalChecks.length }}）
+        </h2>
+        <ul class="health-checks">
+          <li
+            v-for="check in normalChecks"
+            :key="check.id"
+            ref="normalElements"
+            class="health-check"
+            tabindex="-1"
+            :data-check-id="check.id"
+            :data-level="check.level"
+          >
+            <div class="check-heading">
+              <strong>{{ check.label }}</strong>
+              <ElTag size="small" effect="plain" type="success">正常</ElTag>
+            </div>
+            <p class="check-message">{{ check.message }}</p>
+          </li>
+        </ul>
+      </div>
+    </template>
   </section>
 </template>
 
@@ -157,6 +244,7 @@ watch(
 .metric-group,
 .summary-meta,
 .check-heading,
+.check-actions,
 .link-inner {
   display: flex;
   flex-wrap: wrap;
@@ -177,8 +265,10 @@ watch(
 }
 
 .health-header h1,
+.health-group-title,
 .health-subtitle,
 .check-message,
+.check-suggestion,
 .loading-text,
 .health-error {
   margin: 0;
@@ -187,6 +277,18 @@ watch(
 .health-header h1 {
   font-size: 1.2rem;
   font-weight: 700;
+}
+
+.health-group {
+  display: grid;
+  gap: 0.5rem;
+  min-width: 0;
+}
+
+.health-group-title {
+  font-size: 0.82rem;
+  font-weight: 650;
+  color: var(--text-tertiary);
 }
 
 .health-subtitle,
@@ -248,6 +350,10 @@ watch(
   list-style: none;
 }
 
+.health-checks--attention {
+  grid-template-columns: repeat(auto-fit, minmax(26rem, 1fr));
+}
+
 .health-check {
   display: grid;
   gap: 0.4rem;
@@ -259,6 +365,10 @@ watch(
   box-shadow: var(--shadow-sm);
   min-width: 0;
   transition: border-color var(--transition-fast), box-shadow var(--transition-fast);
+}
+
+.health-check--attention {
+  gap: 0.55rem;
 }
 
 .health-check:hover {
@@ -290,6 +400,41 @@ watch(
   overflow-wrap: anywhere;
 }
 
+.check-details {
+  display: grid;
+  gap: 0.25rem;
+  margin: 0;
+  padding: 0.55rem 0.75rem 0.55rem 1.45rem;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-muted);
+  font-size: 0.8rem;
+  color: var(--text-primary);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.check-suggestion {
+  font-size: 0.8rem;
+  color: var(--text-secondary);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.check-suggestion-label {
+  font-weight: 650;
+  color: var(--text-primary);
+}
+
+.check-actions {
+  gap: 0.45rem;
+  padding-top: 0.1rem;
+}
+
+.check-actions :deep(.el-button + .el-button) {
+  margin-left: 0;
+}
+
 .health-check[data-targeted='true'] {
   outline: 2.5px solid var(--danger);
   outline-offset: 2px;
@@ -297,7 +442,8 @@ watch(
 }
 
 @media (max-width: 620px) {
-  .health-checks {
+  .health-checks,
+  .health-checks--attention {
     grid-template-columns: 1fr;
   }
 }

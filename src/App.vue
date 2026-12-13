@@ -14,6 +14,7 @@ import { useProviders } from './composables/useProviders'
 import { useSettings } from './composables/useSettings'
 import { useUpdater } from './composables/useUpdater'
 import * as relay from './services/tauri'
+import type { HealthCheckActionKind } from './types/health'
 import AboutView from './views/AboutView.vue'
 import BackupsView from './views/BackupsView.vue'
 import CliProfilesView from './views/CliProfilesView.vue'
@@ -183,6 +184,29 @@ function openSelfCheckErrorDetails() {
   healthCheckTarget.value = { id }
 }
 
+async function handleHealthCheckAction(kind: HealthCheckActionKind) {
+  switch (kind) {
+    case 'open-global-config':
+      selectSection('global')
+      return
+    case 'open-backups':
+      selectSection('backups')
+      return
+    case 'open-settings':
+      selectSection('settings')
+      return
+    case 'open-config-directory':
+      await settingsState.openDirectory()
+      return
+    case 'acknowledge-external-modification':
+      await healthState.acknowledgeBaseline()
+      if (!healthState.error.value) {
+        lastOperation.value = '已确认当前配置并更新自检基线。'
+      }
+      return
+  }
+}
+
 let startupUpdateCheckStarted = false
 const stopStartupUpdateWatch = watch(
   settingsState.loading,
@@ -310,6 +334,7 @@ onUnmounted(() => {
               :target-check="healthCheckTarget"
               @rerun="healthState.runExtended"
               @open-providers="selectSection('global')"
+              @action="handleHealthCheckAction"
             />
             <BackupsView v-else-if="activeSection === 'backups'" @restored="handleBackupRestored" />
             <SettingsView v-else-if="activeSection === 'settings'" :updater="updater" />

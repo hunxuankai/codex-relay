@@ -43,7 +43,7 @@ pub async fn clear_missing_connection_reference(
             .clear_missing_reference(&repair_token)
             .await,
     );
-    drop(guard);
+    guard.finish(result.success);
     if result.success {
         crate::tray::after_provider_mutation(&app, "旧引用记录已清理，连接档案已保留。", false);
     }
@@ -67,7 +67,7 @@ pub async fn rebind_connection_reference(
             .rebind_reference(input)
             .await,
     );
-    drop(guard);
+    guard.finish(result.success);
     if result.success {
         crate::tray::after_provider_mutation(
             &app,
@@ -108,7 +108,7 @@ pub async fn create_connection_profile(
             .create(input)
             .await,
     );
-    drop(guard);
+    guard.finish(result.success);
     if result.success {
         crate::tray::after_provider_mutation(&app, "连接档案及关联配置已保存。", false);
     }
@@ -132,7 +132,7 @@ pub async fn save_connection_base_urls(
             .save_urls(input)
             .await,
     );
-    drop(guard);
+    guard.finish(result.success);
     if result.success {
         crate::tray::after_provider_mutation(&app, "连接档案及关联配置已保存。", false);
     }
@@ -156,7 +156,7 @@ pub async fn save_connection_api_keys(
             .save_keys(input)
             .await,
     );
-    drop(guard);
+    guard.finish(result.success);
     if result.success {
         crate::tray::after_provider_mutation(&app, "连接档案及关联配置已保存。", false);
     }
@@ -180,7 +180,7 @@ pub async fn bind_global_connection(
             .bind_global(input)
             .await,
     );
-    drop(guard);
+    guard.finish(result.success);
     if result.success {
         crate::tray::after_provider_mutation(&app, "连接档案及关联配置已保存。", false);
     }
@@ -204,7 +204,7 @@ pub async fn bind_cli_connection(
             .bind_cli(input)
             .await,
     );
-    drop(guard);
+    guard.finish(result.success);
     if result.success {
         crate::tray::after_provider_mutation(&app, "连接档案及关联配置已保存。", false);
     }
@@ -228,7 +228,7 @@ pub async fn create_cli_profiles(
             .create_cli_profiles(input)
             .await,
     );
-    drop(guard);
+    guard.finish(result.success);
     if result.success {
         crate::tray::after_provider_mutation(&app, "CLI Profiles 已创建。", false);
     }
@@ -253,7 +253,7 @@ pub async fn delete_cli_profile(
             .delete_cli_profile(&profile_name, expected_files)
             .await,
     );
-    drop(guard);
+    guard.finish(result.success);
     if result.success {
         crate::tray::after_provider_mutation(&app, "CLI Profile 已删除。", false);
     }
@@ -275,7 +275,7 @@ pub(crate) async fn update_cli_profile_model_options_inner(
             .update_cli_profile_model_options(input)
             .await,
     );
-    drop(guard);
+    guard.finish(result.success);
     result
 }
 
@@ -296,12 +296,17 @@ pub(crate) async fn fetch_cli_profile_models_inner(
     state: &AppState,
     input: FetchCliProfileModelsInput,
 ) -> CommandResult<ConnectionList> {
+    let before = state.current_managed_file_fingerprints();
     let service = state.provider_service.connection_service();
-    command_result(
+    let result = command_result(
         service
             .fetch_cli_profile_models(input, || state.begin_application_write())
             .await,
-    )
+    );
+    if result.success {
+        state.sync_self_check_baseline_after_write(before.as_ref());
+    }
+    result
 }
 
 #[tauri::command]
@@ -332,7 +337,7 @@ pub(crate) async fn apply_cli_profile_model_inner(
             .apply_cli_profile_model(input)
             .await,
     );
-    drop(guard);
+    guard.finish(result.success);
     result
 }
 
@@ -367,7 +372,7 @@ pub async fn delete_connection_profile(
             .delete(&connection_id, expected_files)
             .await,
     );
-    drop(guard);
+    guard.finish(result.success);
     if result.success {
         crate::tray::after_provider_mutation(&app, "连接档案已删除。", false);
     }

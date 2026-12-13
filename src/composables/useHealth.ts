@@ -6,6 +6,7 @@ import type { HealthReport } from '../types/health'
 export interface HealthClient {
   runCriticalSelfCheck(): Promise<HealthReport>
   runExtendedSelfCheck(): Promise<HealthReport>
+  acknowledgeSelfCheckBaseline(): Promise<HealthReport>
   onSelfCheckCompleted(handler: (report: HealthReport) => void): Promise<() => void>
 }
 
@@ -17,6 +18,7 @@ export interface UseHealthOptions {
 const defaultClient: HealthClient = {
   runCriticalSelfCheck: relay.runCriticalSelfCheck,
   runExtendedSelfCheck: relay.runExtendedSelfCheck,
+  acknowledgeSelfCheckBaseline: relay.acknowledgeSelfCheckBaseline,
   onSelfCheckCompleted: relay.onSelfCheckCompleted,
 }
 
@@ -54,13 +56,13 @@ export function useHealth(options: UseHealthOptions = {}) {
     }
   }
 
-  async function runExtended() {
+  async function executeSelfCheck(task: () => Promise<HealthReport>) {
     if (busy.value) return
     const requestSequence = ++stateSequence
     busy.value = true
     error.value = null
     try {
-      const next = await client.runExtendedSelfCheck()
+      const next = await task()
       if (requestSequence === stateSequence) {
         report.value = next
       }
@@ -74,6 +76,14 @@ export function useHealth(options: UseHealthOptions = {}) {
       }
       busy.value = false
     }
+  }
+
+  async function runExtended() {
+    await executeSelfCheck(() => client.runExtendedSelfCheck())
+  }
+
+  async function acknowledgeBaseline() {
+    await executeSelfCheck(() => client.acknowledgeSelfCheckBaseline())
   }
 
   let disposed = false
@@ -109,5 +119,6 @@ export function useHealth(options: UseHealthOptions = {}) {
     error: readonly(error),
     refreshCritical,
     runExtended,
+    acknowledgeBaseline,
   }
 }

@@ -66,6 +66,7 @@ describe('resource composables', () => {
     const client: HealthClient = {
       runCriticalSelfCheck: vi.fn().mockResolvedValue(normalHealth),
       runExtendedSelfCheck: vi.fn().mockResolvedValue(warningHealth),
+      acknowledgeSelfCheckBaseline: vi.fn().mockResolvedValue(normalHealth),
       onSelfCheckCompleted: vi.fn().mockResolvedValue(() => {}),
     }
     const health = useHealth({ client, subscribe: false })
@@ -77,6 +78,30 @@ describe('resource composables', () => {
     expect(health.busy.value).toBe(false)
   })
 
+  it('acknowledges external modification baseline and surfaces safe errors on failure', async () => {
+    const client: HealthClient = {
+      runCriticalSelfCheck: vi.fn().mockResolvedValue(warningHealth),
+      runExtendedSelfCheck: vi.fn().mockResolvedValue(warningHealth),
+      acknowledgeSelfCheckBaseline: vi
+        .fn()
+        .mockResolvedValueOnce(normalHealth)
+        .mockRejectedValueOnce(new RelayCommandError('IO_FAILED', '无法读取受管配置文件。')),
+      onSelfCheckCompleted: vi.fn().mockResolvedValue(() => {}),
+    }
+    const health = useHealth({ client, subscribe: false })
+    await flushPromises()
+
+    await health.acknowledgeBaseline()
+    expect(client.acknowledgeSelfCheckBaseline).toHaveBeenCalledTimes(1)
+    expect(health.report.value).toEqual(normalHealth)
+    expect(health.busy.value).toBe(false)
+    expect(health.error.value).toBeNull()
+
+    await health.acknowledgeBaseline()
+    expect(health.error.value).toEqual({ code: 'IO_FAILED', message: '无法读取受管配置文件。' })
+    expect(health.busy.value).toBe(false)
+  })
+
   it('finishes startup loading when extended health supersedes a pending critical check', async () => {
     let resolveInitial!: (report: HealthReport) => void
     const client: HealthClient = {
@@ -84,6 +109,7 @@ describe('resource composables', () => {
         resolveInitial = resolve
       })),
       runExtendedSelfCheck: vi.fn().mockResolvedValue(warningHealth),
+      acknowledgeSelfCheckBaseline: vi.fn().mockResolvedValue(normalHealth),
       onSelfCheckCompleted: vi.fn().mockResolvedValue(() => {}),
     }
     const health = useHealth({ client, subscribe: false })
@@ -228,6 +254,7 @@ describe('resource composables', () => {
         resolveInitial = resolve
       })),
       runExtendedSelfCheck: vi.fn(),
+      acknowledgeSelfCheckBaseline: vi.fn(),
       onSelfCheckCompleted: vi.fn().mockImplementation(async (handler) => {
         eventHandler = handler
         return () => {}
@@ -275,6 +302,7 @@ describe('resource composables', () => {
       client: {
         runCriticalSelfCheck: vi.fn().mockResolvedValue(normalHealth),
         runExtendedSelfCheck: vi.fn(),
+        acknowledgeSelfCheckBaseline: vi.fn(),
         onSelfCheckCompleted: vi
           .fn()
           .mockRejectedValue(new RelayCommandError('HEALTH_LISTEN_FAILED', '自检监听失败。')),

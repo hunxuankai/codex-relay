@@ -37,7 +37,7 @@ pub async fn reorder_providers(
         Err(error) => return Ok(CommandResult::failure(&error)),
     };
     let result = reorder_providers_inner(&state, input).await;
-    drop(application_write);
+    application_write.finish(result.success);
     if let Some(outcome) = result.data.as_ref() {
         crate::tray::after_provider_mutation(&app, outcome.message.clone(), false);
     }
@@ -81,7 +81,7 @@ pub async fn create_provider(
         Err(error) => return Ok(CommandResult::failure(&error)),
     };
     let result = create_provider_inner(&state, input).await;
-    drop(application_write);
+    application_write.finish(result.success);
     if let Some(outcome) = result.data.as_ref() {
         crate::tray::after_provider_mutation(&app, outcome.message.clone(), false);
     }
@@ -106,7 +106,7 @@ pub async fn update_provider(
         Err(error) => return Ok(CommandResult::failure(&error)),
     };
     let result = update_provider_inner(&state, input).await;
-    drop(application_write);
+    application_write.finish(result.success);
     if let Some(outcome) = result.data.as_ref() {
         crate::tray::after_provider_mutation(&app, outcome.message.clone(), false);
     }
@@ -131,7 +131,7 @@ pub async fn save_provider_base_urls(
         Err(error) => return Ok(CommandResult::failure(&error)),
     };
     let result = save_provider_base_urls_inner(&state, input).await;
-    drop(application_write);
+    application_write.finish(result.success);
     if let Some(outcome) = result.data.as_ref() {
         crate::tray::after_provider_mutation(&app, outcome.message.clone(), false);
     }
@@ -156,7 +156,7 @@ pub async fn select_provider_base_url(
         Err(error) => return Ok(CommandResult::failure(&error)),
     };
     let result = select_provider_base_url_inner(&state, input).await;
-    drop(application_write);
+    application_write.finish(result.success);
     if let Some(outcome) = result.data.as_ref() {
         crate::tray::after_provider_mutation(&app, outcome.message.clone(), false);
     }
@@ -181,7 +181,7 @@ pub async fn save_provider_api_keys(
         Err(error) => return Ok(CommandResult::failure(&error)),
     };
     let result = save_provider_api_keys_inner(&state, input).await;
-    drop(application_write);
+    application_write.finish(result.success);
     if let Some(outcome) = result.data.as_ref() {
         crate::tray::after_provider_mutation(&app, outcome.message.clone(), false);
     }
@@ -206,7 +206,7 @@ pub async fn select_provider_api_key(
         Err(error) => return Ok(CommandResult::failure(&error)),
     };
     let result = select_provider_api_key_inner(&state, input).await;
-    drop(application_write);
+    application_write.finish(result.success);
     if let Some(outcome) = result.data.as_ref() {
         crate::tray::after_provider_mutation(&app, outcome.message.clone(), false);
     }
@@ -236,7 +236,7 @@ pub async fn update_provider_preference(
         Err(error) => return Ok(CommandResult::failure(&error)),
     };
     let result = update_provider_preference_inner(&state, input).await;
-    drop(application_write);
+    application_write.finish(result.success);
     if let Some(outcome) = result.data.as_ref() {
         crate::tray::after_provider_mutation(&app, outcome.message.clone(), false);
     }
@@ -261,7 +261,7 @@ pub async fn update_provider_fast(
         Err(error) => return Ok(CommandResult::failure(&error)),
     };
     let result = update_provider_fast_inner(&state, input).await;
-    drop(application_write);
+    application_write.finish(result.success);
     if let Some(outcome) = result.data.as_ref() {
         crate::tray::after_provider_mutation(&app, outcome.message.clone(), false);
     }
@@ -293,7 +293,7 @@ pub async fn delete_provider(
         Err(error) => return Ok(CommandResult::failure(&error)),
     };
     let result = delete_provider_inner(&state, provider_id, expected_files).await;
-    drop(application_write);
+    application_write.finish(result.success);
     if let Some(outcome) = result.data.as_ref() {
         crate::tray::after_provider_mutation(&app, outcome.message.clone(), false);
     }
@@ -334,7 +334,7 @@ pub async fn switch_provider(
         }
     };
     let result = switch_provider_inner(&state, provider_id).await;
-    drop(application_write);
+    application_write.finish(result.success);
     drop(switch_guard);
     if let Some(outcome) = result.data.as_ref() {
         crate::tray::after_provider_mutation(&app, outcome.message.clone(), true);
@@ -362,7 +362,7 @@ pub async fn import_current_auth_key(
         Err(error) => return Ok(CommandResult::failure(&error)),
     };
     let result = import_current_auth_key_inner(&state, input).await;
-    drop(application_write);
+    application_write.finish(result.success);
     if let Some(outcome) = result.data.as_ref() {
         crate::tray::after_provider_mutation(&app, outcome.message.clone(), false);
     }

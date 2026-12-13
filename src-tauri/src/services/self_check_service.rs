@@ -1,6 +1,9 @@
-use crate::infrastructure::file_fingerprint::FileSetFingerprint;
+use crate::error::AppError;
+use crate::infrastructure::file_fingerprint::{FileFingerprint, FileSetFingerprint};
 use crate::infrastructure::path_service::AppPaths;
-use crate::models::health::{HealthCheck, HealthLevel, HealthReport};
+use crate::models::health::{
+    HealthCheck, HealthCheckAction, HealthCheckActionKind, HealthLevel, HealthReport,
+};
 use crate::models::provider::{ProviderApiKeyStatus, ProviderBaseUrlStatus};
 use crate::services::autostart_service::AutostartService;
 use crate::services::backup_service::BackupService;
@@ -131,6 +134,54 @@ impl SelfCheckService {
         report
     }
 
+    pub fn sync_baseline_for_application_write(
+        &self,
+        before: Option<&FileSetFingerprint>,
+        after: &FileSetFingerprint,
+    ) {
+        let mut baseline = self
+            .baseline
+            .lock()
+            .expect("self-check baseline lock poisoned");
+        let Some(current_baseline) = baseline.as_mut() else {
+            *baseline = Some(after.clone());
+            return;
+        };
+        let Some(before) = before else {
+            return;
+        };
+        if file_content_changed(&before.config, &after.config) {
+            current_baseline.config = after.config.clone();
+        }
+        if file_content_changed(&before.auth, &after.auth) {
+            current_baseline.auth = after.auth.clone();
+        }
+        if file_content_changed(&before.providers, &after.providers) {
+            current_baseline.providers = after.providers.clone();
+        }
+        if file_content_changed(&before.preferences, &after.preferences) {
+            current_baseline.preferences = after.preferences.clone();
+        }
+    }
+
+    pub fn sync_baseline_full(&self, current: &FileSetFingerprint) {
+        *self
+            .baseline
+            .lock()
+            .expect("self-check baseline lock poisoned") = Some(current.clone());
+    }
+
+    pub async fn acknowledge_external_modification(&self) -> Result<HealthReport, AppError> {
+        let current = FileSetFingerprint::from_paths(
+            &self.paths.config_file,
+            &self.paths.auth_file,
+            &self.paths.providers_file,
+            &self.paths.provider_preferences_file,
+        )?;
+        self.sync_baseline_full(&current);
+        Ok(self.run_extended_checks().await)
+    }
+
     fn collect_critical_checks(&self, record_baseline: bool) -> HealthReport {
         let mut checks = Vec::new();
         match self.settings_service.bootstrap() {
@@ -139,39 +190,57 @@ impl SelfCheckService {
                 "应用目录",
                 "应用数据目录和默认文件已就绪。",
             )),
-            Err(error) => checks.push(error_check("bootstrap", "应用目录", error.public_message())),
+            Err(error) => checks.push(detailed_check(
+                "bootstrap",
+                "应用目录",
+                HealthLevel::Error,
+                error.public_message(),
+                vec![format!("错误码：{}", error.code())],
+                Some("请检查应用数据目录权限或关闭占用进程后重新运行完整自检。"),
+                Vec::new(),
+            )),
         }
         checks.push(directory_check(
             "codex-home",
             "Codex 配置目录",
             &self.paths.codex_home,
+            true,
         ));
         checks.push(directory_check(
             "app-data",
             "Codex Relay 数据目录",
             &self.paths.app_data_dir,
+            false,
         ));
         checks.push(directory_check(
             "backup-directory",
             "备份目录",
             &self.paths.backups_dir,
+            false,
         ));
         checks.push(directory_check(
             "log-directory",
             "日志目录",
             &self.paths.logs_dir,
+            false,
         ));
         checks.push(file_presence_check(
             "config-file",
             "config.toml",
             &self.paths.config_file,
             "config.toml 尚不存在，可通过首次引导新增 Provider。",
+            "检测文件：config.toml（尚未创建）",
+            "可前往全局配置新增首个 Provider 自动生成，或打开配置目录放入已有配置。",
+            vec![open_global_config_action(), open_config_directory_action()],
         ));
         checks.push(file_presence_check(
             "auth-file",
             "auth.json",
             &self.paths.auth_file,
             "auth.json 尚不存在，启用 Provider 时会创建。",
+            "检测文件：auth.json（尚未创建）",
+            "前往全局配置启用 Provider 或应用 API Key 时会自动创建该文件。",
+            vec![open_global_config_action()],
         ));
 
         let provider_state =
@@ -186,10 +255,14 @@ impl SelfCheckService {
                 state.active_provider_id
             }
             Err(error) => {
-                checks.push(error_check(
+                checks.push(detailed_check(
                     "provider-list",
                     "Provider 列表",
+                    HealthLevel::Error,
                     error.public_message(),
+                    vec![format!("错误码：{}", error.code())],
+                    Some("请核对受管配置文件格式，必要时前往备份恢复还原最近完好备份。"),
+                    vec![open_backups_action(), open_config_directory_action()],
                 ));
                 None
             }
@@ -203,10 +276,13 @@ impl SelfCheckService {
                 &self.paths.provider_preferences_file,
             )
         {
-            *self
+            let mut baseline = self
                 .baseline
                 .lock()
-                .expect("self-check baseline lock poisoned") = Some(fingerprint);
+                .expect("self-check baseline lock poisoned");
+            if baseline.is_none() {
+                *baseline = Some(fingerprint);
+            }
         }
 
         HealthReport {
@@ -222,18 +298,26 @@ impl SelfCheckService {
         let source = match fs::read_to_string(&self.paths.config_file) {
             Ok(source) => source,
             Err(error) if error.kind() == ErrorKind::NotFound => {
-                checks.push(warning_check(
+                checks.push(detailed_check(
                     "config-parse",
                     "Codex 配置",
+                    HealthLevel::Warning,
                     "config.toml 尚不存在。",
+                    vec!["检测文件：config.toml（尚未创建）".into()],
+                    Some("前往全局配置新增首个 Provider 即可自动创建 config.toml。"),
+                    vec![open_global_config_action(), open_config_directory_action()],
                 ));
                 return;
             }
             Err(_) => {
-                checks.push(error_check(
+                checks.push(detailed_check(
                     "config-parse",
                     "Codex 配置",
+                    HealthLevel::Error,
                     "无法读取 config.toml。",
+                    vec!["检测文件：config.toml（读取失败，可能缺少权限或被其他进程锁定）".into()],
+                    Some("请检查文件权限与占用状态后重新自检，或从备份恢复。"),
+                    vec![open_config_directory_action(), open_backups_action()],
                 ));
                 return;
             }
@@ -248,10 +332,21 @@ impl SelfCheckService {
                 document
             }
             Err(error) => {
-                checks.push(error_check(
+                let mut details = vec![
+                    "检测文件：config.toml".into(),
+                    format!("错误码：{}", error.code()),
+                ];
+                if let Some(line) = config_service::parse_document_error_line(&source) {
+                    details.push(format!("错误位置：第 {line} 行附近存在 TOML 语法错误"));
+                }
+                checks.push(detailed_check(
                     "config-parse",
                     "Codex 配置",
+                    HealthLevel::Error,
                     error.public_message(),
+                    details,
+                    Some("请在修复 config.toml 语法错误后重新自检，或前往备份恢复还原最近备份。"),
+                    vec![open_backups_action(), open_config_directory_action()],
                 ));
                 return;
             }
@@ -260,29 +355,59 @@ impl SelfCheckService {
         let providers = match config_service::list_provider_configs(&document) {
             Ok(providers) => providers,
             Err(error) => {
-                checks.push(error_check(
+                checks.push(detailed_check(
                     "provider-configs",
                     "Provider 配置",
+                    HealthLevel::Error,
                     error.public_message(),
+                    vec![
+                        "检测文件：config.toml（model_providers 表格式异常）".into(),
+                        format!("错误码：{}", error.code()),
+                    ],
+                    Some("请检查 config.toml 中的 model_providers 定义，或从最近备份恢复。"),
+                    vec![open_backups_action(), open_config_directory_action()],
                 ));
                 return;
             }
         };
-        let invalid_count = providers
+        let invalid_providers = providers
             .iter()
-            .filter(|provider| config_service::validate_provider_config(provider).is_err())
-            .count();
-        if invalid_count == 0 {
+            .filter_map(|provider| {
+                config_service::validate_provider_config(provider)
+                    .err()
+                    .map(|error| {
+                        format!(
+                            "Provider {}：{}",
+                            sanitize_identifier_for_display(&provider.id),
+                            error.public_message()
+                        )
+                    })
+            })
+            .collect::<Vec<_>>();
+        if invalid_providers.is_empty() {
             checks.push(normal_check(
                 "provider-configs",
                 "Provider 配置",
                 "所有 Provider 的 Name、Base URL 和 Wire API 均有效。",
             ));
         } else {
-            checks.push(error_check(
+            const MAX_DETAILS: usize = 10;
+            let invalid_count = invalid_providers.len();
+            let mut details = invalid_providers
+                .into_iter()
+                .take(MAX_DETAILS)
+                .collect::<Vec<_>>();
+            if invalid_count > MAX_DETAILS {
+                details.push(format!("其余 {} 项已省略", invalid_count - MAX_DETAILS));
+            }
+            checks.push(detailed_check(
                 "provider-configs",
                 "Provider 配置",
+                HealthLevel::Error,
                 &format!("发现 {invalid_count} 个无效 Provider 配置。"),
+                details,
+                Some("请前往全局配置修正或移除上述无效 Provider，或手动检查 config.toml。"),
+                vec![open_global_config_action(), open_config_directory_action()],
             ));
         }
 
@@ -291,20 +416,38 @@ impl SelfCheckService {
             Some(active) if providers.iter().any(|provider| provider.id == active) => checks.push(
                 normal_check("active-provider", "当前 Provider", "当前 Provider 存在。"),
             ),
-            Some(_) => checks.push(error_check(
+            Some(active) => checks.push(detailed_check(
                 "active-provider",
                 "当前 Provider",
+                HealthLevel::Error,
                 "顶层 model_provider 不存在于 Provider 列表。",
+                vec![
+                    format!("顶层 model_provider：{}", sanitize_identifier_for_display(active)),
+                    format!("已定义 Provider 数量：{} 个", providers.len()),
+                ],
+                Some("请前往全局配置切换到一个有效 Provider，或在 config.toml 中修正 model_provider。"),
+                vec![open_global_config_action(), open_config_directory_action()],
             )),
-            None if providers.is_empty() => checks.push(warning_check(
+            None if providers.is_empty() => checks.push(detailed_check(
                 "active-provider",
                 "当前 Provider",
+                HealthLevel::Warning,
                 "尚未配置 Provider。",
+                vec!["当前尚未定义任何 Provider".into()],
+                Some("请前往全局配置新增首个 Provider。"),
+                vec![open_global_config_action()],
             )),
-            None => checks.push(error_check(
+            None => checks.push(detailed_check(
                 "active-provider",
                 "当前 Provider",
+                HealthLevel::Error,
                 "config.toml 缺少顶层 model_provider。",
+                vec![
+                    "检测字段：config.toml 未设置顶层 model_provider".into(),
+                    format!("已定义 Provider 数量：{} 个", providers.len()),
+                ],
+                Some("请前往全局配置启用一个已有 Provider 以补全顶层 model_provider。"),
+                vec![open_global_config_action()],
             )),
         }
 
@@ -314,10 +457,14 @@ impl SelfCheckService {
             {
                 Ok(state) => state,
                 Err(error) => {
-                    checks.push(error_check(
+                    checks.push(detailed_check(
                         "provider-managed-state",
                         "Provider 受管状态",
+                        HealthLevel::Error,
                         error.public_message(),
+                        vec![format!("错误码：{}", error.code())],
+                        Some("请核对受管配置与偏好文件完整性，必要时从备份恢复。"),
+                        vec![open_backups_action()],
                     ));
                     return;
                 }
@@ -331,16 +478,24 @@ impl SelfCheckService {
             else {
                 return;
             };
+            let safe_provider_id = sanitize_identifier_for_display(&provider.id);
             match provider.base_url_status {
                 ProviderBaseUrlStatus::Managed => checks.push(normal_check(
                     "managed-base-url",
                     "当前 Base URL",
                     "当前地址已纳入 Relay 管理。",
                 )),
-                ProviderBaseUrlStatus::External => checks.push(error_check(
+                ProviderBaseUrlStatus::External => checks.push(detailed_check(
                     "managed-base-url",
                     "当前 Base URL",
+                    HealthLevel::Error,
                     "当前地址尚未命名纳入 Relay 管理。",
+                    vec![
+                        format!("当前 Provider：{safe_provider_id}"),
+                        "状态：config.toml 中的 base_url 未匹配 Relay 已保存的命名地址".into(),
+                    ],
+                    Some("请前往全局配置将该地址命名保存，或切换为已纳管的命名地址。"),
+                    vec![open_global_config_action()],
                 )),
             }
 
@@ -351,10 +506,17 @@ impl SelfCheckService {
                     "已配置当前模型与推理强度。",
                 ));
             } else {
-                checks.push(error_check(
+                checks.push(detailed_check(
                     "provider-model-preference",
                     "Provider 模型偏好",
+                    HealthLevel::Error,
                     "当前 Provider 尚未配置模型偏好。",
+                    vec![
+                        format!("当前 Provider：{safe_provider_id}"),
+                        "状态：缺少模型列表、默认模型或推理强度配置".into(),
+                    ],
+                    Some("请前往全局配置为当前 Provider 选择默认模型与推理强度。"),
+                    vec![open_global_config_action()],
                 ));
             }
 
@@ -377,37 +539,72 @@ impl SelfCheckService {
                     ));
                 }
                 ProviderApiKeyStatus::External => {
-                    checks.push(error_check(
+                    checks.push(detailed_check(
                         "current-provider-key",
                         "当前 Provider API Key",
+                        HealthLevel::Error,
                         "当前认证密钥尚未命名纳入 Relay 管理。",
+                        vec![
+                            format!("当前 Provider：{safe_provider_id}"),
+                            "状态：auth.json 中的认证密钥未匹配已保存的命名密钥".into(),
+                        ],
+                        Some("请前往全局配置导入当前认证密钥为命名密钥，或切换为已有命名密钥。"),
+                        vec![open_global_config_action()],
                     ));
                     checks.push(normal_check(
                         "auth-json",
                         "Codex 认证",
                         "auth.json 包含 OPENAI_API_KEY。",
                     ));
-                    checks.push(error_check(
+                    checks.push(detailed_check(
                         "auth-key-match",
                         "API Key 一致性",
+                        HealthLevel::Error,
                         "当前认证密钥与已保存命名密钥不一致。",
+                        vec![
+                            format!("当前 Provider：{safe_provider_id}"),
+                            "状态：auth.json 当前认证密钥与该 Provider 已保存命名密钥不匹配".into(),
+                        ],
+                        Some("请前往全局配置导入当前密钥，或重新应用目标命名密钥。"),
+                        vec![open_global_config_action()],
                     ));
                 }
                 ProviderApiKeyStatus::Missing => {
-                    checks.push(error_check(
+                    checks.push(detailed_check(
                         "current-provider-key",
                         "当前 Provider API Key",
+                        HealthLevel::Error,
                         "当前 Provider 尚未设置 API Key。",
+                        vec![
+                            format!("当前 Provider：{safe_provider_id}"),
+                            "状态：未在 auth.json 与命名密钥库中找到可用密钥".into(),
+                        ],
+                        Some("请前往全局配置为当前 Provider 添加并应用 API Key。"),
+                        vec![open_global_config_action()],
                     ));
-                    checks.push(error_check(
+                    checks.push(detailed_check(
                         "auth-json",
                         "Codex 认证",
+                        HealthLevel::Error,
                         "auth.json 缺少 OPENAI_API_KEY。",
+                        vec![
+                            format!("当前 Provider：{safe_provider_id}"),
+                            "检测文件：auth.json 缺少有效的 OPENAI_API_KEY".into(),
+                        ],
+                        Some("请前往全局配置应用 API Key，软件会自动写入 auth.json。"),
+                        vec![open_global_config_action()],
                     ));
-                    checks.push(error_check(
+                    checks.push(detailed_check(
                         "auth-key-match",
                         "API Key 一致性",
+                        HealthLevel::Error,
                         "当前认证密钥缺失。",
+                        vec![
+                            format!("当前 Provider：{safe_provider_id}"),
+                            "状态：auth.json 尚未包含有效认证密钥，无法校验一致性".into(),
+                        ],
+                        Some("请前往全局配置为当前 Provider 设置并应用 API Key。"),
+                        vec![open_global_config_action()],
                     ));
                 }
             }
@@ -418,7 +615,15 @@ impl SelfCheckService {
         let settings = match self.settings_service.load_or_create() {
             Ok(settings) => settings,
             Err(error) => {
-                checks.push(error_check("autostart", "开机启动", error.public_message()));
+                checks.push(detailed_check(
+                    "autostart",
+                    "开机启动",
+                    HealthLevel::Error,
+                    error.public_message(),
+                    vec![format!("错误码：{}", error.code())],
+                    Some("请前往设置与更新检查软件配置状态。"),
+                    vec![open_settings_action()],
+                ));
                 return;
             }
         };
@@ -432,25 +637,54 @@ impl SelfCheckService {
                     "未启用，设置与 Windows 实际状态一致。"
                 },
             )),
-            Ok(_) => checks.push(warning_check(
+            Ok(state) => checks.push(detailed_check(
                 "autostart",
                 "开机启动",
+                HealthLevel::Warning,
                 "软件设置与 Windows 实际开机启动状态不一致。",
+                vec![
+                    format!(
+                        "软件设置：{}",
+                        if settings.autostart_enabled {
+                            "已启用"
+                        } else {
+                            "未启用"
+                        }
+                    ),
+                    format!(
+                        "Windows 实际状态：{}",
+                        if state.actual_enabled {
+                            "已启用"
+                        } else {
+                            "未启用"
+                        }
+                    ),
+                ],
+                Some("请前往设置与更新重新切换一次「开机自动启动」以同步状态。"),
+                vec![open_settings_action()],
             )),
-            Err(error) => checks.push(warning_check(
+            Err(error) => checks.push(detailed_check(
                 "autostart",
                 "开机启动",
+                HealthLevel::Warning,
                 error.public_message(),
+                vec![format!("错误码：{}", error.code())],
+                Some("请前往设置与更新重新检查开机启动设置。"),
+                vec![open_settings_action()],
             )),
         }
     }
 
     fn append_transaction_and_backup_checks(&self, checks: &mut Vec<HealthCheck>) {
         if self.paths.app_data_dir.join("transaction.json").exists() {
-            checks.push(error_check(
+            checks.push(detailed_check(
                 "transaction-marker",
                 "配置事务",
+                HealthLevel::Error,
                 "检测到失败或未完成的配置写入事务。",
+                vec!["检测文件：transaction.json（上次配置写入未正常结束或回滚未完全验证）".into()],
+                Some("请先前往备份恢复核对并还原最近完好备份，避免在未确认状态下继续覆盖配置。"),
+                vec![open_backups_action()],
             ));
         } else {
             checks.push(normal_check(
@@ -466,18 +700,29 @@ impl SelfCheckService {
                 "配置备份",
                 &format!("当前有 {} 份事务备份。", inventory.backups.len()),
             )),
-            Ok(inventory) => checks.push(warning_check(
+            Ok(inventory) => checks.push(detailed_check(
                 "backup-count",
                 "配置备份",
+                HealthLevel::Warning,
                 &format!(
                     "当前有 {} 份备份，超过建议上限 20。",
                     inventory.backups.len()
                 ),
+                vec![format!(
+                    "当前备份数量：{} 份（建议上限：20 份）",
+                    inventory.backups.len()
+                )],
+                Some("可前往备份恢复查看历史备份并按需整理旧备份。"),
+                vec![open_backups_action()],
             )),
-            Err(error) => checks.push(error_check(
+            Err(error) => checks.push(detailed_check(
                 "backup-count",
                 "配置备份",
+                HealthLevel::Error,
                 error.public_message(),
+                vec![format!("错误码：{}", error.code())],
+                Some("请检查备份目录权限并前往备份恢复核对备份状态。"),
+                vec![open_backups_action()],
             )),
         }
     }
@@ -497,20 +742,38 @@ impl SelfCheckService {
             &self.paths.providers_file,
             &self.paths.provider_preferences_file,
         ) {
-            Ok(current) if current == baseline => checks.push(normal_check(
+            Ok(current) => {
+                let diffs = collect_external_modification_diffs(&baseline, &current);
+                if diffs.is_empty() {
+                    checks.push(normal_check(
+                        "external-modification",
+                        "外部修改",
+                        "关键自检后配置文件未发生外部变化。",
+                    ));
+                } else {
+                    checks.push(detailed_check(
+                        "external-modification",
+                        "外部修改",
+                        HealthLevel::Warning,
+                        &format!("检测到 {} 个受管配置文件在基线后发生了变化。", diffs.len()),
+                        diffs,
+                        Some("请确认上述变更是否由你本人或其他工具引起；核对无误后点击「确认并更新基线」即可消除警告，若非预期可从备份恢复。"),
+                        vec![
+                            acknowledge_external_modification_action(),
+                            open_config_directory_action(),
+                            open_backups_action(),
+                        ],
+                    ));
+                }
+            }
+            Err(error) => checks.push(detailed_check(
                 "external-modification",
                 "外部修改",
-                "关键自检后配置文件未发生外部变化。",
-            )),
-            Ok(_) => checks.push(warning_check(
-                "external-modification",
-                "外部修改",
-                "关键自检后配置文件发生了变化。",
-            )),
-            Err(error) => checks.push(warning_check(
-                "external-modification",
-                "外部修改",
+                HealthLevel::Warning,
                 error.public_message(),
+                vec![format!("错误码：{}", error.code())],
+                Some("请检查受管配置文件权限后重新运行完整自检。"),
+                vec![open_config_directory_action()],
             )),
         }
     }
@@ -520,28 +783,58 @@ impl SelfCheckService {
             CodexProbeResult::Detected(version) => {
                 normal_check("codex-cli", "Codex CLI", &format!("已检测：{version}"))
             }
-            CodexProbeResult::Missing => warning_check(
+            CodexProbeResult::Missing => detailed_check(
                 "codex-cli",
                 "Codex CLI",
+                HealthLevel::Warning,
                 "未检测到 Codex CLI，但 Provider 配置管理功能仍可使用。",
+                vec!["探测结果：未在当前系统 PATH 中找到 codex 可执行文件".into()],
+                Some(
+                    "如需使用 Codex CLI 或兼容性测试，请安装 Codex CLI 并确认已加入 PATH；仅管理配置可忽略此警告。",
+                ),
+                Vec::new(),
             ),
-            CodexProbeResult::TimedOut => warning_check(
+            CodexProbeResult::TimedOut => detailed_check(
                 "codex-cli",
                 "Codex CLI",
+                HealthLevel::Warning,
                 "执行 codex --version 超时，但 Provider 配置管理功能仍可使用。",
+                vec!["探测结果：执行 codex --version 超过 3 秒超时上限".into()],
+                Some("请检查本机 Codex CLI 是否响应缓慢或被安全软件拦截；仅管理配置可忽略此警告。"),
+                Vec::new(),
             ),
-            CodexProbeResult::Failed(_) => warning_check(
+            CodexProbeResult::Failed(reason) => detailed_check(
                 "codex-cli",
                 "Codex CLI",
+                HealthLevel::Warning,
                 "Codex CLI 检测失败，但 Provider 配置管理功能仍可使用。",
+                vec![format!(
+                    "探测结果：{}",
+                    sanitize_identifier_for_display(&reason)
+                )],
+                Some("请在终端运行 codex --version 排查环境问题；仅管理配置可忽略此警告。"),
+                Vec::new(),
             ),
         }
     }
 }
 
-fn directory_check(id: &str, label: &str, path: &Path) -> HealthCheck {
+fn directory_check(id: &str, label: &str, path: &Path, is_codex_home: bool) -> HealthCheck {
+    let actions = if is_codex_home {
+        vec![open_config_directory_action()]
+    } else {
+        Vec::new()
+    };
     if !path.is_dir() || fs::read_dir(path).is_err() {
-        return error_check(id, label, "目录不存在或不可读。");
+        return detailed_check(
+            id,
+            label,
+            HealthLevel::Error,
+            "目录不存在或不可读。",
+            vec!["原因：目标目录不存在或当前账户缺少读取权限".into()],
+            Some("请确认目录存在且当前 Windows 账户具备读写权限后重新自检。"),
+            actions,
+        );
     }
     let probe = path.join(format!(".codex-relay-write-probe-{}", Uuid::new_v4()));
     let writable = OpenOptions::new()
@@ -554,36 +847,161 @@ fn directory_check(id: &str, label: &str, path: &Path) -> HealthCheck {
     if writable {
         normal_check(id, label, "目录可读写。")
     } else {
-        error_check(id, label, "目录不可写。")
+        detailed_check(
+            id,
+            label,
+            HealthLevel::Error,
+            "目录不可写。",
+            vec!["原因：无法在目录内创建临时写探针文件".into()],
+            Some("请检查目录写入权限及安全软件受控文件夹拦截设置。"),
+            actions,
+        )
     }
 }
 
-fn file_presence_check(id: &str, label: &str, path: &Path, missing_message: &str) -> HealthCheck {
+fn file_presence_check(
+    id: &str,
+    label: &str,
+    path: &Path,
+    missing_message: &str,
+    detail: &str,
+    suggestion: &str,
+    actions: Vec<HealthCheckAction>,
+) -> HealthCheck {
     if path.is_file() {
         normal_check(id, label, "文件存在。")
     } else {
-        warning_check(id, label, missing_message)
+        detailed_check(
+            id,
+            label,
+            HealthLevel::Warning,
+            missing_message,
+            vec![detail.into()],
+            Some(suggestion),
+            actions,
+        )
+    }
+}
+
+fn file_content_changed(before: &FileFingerprint, after: &FileFingerprint) -> bool {
+    before.exists != after.exists || before.sha256 != after.sha256
+}
+
+fn file_content_diff(
+    label: &str,
+    before: &FileFingerprint,
+    after: &FileFingerprint,
+) -> Option<String> {
+    match (before.exists, after.exists) {
+        (false, true) => Some(format!("{label}：文件已新增")),
+        (true, false) => Some(format!("{label}：文件已移除")),
+        (true, true) if before.sha256 != after.sha256 => Some(format!("{label}：内容已变更")),
+        _ => None,
+    }
+}
+
+fn collect_external_modification_diffs(
+    baseline: &FileSetFingerprint,
+    current: &FileSetFingerprint,
+) -> Vec<String> {
+    [
+        file_content_diff("config.toml", &baseline.config, &current.config),
+        file_content_diff("auth.json", &baseline.auth, &current.auth),
+        file_content_diff("providers.json", &baseline.providers, &current.providers),
+        file_content_diff(
+            "provider-preferences.json",
+            &baseline.preferences,
+            &current.preferences,
+        ),
+    ]
+    .into_iter()
+    .flatten()
+    .collect()
+}
+
+fn sanitize_identifier_for_display(raw: &str) -> String {
+    const MAX_CHARS: usize = 64;
+    let cleaned = raw
+        .trim()
+        .chars()
+        .filter(|ch| !ch.is_control())
+        .collect::<String>();
+    if cleaned.is_empty() {
+        return "<未命名>".into();
+    }
+    let mut chars = cleaned.chars();
+    let truncated = chars.by_ref().take(MAX_CHARS).collect::<String>();
+    if chars.next().is_some() {
+        format!("{truncated}…")
+    } else {
+        truncated
+    }
+}
+
+fn open_global_config_action() -> HealthCheckAction {
+    HealthCheckAction {
+        kind: HealthCheckActionKind::OpenGlobalConfig,
+        label: "前往全局配置".into(),
+    }
+}
+
+fn open_backups_action() -> HealthCheckAction {
+    HealthCheckAction {
+        kind: HealthCheckActionKind::OpenBackups,
+        label: "前往备份恢复".into(),
+    }
+}
+
+fn open_settings_action() -> HealthCheckAction {
+    HealthCheckAction {
+        kind: HealthCheckActionKind::OpenSettings,
+        label: "前往设置与更新".into(),
+    }
+}
+
+fn open_config_directory_action() -> HealthCheckAction {
+    HealthCheckAction {
+        kind: HealthCheckActionKind::OpenConfigDirectory,
+        label: "打开配置目录".into(),
+    }
+}
+
+fn acknowledge_external_modification_action() -> HealthCheckAction {
+    HealthCheckAction {
+        kind: HealthCheckActionKind::AcknowledgeExternalModification,
+        label: "确认并更新基线".into(),
     }
 }
 
 fn normal_check(id: &str, label: &str, message: &str) -> HealthCheck {
-    check(id, label, HealthLevel::Normal, message)
+    HealthCheck {
+        id: id.into(),
+        label: label.into(),
+        level: HealthLevel::Normal,
+        message: message.into(),
+        details: Vec::new(),
+        suggestion: None,
+        actions: Vec::new(),
+    }
 }
 
-fn warning_check(id: &str, label: &str, message: &str) -> HealthCheck {
-    check(id, label, HealthLevel::Warning, message)
-}
-
-fn error_check(id: &str, label: &str, message: &str) -> HealthCheck {
-    check(id, label, HealthLevel::Error, message)
-}
-
-fn check(id: &str, label: &str, level: HealthLevel, message: &str) -> HealthCheck {
+fn detailed_check(
+    id: &str,
+    label: &str,
+    level: HealthLevel,
+    message: &str,
+    details: Vec<String>,
+    suggestion: Option<&str>,
+    actions: Vec<HealthCheckAction>,
+) -> HealthCheck {
     HealthCheck {
         id: id.into(),
         label: label.into(),
         level,
         message: message.into(),
+        details,
+        suggestion: suggestion.map(str::to_owned),
+        actions,
     }
 }
 
@@ -1063,5 +1481,253 @@ mod tests {
         assert!(report.checks.iter().any(|check| {
             check.id == "transaction-marker" && check.level == HealthLevel::Error
         }));
+    }
+
+    #[tokio::test]
+    async fn external_modification_reports_per_file_changes_ignores_mtime_only_and_supports_delta_sync_and_acknowledge()
+     {
+        let probe = Arc::new(FakeCodexProbe::new(CodexProbeResult::Detected(
+            "codex-cli 1.0.0".into(),
+        )));
+        let (_directory, paths, service) = valid_service(probe, false);
+        service.run_critical_checks();
+
+        // Identical bytes rewritten (mtime may differ) should not trigger external modification.
+        let original_config = fs::read_to_string(&paths.config_file).unwrap();
+        fs::write(&paths.config_file, &original_config).unwrap();
+        let unchanged = service.run_extended_checks().await;
+        let unchanged_check = unchanged
+            .checks
+            .iter()
+            .find(|check| check.id == "external-modification")
+            .unwrap();
+        assert_eq!(unchanged_check.level, HealthLevel::Normal);
+        assert!(unchanged_check.details.is_empty());
+
+        // External edit to config.toml and removal of auth.json.
+        fs::write(
+            &paths.config_file,
+            format!("{original_config}\n# external edit\n"),
+        )
+        .unwrap();
+        fs::remove_file(&paths.auth_file).unwrap();
+
+        // Repeated run_critical_checks() must NOT overwrite the existing baseline.
+        service.run_critical_checks();
+
+        let drifted = service.run_extended_checks().await;
+        let drifted_json = serde_json::to_string(&drifted).unwrap();
+        let drifted_check = drifted
+            .checks
+            .iter()
+            .find(|check| check.id == "external-modification")
+            .unwrap();
+        assert_eq!(drifted_check.level, HealthLevel::Warning);
+        assert!(
+            drifted_check
+                .details
+                .iter()
+                .any(|item| item == "config.toml：内容已变更")
+        );
+        assert!(
+            drifted_check
+                .details
+                .iter()
+                .any(|item| item == "auth.json：文件已移除")
+        );
+        assert!(drifted_check.suggestion.is_some());
+        assert!(
+            drifted_check
+                .actions
+                .iter()
+                .any(|action| action.kind == HealthCheckActionKind::AcknowledgeExternalModification)
+        );
+        assert!(!drifted_json.contains("test-key-a-not-real"));
+        assert!(!drifted_json.contains("# external edit"));
+
+        // An application write touching only provider-preferences.json syncs preferences
+        // without masking the unacknowledged external edits on config.toml and auth.json.
+        let before_app_write = FileSetFingerprint::from_paths(
+            &paths.config_file,
+            &paths.auth_file,
+            &paths.providers_file,
+            &paths.provider_preferences_file,
+        )
+        .unwrap();
+        let prefs = fs::read_to_string(&paths.provider_preferences_file).unwrap();
+        fs::write(&paths.provider_preferences_file, format!("{prefs}\n")).unwrap();
+        let after_app_write = FileSetFingerprint::from_paths(
+            &paths.config_file,
+            &paths.auth_file,
+            &paths.providers_file,
+            &paths.provider_preferences_file,
+        )
+        .unwrap();
+        service.sync_baseline_for_application_write(Some(&before_app_write), &after_app_write);
+
+        let after_delta = service.run_extended_checks().await;
+        let after_delta_check = after_delta
+            .checks
+            .iter()
+            .find(|check| check.id == "external-modification")
+            .unwrap();
+        assert_eq!(after_delta_check.level, HealthLevel::Warning);
+        assert!(
+            after_delta_check
+                .details
+                .iter()
+                .any(|item| item == "config.toml：内容已变更")
+        );
+        assert!(
+            after_delta_check
+                .details
+                .iter()
+                .any(|item| item == "auth.json：文件已移除")
+        );
+        assert!(
+            !after_delta_check
+                .details
+                .iter()
+                .any(|item| item.contains("provider-preferences.json"))
+        );
+
+        // User explicitly acknowledges current configuration as the new baseline.
+        let acknowledged = service.acknowledge_external_modification().await.unwrap();
+        let ack_check = acknowledged
+            .checks
+            .iter()
+            .find(|check| check.id == "external-modification")
+            .unwrap();
+        assert_eq!(ack_check.level, HealthLevel::Normal);
+        assert!(ack_check.details.is_empty());
+        assert!(ack_check.actions.is_empty());
+    }
+
+    #[tokio::test]
+    async fn abnormal_checks_emit_safe_details_suggestions_and_actions_without_leaking_secrets() {
+        let probe = Arc::new(FakeCodexProbe::new(CodexProbeResult::Failed(
+            "exit-code-2".into(),
+        )));
+        let (_directory, paths, _service) = valid_service(probe, true);
+        fs::write(
+            paths.app_data_dir.join("transaction.json"),
+            "{\"id\":\"unfinished\"}\n",
+        )
+        .unwrap();
+        let broken_provider_config = include_str!(
+            "../../../fixtures/config-multiple-providers.toml"
+        )
+        .replacen("wire_api = \"responses\"", "wire_api = \"chat\"", 1);
+        fs::write(&paths.config_file, broken_provider_config).unwrap();
+
+        let settings_service = SettingsService::new(paths.clone());
+        let service = SelfCheckService::new(
+            paths.clone(),
+            settings_service,
+            AutostartService::new(Arc::new(FakeAutostartBackend::default())),
+            Arc::new(FakeCodexProbe::new(CodexProbeResult::Failed(
+                "exit-code-2".into(),
+            ))),
+            "0.1.0",
+        );
+
+        let report = service.run_extended_checks().await;
+        let json = serde_json::to_string(&report).unwrap();
+        assert!(!json.contains("test-key-a-not-real"));
+        assert!(!json.contains("test-key-b-not-real"));
+
+        let provider_configs = report
+            .checks
+            .iter()
+            .find(|check| check.id == "provider-configs")
+            .unwrap();
+        assert_eq!(provider_configs.level, HealthLevel::Error);
+        assert!(
+            provider_configs
+                .details
+                .iter()
+                .any(|item| item.contains("provider-a") && item.contains("responses"))
+        );
+        assert!(
+            provider_configs
+                .actions
+                .iter()
+                .any(|action| action.kind == HealthCheckActionKind::OpenGlobalConfig)
+        );
+
+        let autostart = report
+            .checks
+            .iter()
+            .find(|check| check.id == "autostart")
+            .unwrap();
+        assert!(
+            autostart
+                .details
+                .iter()
+                .any(|item| item.contains("软件设置：已启用"))
+        );
+        assert!(
+            autostart
+                .details
+                .iter()
+                .any(|item| item.contains("Windows 实际状态：未启用"))
+        );
+        assert!(
+            autostart
+                .actions
+                .iter()
+                .any(|action| action.kind == HealthCheckActionKind::OpenSettings)
+        );
+
+        let tx = report
+            .checks
+            .iter()
+            .find(|check| check.id == "transaction-marker")
+            .unwrap();
+        assert!(
+            tx.details
+                .iter()
+                .any(|item| item.contains("transaction.json"))
+        );
+        assert!(
+            tx.actions
+                .iter()
+                .any(|action| action.kind == HealthCheckActionKind::OpenBackups)
+        );
+
+        let cli = report
+            .checks
+            .iter()
+            .find(|check| check.id == "codex-cli")
+            .unwrap();
+        assert!(cli.details.iter().any(|item| item.contains("exit-code-2")));
+
+        // Invalid TOML containing a fake secret on line 2 must report line 2 without echoing the line.
+        fs::write(
+            &paths.config_file,
+            "model_provider = \"provider-a\"\nsecret_token = \"test-key-secret-line-not-real\n",
+        )
+        .unwrap();
+        let invalid = service.run_extended_checks().await;
+        let invalid_json = serde_json::to_string(&invalid).unwrap();
+        assert!(!invalid_json.contains("test-key-secret-line-not-real"));
+        let config_parse = invalid
+            .checks
+            .iter()
+            .find(|check| check.id == "config-parse")
+            .unwrap();
+        assert_eq!(config_parse.level, HealthLevel::Error);
+        assert!(
+            config_parse
+                .details
+                .iter()
+                .any(|item| item.contains("第 2 行"))
+        );
+        assert!(
+            config_parse
+                .actions
+                .iter()
+                .any(|action| action.kind == HealthCheckActionKind::OpenBackups)
+        );
     }
 }

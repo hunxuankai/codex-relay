@@ -267,6 +267,10 @@ export function runExtendedSelfCheck(): Promise<HealthReport> {
   return call('run_extended_self_check')
 }
 
+export function acknowledgeSelfCheckBaseline(): Promise<HealthReport> {
+  return call('acknowledge_self_check_baseline')
+}
+
 export function getCurrentVersion(): Promise<string> {
   return getVersion()
 }

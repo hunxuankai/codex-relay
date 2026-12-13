@@ -382,10 +382,36 @@ export function installPreviewMock(rawScenario: string, rawTheme?: string | null
     checks:
       scenario === 'error'
         ? [
-            { id: 'config-file', label: 'Codex 配置文件', level: 'error', message: 'config.toml 第 18 行存在语法错误，请检查或从备份恢复。' },
+            {
+              id: 'config-parse',
+              label: 'Codex 配置',
+              level: 'error',
+              message: '无法解析 config.toml。软件没有修改该文件，请查看自检详情或从备份恢复。',
+              details: ['检测文件：config.toml', '错误码：INVALID_CONFIG_TOML', '错误位置：第 18 行附近存在 TOML 语法错误'],
+              suggestion: '请在修复 config.toml 语法错误后重新自检，或前往备份恢复还原最近备份。',
+              actions: [
+                { kind: 'open-backups', label: '前往备份恢复' },
+                { kind: 'open-config-directory', label: '打开配置目录' },
+              ],
+            },
             { id: 'active-provider', label: '当前 Provider', level: 'normal', message: '主力 OpenAI 中转 配置完整并已启用。' },
-            { id: 'api-key-consistency', label: 'API Key 一致性', level: 'error', message: 'auth.json 中的密钥与当前 Provider 所选命名密钥不一致。' },
-            { id: 'codex-cli', label: 'Codex CLI', level: 'warning', message: '未在 PATH 中检测到 codex 命令，仅影响兼容性测试。' },
+            {
+              id: 'auth-key-match',
+              label: 'API Key 一致性',
+              level: 'error',
+              message: '当前认证密钥与已保存命名密钥不一致。',
+              details: ['当前 Provider：provider-a', '状态：auth.json 当前认证密钥与该 Provider 已保存命名密钥不匹配'],
+              suggestion: '请前往全局配置导入当前密钥，或重新应用目标命名密钥。',
+              actions: [{ kind: 'open-global-config', label: '前往全局配置' }],
+            },
+            {
+              id: 'codex-cli',
+              label: 'Codex CLI',
+              level: 'warning',
+              message: '未检测到 Codex CLI，但 Provider 配置管理功能仍可使用。',
+              details: ['探测结果：未在当前系统 PATH 中找到 codex 可执行文件'],
+              suggestion: '如需使用 Codex CLI 或兼容性测试，请安装 Codex CLI 并确认已加入 PATH；仅管理配置可忽略此警告。',
+            },
             { id: 'backups', label: '事务备份', level: 'normal', message: '最近备份可用，共保留 2 份。' },
             { id: 'autostart', label: '开机启动', level: 'normal', message: 'Windows 当前用户级状态一致。' },
           ]
@@ -393,7 +419,27 @@ export function installPreviewMock(rawScenario: string, rawTheme?: string | null
             { id: 'config-file', label: 'Codex 配置文件', level: 'normal', message: 'config.toml 格式正确，可安全读取。' },
             { id: 'active-provider', label: '当前 Provider', level: 'normal', message: '主力 OpenAI 中转 配置完整并已启用。' },
             { id: 'api-key-consistency', label: 'API Key 一致性', level: 'normal', message: '当前认证与 Provider 选择一致。' },
-            { id: 'codex-cli', label: 'Codex CLI', level: 'warning', message: '未在 PATH 中检测到 codex，不影响 Provider 配置管理。' },
+            {
+              id: 'external-modification',
+              label: '外部修改',
+              level: 'warning',
+              message: '检测到 1 个受管配置文件在基线后发生了变化。',
+              details: ['config.toml：内容已变更'],
+              suggestion: '请确认上述变更是否由你本人或其他工具引起；核对无误后点击「确认并更新基线」即可消除警告，若非预期可从备份恢复。',
+              actions: [
+                { kind: 'acknowledge-external-modification', label: '确认并更新基线' },
+                { kind: 'open-config-directory', label: '打开配置目录' },
+                { kind: 'open-backups', label: '前往备份恢复' },
+              ],
+            },
+            {
+              id: 'codex-cli',
+              label: 'Codex CLI',
+              level: 'warning',
+              message: '未检测到 Codex CLI，但 Provider 配置管理功能仍可使用。',
+              details: ['探测结果：未在当前系统 PATH 中找到 codex 可执行文件'],
+              suggestion: '如需使用 Codex CLI 或兼容性测试，请安装 Codex CLI 并确认已加入 PATH；仅管理配置可忽略此警告。',
+            },
             { id: 'backups', label: '事务备份', level: 'normal', message: '最近备份可用，共保留 2 份。' },
             { id: 'autostart', label: '开机启动', level: 'normal', message: 'Windows 当前用户级状态一致。' },
           ],
@@ -721,6 +767,24 @@ export function installPreviewMock(rawScenario: string, rawTheme?: string | null
         case 'run_critical_self_check':
         case 'run_extended_self_check':
           return ok(healthReport)
+        case 'acknowledge_self_check_baseline': {
+          healthReport.checks = healthReport.checks.map((item) =>
+            item.id === 'external-modification'
+              ? {
+                  id: item.id,
+                  label: item.label,
+                  level: 'normal',
+                  message: '关键自检后配置文件未发生外部变化。',
+                }
+              : item,
+          )
+          healthReport.level = healthReport.checks.some((item) => item.level === 'error')
+            ? 'error'
+            : healthReport.checks.some((item) => item.level === 'warning')
+              ? 'warning'
+              : 'normal'
+          return ok(healthReport)
+        }
         case 'list_backups':
           return ok(backups)
         case 'get_provider_api_keys_for_management':

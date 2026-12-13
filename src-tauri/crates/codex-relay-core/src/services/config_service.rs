@@ -43,6 +43,13 @@ pub fn parse_document(source: &str) -> Result<DocumentMut, AppError> {
     })
 }
 
+pub fn parse_document_error_line(source: &str) -> Option<usize> {
+    let error = source.parse::<DocumentMut>().err()?;
+    let offset = error.span()?.start.min(source.len());
+    let prefix = source.as_bytes().get(..offset)?;
+    Some(prefix.iter().filter(|&&byte| byte == b'\n').count() + 1)
+}
+
 pub fn current_provider_id(document: &DocumentMut) -> Option<String> {
     document
         .get("model_provider")
@@ -628,5 +635,13 @@ wire_api = "responses"
             document.get("features").and_then(Item::as_bool),
             Some(false)
         );
+    }
+
+    #[test]
+    fn parse_document_error_line_reports_line_number_only_for_invalid_toml() {
+        assert_eq!(parse_document_error_line(MULTIPLE), None);
+
+        let broken = "model_provider = \"provider-a\"\n\n[model_providers.demo]\nname = \"unterminated\n";
+        assert_eq!(parse_document_error_line(broken), Some(4));
     }
 }

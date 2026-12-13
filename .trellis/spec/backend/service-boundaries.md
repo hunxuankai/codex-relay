@@ -31,7 +31,7 @@
   顺序、命名 Base URL、CLI 候选模型和 Relay 私有模型/Fast 偏好；不得保存第二份
   URL 选择游标、API Key/Token 值，或把该元数据写入 Codex Provider 块。
 - `settings_service` / `autostart_service`：保存偏好并核对 Windows 实际自启状态。
-- `self_check_service`：关键自检和扩展自检。
+- `self_check_service`：关键自检、扩展自检与显式基线确认（`acknowledge_self_check_baseline`）。`HealthCheck` 可携带脱敏后的 `details`、`suggestion` 与类型化 `actions`（不含 API Key、认证原文、原始 URL 凭据或 TOML 原文行；TOML 解析失败最多提供安全行号）。外部修改基线仅在首次关键自检初始化，重复关键自检不得覆盖既有基线；应用内受管写入经 `AppState::begin_application_write()` 返回的 `ManagedWriteGuard` 在写成功后、释放文件监控守卫前按受管文件 `(exists, sha256)` 差异增量同步基线（备份恢复成功后全量同步，写入失败/冲突不更新基线），既避免自身写入误报也不掩盖其他文件未确认的外部修改。
 - `file_watch_service`：防抖、写入抑制和脱敏变化事件。
 - `connection_service`：共享引用、自动同步、CLI Profile 创建/删除与候选模型事务；显式模型获取只能从已核对的 CLI binding 解析 URL/Key，复用共享事务锁和秘密边界。未关联 Profile 只支持手动候选。旧 `modelGroups` 只由连接偏好存储结构保留，不再有分组服务。
 

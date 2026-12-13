@@ -463,4 +463,123 @@ env_key = "FIXTURE_VENDOR_TOKEN"
         assert_eq!(fs::read(&state.paths.config_file).unwrap(), before_config);
         assert_eq!(fs::read(&state.paths.auth_file).unwrap(), before_auth);
     }
+
+    #[tokio::test]
+    async fn application_write_syncs_baseline_without_hiding_external_edits_and_acknowledge_resets_it()
+     {
+        let (_directory, state) = create_state();
+        let critical = self_check_commands::run_critical_self_check_inner(&state);
+        assert!(critical.success);
+
+        // Create a bound CLI profile and apply a model via the command.
+        let profile = state.paths.codex_home.join("bound-cli.config.toml");
+        let profile_toml = "model_provider = \"provider-a\"\n[model_providers.provider-a]\nbase_url = \"https://provider-a.example.com/v1\"\nexperimental_bearer_token = \"test-key-cli-sync-not-real\"\n";
+        fs::write(&profile, profile_toml).unwrap();
+
+        let applied = connection_commands::apply_cli_profile_model_inner(
+            &state,
+            crate::models::connection::ApplyCliProfileModelInput {
+                profile_name: "bound-cli".into(),
+                model_id: "gpt-6.2-astra".into(),
+                expected_files: state
+                    .provider_service
+                    .connection_service()
+                    .list()
+                    .unwrap()
+                    .fingerprints,
+            },
+        )
+        .await;
+        assert!(applied.success);
+
+        // Extended self-check must NOT report external modification after Relay's own write.
+        let report = self_check_commands::run_extended_self_check_inner(&state).await;
+        assert!(report.success);
+        let ext = report
+            .data
+            .unwrap()
+            .checks
+            .into_iter()
+            .find(|check| check.id == "external-modification")
+            .unwrap();
+        assert_eq!(ext.level, HealthLevel::Normal);
+
+        // External edit to config.toml followed by a Relay write that only touches preferences.
+        let original_config = fs::read_to_string(&state.paths.config_file).unwrap();
+        fs::write(
+            &state.paths.config_file,
+            format!("{original_config}\n# external comment\n"),
+        )
+        .unwrap();
+
+        // A failed application write must not clear the external edit.
+        let failed = connection_commands::apply_cli_profile_model_inner(
+            &state,
+            crate::models::connection::ApplyCliProfileModelInput {
+                profile_name: "bound-cli".into(),
+                model_id: "bad\nmodel".into(),
+                expected_files: state
+                    .provider_service
+                    .connection_service()
+                    .list()
+                    .unwrap()
+                    .fingerprints,
+            },
+        )
+        .await;
+        assert!(!failed.success);
+
+        // A valid Relay write touching provider-preferences.json via update_cli_profile_model_options
+        // must NOT report provider-preferences.json and must STILL report config.toml.
+        let updated_options = connection_commands::update_cli_profile_model_options_inner(
+            &state,
+            crate::models::connection::UpdateCliProfileModelOptionsInput {
+                profile_name: "bound-cli".into(),
+                model_id: "gpt-6.2-astra".into(),
+                action: crate::models::connection::CliModelOptionsAction::Add,
+                expected_files: state
+                    .provider_service
+                    .connection_service()
+                    .list()
+                    .unwrap()
+                    .fingerprints,
+            },
+        )
+        .await;
+        assert!(updated_options.success);
+
+        let drifted = self_check_commands::run_extended_self_check_inner(&state).await;
+        let drifted_ext = drifted
+            .data
+            .unwrap()
+            .checks
+            .into_iter()
+            .find(|check| check.id == "external-modification")
+            .unwrap();
+        assert_eq!(drifted_ext.level, HealthLevel::Warning);
+        assert!(
+            drifted_ext
+                .details
+                .iter()
+                .any(|item| item == "config.toml：内容已变更")
+        );
+        assert!(
+            !drifted_ext
+                .details
+                .iter()
+                .any(|item| item.contains("provider-preferences.json"))
+        );
+
+        // Explicit user acknowledgement clears the warning.
+        let acknowledged = self_check_commands::acknowledge_self_check_baseline_inner(&state).await;
+        assert!(acknowledged.success);
+        let ack_ext = acknowledged
+            .data
+            .unwrap()
+            .checks
+            .into_iter()
+            .find(|check| check.id == "external-modification")
+            .unwrap();
+        assert_eq!(ack_ext.level, HealthLevel::Normal);
+    }
 }

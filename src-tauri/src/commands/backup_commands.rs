@@ -49,7 +49,7 @@ pub async fn restore_backup(
         Err(error) => return Ok(CommandResult::failure(&error)),
     };
     let result = restore_backup_inner(&state, directory_name).await;
-    drop(application_write);
+    application_write.finish_full_sync(result.success);
     if let Some(outcome) = result.data.as_ref() {
         crate::tray::after_provider_mutation(&app, outcome.message.clone(), false);
     }

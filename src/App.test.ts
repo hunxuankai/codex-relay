@@ -101,6 +101,7 @@ function controllers(options: { onboarding?: boolean } = {}) {
     error: shallowRef<{ code: string; message: string } | null>(null),
     refreshCritical: vi.fn(),
     runExtended: vi.fn(),
+    acknowledgeBaseline: vi.fn(),
   }
   const state = shallowRef<SettingsState>({
     settings: { ...baseSettings, firstRunCompleted: !options.onboarding },
@@ -499,5 +500,55 @@ describe('App', () => {
 
     expect(wrapper.get('[aria-label="应用状态"]').text()).toContain('状态刷新未完全成功')
     expect(wrapper.get('[aria-label="应用状态"]').text()).not.toContain('Provider 与自检状态已刷新')
+  })
+
+  it('routes self-check card quick actions to navigation, directory open, and baseline acknowledgement', async () => {
+    const state = controllers()
+    state.healthState.report.value = {
+      level: 'warning',
+      configDirectory: 'C:\\test\\codex',
+      currentProvider: 'provider-a',
+      generatedAt: '2026-12-13T18:50:00+08:00',
+      checks: [
+        {
+          id: 'external-modification',
+          label: '外部修改',
+          level: 'warning',
+          message: '检测到 1 个受管配置文件在基线后发生了变化。',
+          details: ['config.toml：内容已变更'],
+          suggestion: '核对无误后点击确认。',
+          actions: [
+            { kind: 'acknowledge-external-modification', label: '确认并更新基线' },
+            { kind: 'open-config-directory', label: '打开配置目录' },
+            { kind: 'open-backups', label: '前往备份恢复' },
+            { kind: 'open-settings', label: '前往设置与更新' },
+            { kind: 'open-global-config', label: '前往全局配置' },
+          ],
+        },
+      ],
+    }
+    mocks.useProviders.mockReturnValue(state.providerState)
+    mocks.useHealth.mockReturnValue(state.healthState)
+    mocks.useSettings.mockReturnValue(state.settingsState)
+    const wrapper = mount(App, { global: { stubs } })
+    await flushPromises()
+
+    await wrapper.get('[aria-label="打开自检"]').trigger('click')
+    await wrapper.get('[data-action-kind="acknowledge-external-modification"]').trigger('click')
+    expect(state.healthState.acknowledgeBaseline).toHaveBeenCalledTimes(1)
+
+    await wrapper.get('[data-action-kind="open-config-directory"]').trigger('click')
+    expect(state.settingsState.openDirectory).toHaveBeenCalledTimes(1)
+
+    await wrapper.get('[data-action-kind="open-backups"]').trigger('click')
+    expect(wrapper.get('[aria-label="打开备份与恢复"]').attributes('aria-current')).toBe('page')
+
+    await wrapper.get('[aria-label="打开自检"]').trigger('click')
+    await wrapper.get('[data-action-kind="open-settings"]').trigger('click')
+    expect(wrapper.get('[aria-label="打开设置"]').attributes('aria-current')).toBe('page')
+
+    await wrapper.get('[aria-label="打开自检"]').trigger('click')
+    await wrapper.get('[data-action-kind="open-global-config"]').trigger('click')
+    expect(wrapper.get('[aria-label="打开全局配置"]').attributes('aria-current')).toBe('page')
   })
 })
