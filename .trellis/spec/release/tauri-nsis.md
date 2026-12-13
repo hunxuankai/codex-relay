@@ -10,6 +10,7 @@
 - 带 updater artifacts 的发布构建：`npm run build:release`。
 - 显式 NSIS bundle：`npm run bundle:nsis`；成功的 Release bundle 后不重复运行。
 - Debug：`npm run build:debug`，不生成安装包。
+- 本地打包产物约定：直接使用 `src-tauri/target/release/CodexRelay.exe` 与 `src-tauri/target/release/bundle/nsis/` 下的原始 NSIS 安装包，不额外向 `artifacts/` 复制安装包副本（日志与校验清单仍按需存放在 Git 忽略的 `artifacts/` 目录）。
 - 模板：`src-tauri/installer/custom-installer.nsi`，基于 Tauri 2.11.4 官方 `installer.nsi`。
 - NSIS 状态：`$PassiveMode`、`$UpdateMode`、`$UpgradeMode`、`$WixMode`。
 - 关键入口：`.onInit`、`RestorePreviousInstallLocation`、`PageReinstall`、`PageLeaveReinstall`、`SkipIfUpgrade` 和安装/卸载 Section。
