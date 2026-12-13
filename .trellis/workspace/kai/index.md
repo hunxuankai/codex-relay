@@ -8,7 +8,7 @@
 
 <!-- @@@auto:current-status -->
 - **活动文件**：`journal-2.md`
-- **会话总数**：91
+- **会话总数**：92
 - **最近活动**：2026-12-13
 <!-- @@@/auto:current-status -->
 
@@ -19,7 +19,7 @@
 <!-- @@@auto:active-documents -->
 | 文件 | 行数 | 状态 |
 |------|-------|--------|
-| `journal-2.md` | ~1114 | 活动 |
+| `journal-2.md` | ~1148 | 活动 |
 | `journal-1.md` | ~1984 | 已归档 |
 <!-- @@@/auto:active-documents -->
 
@@ -30,6 +30,7 @@
 <!-- @@@auto:session-history -->
 | # | 日期 | 标题 | 提交 | 分支 |
 |---|------|-------|---------|--------|
+| 92 | 2026-12-13 | CLI Profiles 显示与更改当前推理等级并打包 | `eb32f0c`, `9b4432c` | `main` |
 | 91 | 2026-12-13 | CLI Profiles 支持排序并打包 Windows 安装包 | `025979f`, `1dab5b2` | `main` |
 | 90 | 2026-12-13 | 自检详细信息、快捷操作与外部修改基线同步修复 | `3f8decb` | `main` |
 | 89 | 2026-12-13 | 打包 CLI Profiles 打开配置与一键应用模型版 Windows 安装包 | `cec79bb`, `34ecfb4` | `main` |
