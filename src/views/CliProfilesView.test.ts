@@ -17,6 +17,7 @@ const commands = vi.hoisted(() => ({
   applyProfileProviderKey: vi.fn(),
   openProfileEnvironmentSettings: vi.fn(),
   openCliProfileFile: vi.fn(),
+  reorderCliProfiles: vi.fn(),
   listConnectionProfiles: vi.fn(),
   bindCliConnection: vi.fn(),
   createCliProfiles: vi.fn(),
@@ -788,6 +789,126 @@ describe('CLI Profiles', () => {
     expect(dialog.props('currentModel')).toBe('gpt-6.3-astra')
     expect(dialog.props('modelSource')).toBe('profile')
     expect(wrapper.get('[aria-label="CLI Profile agentrouter"]').text()).toContain('gpt-6.3-astra')
+    wrapper.unmount()
+  })
+
+  it('支持组内 Profile 键盘与拖拽排序、失败回滚，并在筛选时禁用排序', async () => {
+    const missing = { exists: false, len: 0, modifiedUnixMillis: null, sha256: null }
+    const fingerprints = { config: missing, auth: missing, providers: missing, preferences: missing }
+    const orderedInventory: CliProfileList = {
+      ...inventory,
+      groupOrder: [],
+      fingerprints,
+    }
+    const reorderedInventory: CliProfileList = {
+      ...orderedInventory,
+      profiles: [inventory.profiles[1], inventory.profiles[0]],
+    }
+    commands.listCliProfiles.mockResolvedValue(orderedInventory)
+    commands.listConnectionProfiles.mockResolvedValue({
+      profiles: [],
+      globalBindings: {},
+      cliBindings: {},
+      modelOptions: [],
+      referenceStates: [],
+      fingerprints,
+    })
+    commands.reorderCliProfiles
+      .mockResolvedValueOnce(reorderedInventory)
+      .mockRejectedValueOnce(new RelayCommandError('EXTERNAL_MODIFICATION_CONFLICT', '配置已外部变化，请刷新。'))
+
+    const wrapper = mount(CliProfilesView, { attachTo: document.body })
+    await flushPromises()
+
+    const cardNames = () =>
+      wrapper.findAll('[data-profile-name]').map((node) => node.attributes('data-profile-name'))
+    expect(cardNames()).toEqual(['agentrouter', 'qiandao'])
+
+    // 键盘向下移动第一位 Profile
+    await wrapper.get('[aria-label="拖动 agentrouter 排序"]').trigger('keydown', { key: 'ArrowDown' })
+    await flushPromises()
+
+    expect(commands.reorderCliProfiles).toHaveBeenCalledWith({
+      profileNames: ['qiandao', 'agentrouter'],
+      expectedFiles: fingerprints,
+    })
+    expect(cardNames()).toEqual(['qiandao', 'agentrouter'])
+    expect(wrapper.text()).toContain('CLI Profiles 顺序已保存。')
+
+    // 拖拽失败时自动回滚并提示错误
+    const handle = wrapper.get('[aria-label="拖动 qiandao 排序"]')
+    const targetItem = wrapper.get('[data-profile-name="agentrouter"]').element.parentElement!
+    await handle.trigger('dragstart')
+    targetItem.dispatchEvent(new Event('dragover', { bubbles: true, cancelable: true }))
+    targetItem.dispatchEvent(new Event('drop', { bubbles: true, cancelable: true }))
+    await flushPromises()
+
+    expect(cardNames()).toEqual(['qiandao', 'agentrouter'])
+    expect(wrapper.text()).toContain('配置已外部变化，请刷新。')
+
+    // 筛选期间禁用排序并显示提示，清空筛选后恢复
+    await wrapper.get('[aria-label="筛选 CLI Profiles"]').setValue('qiandao')
+    await flushPromises()
+    expect(wrapper.text()).not.toContain('agentrouter')
+
+    await wrapper.get('[aria-label="筛选 CLI Profiles"]').setValue('example.test')
+    await flushPromises()
+    expect(wrapper.text()).toContain('清空筛选后可拖动左侧手柄或聚焦后按 ↑/↓ 调整顺序')
+    expect(wrapper.get('[aria-label="拖动 qiandao 排序"]').attributes('disabled')).toBeDefined()
+
+    await wrapper.get('[aria-label="筛选 CLI Profiles"]').setValue('')
+    await flushPromises()
+    expect(wrapper.get('[aria-label="拖动 qiandao 排序"]').attributes('disabled')).toBeUndefined()
+    wrapper.unmount()
+  })
+
+  it('支持分组顺序排序与跨组隔离拖拽，且按持久化 groupOrder 渲染分组', async () => {
+    const missing = { exists: false, len: 0, modifiedUnixMillis: null, sha256: null }
+    const fingerprints = { config: missing, auth: missing, providers: missing, preferences: missing }
+    const multiInventory: CliProfileList = {
+      ...inventory,
+      groupOrder: [],
+      fingerprints,
+    }
+    const catalog: ConnectionList = {
+      profiles: [{
+        id: 'conn-a',
+        name: '共享档案 A',
+        revision: 1,
+        baseUrls: [{ id: 'url', name: '主地址', url: 'https://shared.example.test/v1' }],
+        apiKeys: [{ id: 'primary', name: '主用' }],
+      }],
+      globalBindings: {},
+      cliBindings: {
+        agentrouter: { connectionId: 'conn-a', baseUrlId: 'url', apiKeyId: 'primary', authMode: 'bearerToken' },
+      },
+      referenceStates: [],
+      modelOptions: [],
+      fingerprints,
+    }
+    commands.listCliProfiles.mockResolvedValue(multiInventory)
+    commands.listConnectionProfiles.mockResolvedValue(catalog)
+    commands.reorderCliProfiles.mockResolvedValueOnce({
+      ...multiInventory,
+      groupOrder: ['unlinked', 'connection:conn-a'],
+    })
+
+    const wrapper = mount(CliProfilesView, { attachTo: document.body })
+    await flushPromises()
+
+    const groupIds = () =>
+      wrapper.findAll('[data-group-id]').map((node) => node.attributes('data-group-id'))
+    expect(groupIds()).toEqual(['connection:conn-a', 'unlinked'])
+
+    await wrapper.get('[aria-label="拖动分组 共享档案 A 排序"]').trigger('keydown', { key: 'ArrowDown' })
+    await flushPromises()
+
+    expect(commands.reorderCliProfiles).toHaveBeenCalledWith({
+      groupOrder: ['unlinked', 'connection:conn-a'],
+      expectedFiles: fingerprints,
+    })
+    expect(groupIds()).toEqual(['unlinked', 'connection:conn-a'])
+    expect(wrapper.text()).toContain('CLI Profile 分组顺序已保存。')
     wrapper.unmount()
   })
 })

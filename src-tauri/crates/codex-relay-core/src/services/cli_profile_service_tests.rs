@@ -1181,3 +1181,165 @@ fn resolves_only_safe_exact_profile_files_inside_codex_home() {
         assert!(!format!("{error:?}").contains("outside"));
     }
 }
+
+#[tokio::test]
+async fn reorder_cli_profiles_persists_profile_and_group_order_with_backup_and_validation() {
+    let (_temporary, paths) = temporary_paths();
+    write_default_provider_fixture(&paths);
+    write_profile(&paths, "alpha", "ALPHA_API_KEY");
+    write_profile(&paths, "beta", "BETA_API_KEY");
+    write_profile(&paths, "gamma", "GAMMA_API_KEY");
+    // 含非法名称的外部文件不阻塞其余有效 Profile 排序
+    fs::write(
+        paths.codex_home.join("bad name.config.toml"),
+        "model_provider = 'openai'\n",
+    )
+    .unwrap();
+    let original_alpha = fs::read(paths.codex_home.join("alpha.config.toml")).unwrap();
+    let original_config = fs::read(&paths.config_file).unwrap();
+
+    let service = service_at(paths.clone(), Arc::new(FakeEnvironment::default()));
+    let initial = service.list().unwrap();
+    let initial_names: Vec<&str> = initial.profiles.iter().map(|p| p.name.as_str()).collect();
+    assert_eq!(initial_names, ["alpha", "bad name", "beta", "gamma"]);
+    assert!(initial.group_order.is_empty());
+
+    // 1. 排序 Profile 顺序并检查事务备份
+    let reordered = service
+        .reorder(ReorderCliProfilesInput {
+            profile_names: Some(vec!["gamma".into(), "alpha".into(), "beta".into()]),
+            group_order: None,
+            expected_files: initial.fingerprints.clone(),
+        })
+        .await
+        .unwrap();
+    let names_after: Vec<&str> = reordered.profiles.iter().map(|p| p.name.as_str()).collect();
+    assert_eq!(names_after, ["gamma", "alpha", "beta", "bad name"]);
+    assert_eq!(
+        fs::read(paths.codex_home.join("alpha.config.toml")).unwrap(),
+        original_alpha
+    );
+    assert_eq!(fs::read(&paths.config_file).unwrap(), original_config);
+
+    let backups = BackupService::new(paths.backups_dir.clone(), "0.1.0")
+        .list_backups()
+        .unwrap();
+    assert_eq!(backups.backups.len(), 1);
+    assert_eq!(
+        backups.backups[0].metadata.operation,
+        "reorder_cli_profiles"
+    );
+
+    // 2. 写入连接绑定后，排序分组顺序（unlinked 排在 connection:<id> 之前）
+    let mut store = ProviderPreferenceService::new(paths.provider_preferences_file.clone())
+        .load()
+        .unwrap();
+    store.connections.profiles.insert(
+        "conn-a".into(),
+        crate::models::connection::ConnectionMetadata {
+            name: "共享档案 A".into(),
+            base_urls: vec![crate::services::provider_preference_service::NamedBaseUrl {
+                id: "legacy-default".into(),
+                name: "默认".into(),
+                url: "https://vendor.example.test/v1".into(),
+            }],
+            revision: 1,
+        },
+    );
+    store.connections.cli_bindings.insert(
+        "alpha".into(),
+        crate::models::connection::ConnectionBinding {
+            connection_id: "conn-a".into(),
+            base_url_id: "legacy-default".into(),
+            api_key_id: PRIMARY_KEY_ID.into(),
+            auth_mode: Some(ProfileAuthMode::BearerToken),
+            variable: None,
+            profile_sha256: None,
+        },
+    );
+    fs::write(
+        &paths.provider_preferences_file,
+        serialize_preferences(&store).unwrap(),
+    )
+    .unwrap();
+
+    let after_bind = service.list().unwrap();
+    let grouped = service
+        .reorder(ReorderCliProfilesInput {
+            profile_names: None,
+            group_order: Some(vec!["unlinked".into(), "connection:conn-a".into()]),
+            expected_files: after_bind.fingerprints.clone(),
+        })
+        .await
+        .unwrap();
+    assert_eq!(grouped.group_order, ["unlinked", "connection:conn-a"]);
+    // 既有 Profile 顺序保持不变
+    let names_kept: Vec<&str> = grouped.profiles.iter().map(|p| p.name.as_str()).collect();
+    assert_eq!(names_kept, ["gamma", "alpha", "beta", "bad name"]);
+
+    // 3. 外部新增 Profile 文件时，新文件按字母序追加在已保存顺序之后
+    write_profile(&paths, "delta", "DELTA_API_KEY");
+    let with_new = service.list().unwrap();
+    let names_with_new: Vec<&str> = with_new.profiles.iter().map(|p| p.name.as_str()).collect();
+    assert_eq!(
+        names_with_new,
+        ["gamma", "alpha", "beta", "bad name", "delta"]
+    );
+
+    // 4. 校验失败分支：空输入、缺失/重复/未知项、未知分组、过期指纹
+    assert_eq!(
+        service
+            .reorder(ReorderCliProfilesInput {
+                profile_names: None,
+                group_order: None,
+                expected_files: with_new.fingerprints.clone(),
+            })
+            .await
+            .unwrap_err()
+            .code(),
+        "INVALID_CLI_PROFILE_ORDER"
+    );
+    assert_eq!(
+        service
+            .reorder(ReorderCliProfilesInput {
+                profile_names: Some(vec!["gamma".into(), "alpha".into()]),
+                group_order: None,
+                expected_files: with_new.fingerprints.clone(),
+            })
+            .await
+            .unwrap_err()
+            .code(),
+        "INVALID_CLI_PROFILE_ORDER"
+    );
+    assert_eq!(
+        service
+            .reorder(ReorderCliProfilesInput {
+                profile_names: None,
+                group_order: Some(vec!["connection:missing".into(), "unlinked".into()]),
+                expected_files: with_new.fingerprints.clone(),
+            })
+            .await
+            .unwrap_err()
+            .code(),
+        "INVALID_CLI_PROFILE_ORDER"
+    );
+    let mut stale = with_new.fingerprints.clone();
+    stale.preferences.sha256 = Some("stale-hash".into());
+    assert_eq!(
+        service
+            .reorder(ReorderCliProfilesInput {
+                profile_names: Some(vec![
+                    "delta".into(),
+                    "gamma".into(),
+                    "alpha".into(),
+                    "beta".into(),
+                ]),
+                group_order: None,
+                expected_files: stale,
+            })
+            .await
+            .unwrap_err()
+            .code(),
+        "EXTERNAL_MODIFICATION_CONFLICT"
+    );
+}

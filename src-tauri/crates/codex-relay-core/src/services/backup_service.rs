@@ -308,6 +308,7 @@ fn operation_name(operation: TransactionOperation) -> &'static str {
         TransactionOperation::SelectProviderApiKey => "select_provider_api_key",
         TransactionOperation::ImportCurrentApiKey => "import_current_api_key",
         TransactionOperation::ReorderProviders => "reorder_providers",
+        TransactionOperation::ReorderCliProfiles => "reorder_cli_profiles",
     }
 }
 
@@ -558,6 +559,10 @@ mod tests {
         assert_eq!(
             operation_name(TransactionOperation::ReorderProviders),
             "reorder_providers"
+        );
+        assert_eq!(
+            operation_name(TransactionOperation::ReorderCliProfiles),
+            "reorder_cli_profiles"
         );
         assert_eq!(
             operation_name(TransactionOperation::UpdateProviderFast),

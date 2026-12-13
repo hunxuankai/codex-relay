@@ -11,6 +11,7 @@ const OPERATION_LABELS: Readonly<Record<string, string>> = {
   update_provider_fast: '切换 Fast 服务层',
   import_current_auth_key: '导入当前 auth.json 密钥',
   reorder_providers: '调整 Provider 顺序',
+  reorder_cli_profiles: '调整 CLI Profiles 顺序',
   restore_backup: '恢复事务备份',
   create_connection_profile: '新建连接档案',
   save_connection_base_urls: '更新连接档案地址',

@@ -9,6 +9,7 @@ import type {
   ProfileAuthMode,
   ProfileKeyEdit,
   ProfileKeySaved,
+  ReorderCliProfilesInput,
   SaveProfileKeyInput,
 } from '../types/cliProfile'
 import type { CommandResult } from '../types/command'
@@ -132,6 +133,10 @@ export function openProfileEnvironmentSettings(): Promise<void> {
 
 export function openCliProfileFile(profileName: string): Promise<void> {
   return call('open_cli_profile_file', { profileName })
+}
+
+export function reorderCliProfiles(input: ReorderCliProfilesInput): Promise<CliProfileList> {
+  return call('reorder_cli_profiles', { input })
 }
 
 export function reorderProviders(

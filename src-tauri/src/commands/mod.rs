@@ -233,6 +233,38 @@ env_key = "FIXTURE_VENDOR_TOKEN"
     }
 
     #[tokio::test]
+    async fn reorder_cli_profiles_command_returns_safe_success_and_persists_order() {
+        let (_directory, state) = create_state();
+        for name in ["alpha", "beta"] {
+            fs::write(
+                state.paths.codex_home.join(format!("{name}.config.toml")),
+                "model_provider = \"provider-a\"\n[model_providers.provider-a]\nbase_url = \"https://provider-a.example.test/v1\"\nexperimental_bearer_token = \"test-key-cli-order-not-real\"\n",
+            )
+            .unwrap();
+        }
+        let current = state.cli_profile_service.list().unwrap();
+        let result = cli_profile_commands::reorder_cli_profiles_inner(
+            &state,
+            crate::models::cli_profile::ReorderCliProfilesInput {
+                profile_names: Some(vec!["beta".into(), "alpha".into()]),
+                group_order: Some(vec!["unlinked".into()]),
+                expected_files: current.fingerprints,
+            },
+        )
+        .await;
+
+        assert!(result.success);
+        let data = result.data.unwrap();
+        let names = data
+            .profiles
+            .iter()
+            .map(|profile| profile.name.as_str())
+            .collect::<Vec<_>>();
+        assert_eq!(names, ["beta", "alpha"]);
+        assert_eq!(data.group_order, ["unlinked"]);
+    }
+
+    #[tokio::test]
     async fn update_provider_fast_command_returns_typed_success() {
         let (_directory, state) = create_state();
         let current = state.provider_service.list_providers().unwrap();

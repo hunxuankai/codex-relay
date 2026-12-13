@@ -1,4 +1,4 @@
-import type { ProviderApiKeySummary } from './provider'
+import type { FileSetFingerprint, ProviderApiKeySummary } from './provider'
 
 export type ProfileAuthMode = 'envKey' | 'bearerToken'
 
@@ -49,7 +49,15 @@ export interface CliProfile {
 export interface CliProfileList {
   codexHome: string
   profiles: readonly CliProfile[]
+  groupOrder?: readonly string[]
+  fingerprints?: FileSetFingerprint
   pendingWrite: boolean
+}
+
+export interface ReorderCliProfilesInput {
+  profileNames?: string[]
+  groupOrder?: string[]
+  expectedFiles: FileSetFingerprint
 }
 
 export interface CliProfileGroup {

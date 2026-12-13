@@ -1,6 +1,13 @@
 import { computed, onScopeDispose, readonly, shallowRef } from 'vue'
 import * as relay from '../services/tauri'
-import type { CliProfileList, ProfileAuthMode, ProfileKeyEdit, ProfileKeySaved } from '../types/cliProfile'
+import type {
+  CliProfile,
+  CliProfileList,
+  ProfileAuthMode,
+  ProfileKeyEdit,
+  ProfileKeySaved,
+} from '../types/cliProfile'
+import type { FileSetFingerprint } from '../types/provider'
 
 function messageFor(error: unknown, fallback: string) {
   return error instanceof relay.RelayCommandError ? error.message : fallback
@@ -10,7 +17,7 @@ export function useCliProfiles() {
   const inventory = shallowRef<CliProfileList | null>(null)
   const edit = shallowRef<ProfileKeyEdit | null>(null)
   const loading = shallowRef(false)
-  const action = shallowRef<'prepare' | 'save' | 'open' | null>(null)
+  const action = shallowRef<'prepare' | 'save' | 'open' | 'reorder' | null>(null)
   const readError = shallowRef<string | null>(null)
   const actionError = shallowRef<string | null>(null)
   const success = shallowRef<{ message: string; id: number } | null>(null)
@@ -146,6 +153,94 @@ export function useCliProfiles() {
     }
   }
 
+  async function reorderProfiles(
+    profileNames: readonly string[],
+    expectedFilesOverride?: FileSetFingerprint,
+  ): Promise<boolean> {
+    if (!active || busy.value || readError.value || !inventory.value) return false
+    const previous = inventory.value
+    const expectedFiles = expectedFilesOverride ?? previous.fingerprints
+    if (!expectedFiles) return false
+    const sortable = previous.profiles.filter((profile) => profile.command !== null)
+    const unsortable = previous.profiles.filter((profile) => profile.command === null)
+    const byName = new Map(sortable.map((profile) => [profile.name, profile]))
+    if (profileNames.length !== byName.size || new Set(profileNames).size !== byName.size) {
+      return false
+    }
+    const nextSortable: CliProfile[] = []
+    for (const name of profileNames) {
+      const item = byName.get(name)
+      if (!item) return false
+      nextSortable.push(item)
+    }
+
+    action.value = 'reorder'
+    actionError.value = null
+    success.value = null
+    inventory.value = {
+      ...previous,
+      profiles: [...nextSortable, ...unsortable],
+    }
+    try {
+      const next = await relay.reorderCliProfiles({
+        profileNames: [...profileNames],
+        expectedFiles,
+      })
+      if (active) {
+        inventory.value = next
+        showSuccess('CLI Profiles 顺序已保存。')
+      }
+      return active
+    } catch (error) {
+      if (active) {
+        inventory.value = previous
+        showError(error, 'CLI Profiles 顺序未保存，请刷新后重试。')
+      }
+      return false
+    } finally {
+      if (active) action.value = null
+    }
+  }
+
+  async function reorderGroups(
+    groupOrder: readonly string[],
+    expectedFilesOverride?: FileSetFingerprint,
+  ): Promise<boolean> {
+    if (!active || busy.value || readError.value || !inventory.value) return false
+    const previous = inventory.value
+    const expectedFiles = expectedFilesOverride ?? previous.fingerprints
+    if (!expectedFiles || groupOrder.length < 2 || new Set(groupOrder).size !== groupOrder.length) {
+      return false
+    }
+
+    action.value = 'reorder'
+    actionError.value = null
+    success.value = null
+    inventory.value = {
+      ...previous,
+      groupOrder: [...groupOrder],
+    }
+    try {
+      const next = await relay.reorderCliProfiles({
+        groupOrder: [...groupOrder],
+        expectedFiles,
+      })
+      if (active) {
+        inventory.value = next
+        showSuccess('CLI Profile 分组顺序已保存。')
+      }
+      return active
+    } catch (error) {
+      if (active) {
+        inventory.value = previous
+        showError(error, 'CLI Profile 分组顺序未保存，请刷新后重试。')
+      }
+      return false
+    } finally {
+      if (active) action.value = null
+    }
+  }
+
   return {
     inventory: readonly(inventory),
     edit: readonly(edit),
@@ -165,5 +260,7 @@ export function useCliProfiles() {
     copy,
     openWindowsSettings,
     openProfileFile,
+    reorderProfiles,
+    reorderGroups,
   }
 }

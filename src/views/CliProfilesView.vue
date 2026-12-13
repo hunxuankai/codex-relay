@@ -14,6 +14,7 @@ import { useConnections } from '../composables/useConnections'
 import * as relay from '../services/tauri'
 import type { CliProfile, CliProfileGroup } from '../types/cliProfile'
 import type { CreateCliProfileEntry } from '../types/connection'
+import type { FileSetFingerprint } from '../types/provider'
 
 const props = withDefaults(
   defineProps<{
@@ -51,6 +52,8 @@ const {
   copy,
   openWindowsSettings,
   openProfileFile,
+  reorderProfiles,
+  reorderGroups,
 } = useCliProfiles()
 
 const connections = useConnections()
@@ -64,8 +67,25 @@ const modelSuccess = shallowRef<string | null>(null)
 const searchQuery = shallowRef('')
 const copiedHome = shallowRef(false)
 const localSuccess = shallowRef<{ message: string; id: number } | null>(null)
+const latestFingerprints = shallowRef<FileSetFingerprint | null>(null)
 let localSuccessId = 0
 let copyHomeTimer: ReturnType<typeof setTimeout> | null = null
+
+watch(
+  () => inventory.value?.fingerprints,
+  (fingerprints) => {
+    if (fingerprints) latestFingerprints.value = fingerprints
+  },
+  { immediate: true },
+)
+
+watch(
+  () => connections.catalog.value?.fingerprints,
+  (fingerprints) => {
+    if (fingerprints) latestFingerprints.value = fingerprints
+  },
+  { immediate: true },
+)
 
 const totalBusy = computed(() => busy.value || connections.busy.value)
 const allProfiles = computed(() => inventory.value?.profiles ?? [])
@@ -132,7 +152,25 @@ const profileGroups = computed<CliProfileGroup[]>(() => {
   if (unlinkedProfiles.length) {
     groups.push({ id: 'unlinked', name: '未关联连接档案', kind: 'unlinked', profiles: unlinkedProfiles })
   }
-  return groups
+  const savedGroupOrder = inventory.value?.groupOrder ?? []
+  if (!savedGroupOrder.length || groups.length < 2) return groups
+
+  const byId = new Map(groups.map((group) => [group.id, group]))
+  const ordered: CliProfileGroup[] = []
+  const seen = new Set<string>()
+  for (const groupId of savedGroupOrder) {
+    const group = byId.get(groupId)
+    if (group && !seen.has(groupId)) {
+      seen.add(groupId)
+      ordered.push(group)
+    }
+  }
+  for (const group of groups) {
+    if (!seen.has(group.id)) {
+      ordered.push(group)
+    }
+  }
+  return ordered
 })
 
 const modelDialogProfile = computed(() =>
@@ -344,6 +382,34 @@ function refreshAll() {
   void connections.refresh()
 }
 
+async function handleReorderProfiles(_groupId: string, orderedGroupNames: string[]) {
+  if (totalBusy.value || readError.value || normalizedQuery.value) return
+  const allSortableNames = allProfiles.value
+    .filter((profile) => profile.command !== null)
+    .map((profile) => profile.name)
+  const groupSet = new Set(orderedGroupNames)
+  if (groupSet.size !== orderedGroupNames.length) return
+  let replacementIndex = 0
+  const nextAllNames = allSortableNames.map((name) =>
+    groupSet.has(name) ? (orderedGroupNames[replacementIndex++] ?? name) : name,
+  )
+  if (replacementIndex !== orderedGroupNames.length) return
+  const saved = await reorderProfiles(
+    nextAllNames,
+    latestFingerprints.value ?? connections.catalog.value?.fingerprints,
+  )
+  if (saved) void connections.refresh()
+}
+
+async function handleReorderGroups(orderedGroupIds: string[]) {
+  if (totalBusy.value || readError.value || normalizedQuery.value) return
+  const saved = await reorderGroups(
+    orderedGroupIds,
+    latestFingerprints.value ?? connections.catalog.value?.fingerprints,
+  )
+  if (saved) void connections.refresh()
+}
+
 watch(
   () => props.initialCreateConnectionId,
   (connectionId) => {
@@ -451,11 +517,15 @@ onMounted(refreshAll)
         :focus-profile-name="focusProfileName"
         :model-options-ready="Boolean(connections.catalog.value)"
         :edit-blocked="totalBusy || Boolean(readError)"
+        :reorder-disabled="totalBusy || Boolean(readError) || Boolean(normalizedQuery)"
+        :filtering="Boolean(normalizedQuery)"
         @copy="copy"
         @edit="prepare"
         @open-file="openProfileFile"
         @delete="requestDelete"
         @model="openModelDialog"
+        @reorder-profiles="(groupId, names) => void handleReorderProfiles(groupId, names)"
+        @reorder-groups="(groupIds) => void handleReorderGroups(groupIds)"
       >
         <template #connection="{ profile }">
           <ConnectionBindingPanel

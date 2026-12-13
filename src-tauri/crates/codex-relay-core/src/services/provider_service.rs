@@ -1126,6 +1126,10 @@ impl ProviderService {
         new_preferences
             .provider_order
             .retain(|id| id != &provider_id);
+        let group_id = format!("connection:{provider_id}");
+        new_preferences
+            .cli_profile_group_order
+            .retain(|id| id != &group_id);
         new_preferences.connections.profiles.remove(&provider_id);
         new_preferences
             .connections

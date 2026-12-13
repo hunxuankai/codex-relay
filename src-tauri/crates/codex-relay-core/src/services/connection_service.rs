@@ -1150,6 +1150,11 @@ impl ConnectionService {
                 )
             },
         );
+        let had_order = before
+            .preferences
+            .cli_profile_order
+            .iter()
+            .any(|name| name == profile_name);
         if original.is_none() && !had_binding && !had_group {
             return Err(AppError::new(
                 "CLI_PROFILE_NOT_FOUND",
@@ -1159,6 +1164,9 @@ impl ConnectionService {
         }
 
         let mut next = before.clone();
+        next.preferences
+            .cli_profile_order
+            .retain(|name| name != profile_name);
         next.preferences
             .connections
             .cli_bindings
@@ -1177,31 +1185,32 @@ impl ConnectionService {
                 )
             });
 
-        let changes = if had_binding || had_group || original.is_some() || had_profile_options {
-            for id in next.preferences.connections.global_bindings.keys() {
-                next.secrets.providers.remove(id);
-                if let Some(private) = next.preferences.providers.get_mut(id) {
-                    private.base_urls.clear();
+        let changes =
+            if had_binding || had_group || original.is_some() || had_profile_options || had_order {
+                for id in next.preferences.connections.global_bindings.keys() {
+                    next.secrets.providers.remove(id);
+                    if let Some(private) = next.preferences.providers.get_mut(id) {
+                        private.base_urls.clear();
+                    }
                 }
-            }
-            super::transaction_service::FileChanges {
-                config: super::transaction_service::FileChange::Unchanged,
-                auth: super::transaction_service::FileChange::Unchanged,
-                providers: super::transaction_service::FileChange::Write(
-                    super::provider_secret_service::serialize_store(&next.secrets)?,
-                ),
-                preferences: super::transaction_service::FileChange::Write(
-                    super::provider_preference_service::serialize_store(&next.preferences)?,
-                ),
-            }
-        } else {
-            super::transaction_service::FileChanges {
-                config: super::transaction_service::FileChange::Unchanged,
-                auth: super::transaction_service::FileChange::Unchanged,
-                providers: super::transaction_service::FileChange::Unchanged,
-                preferences: super::transaction_service::FileChange::Unchanged,
-            }
-        };
+                super::transaction_service::FileChanges {
+                    config: super::transaction_service::FileChange::Unchanged,
+                    auth: super::transaction_service::FileChange::Unchanged,
+                    providers: super::transaction_service::FileChange::Write(
+                        super::provider_secret_service::serialize_store(&next.secrets)?,
+                    ),
+                    preferences: super::transaction_service::FileChange::Write(
+                        super::provider_preference_service::serialize_store(&next.preferences)?,
+                    ),
+                }
+            } else {
+                super::transaction_service::FileChanges {
+                    config: super::transaction_service::FileChange::Unchanged,
+                    auth: super::transaction_service::FileChange::Unchanged,
+                    providers: super::transaction_service::FileChange::Unchanged,
+                    preferences: super::transaction_service::FileChange::Unchanged,
+                }
+            };
 
         let profiles = if original.is_some() {
             vec![super::transaction_service::coordinated::ProfileFileChange {
@@ -1283,6 +1292,10 @@ impl ConnectionService {
         next.preferences
             .connections
             .remove_connection_models(connection_id);
+        let group_id = format!("connection:{connection_id}");
+        next.preferences
+            .cli_profile_group_order
+            .retain(|id| id != &group_id);
         next.secrets.connection_keys.remove(connection_id);
         self.commit(&before, next, expected, &[], None).await
     }

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { nextTick, onBeforeUnmount, shallowRef, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, shallowRef, watch } from 'vue'
 import { ElButton, ElCard, ElTag } from 'element-plus'
 import type {
   CliProfile,
@@ -11,12 +11,21 @@ import type {
 } from '../types/cliProfile'
 import AppIcon from './AppIcon.vue'
 
-const props = defineProps<{
-  groups: readonly CliProfileGroup[]
-  editBlocked: boolean
-  modelOptionsReady: boolean
-  focusProfileName?: string | null
-}>()
+const props = withDefaults(
+  defineProps<{
+    groups: readonly CliProfileGroup[]
+    editBlocked: boolean
+    reorderDisabled?: boolean
+    filtering?: boolean
+    modelOptionsReady: boolean
+    focusProfileName?: string | null
+  }>(),
+  {
+    reorderDisabled: false,
+    filtering: false,
+    focusProfileName: null,
+  },
+)
 
 const listRoot = shallowRef<HTMLElement | null>(null)
 let locationSequence = 0
@@ -41,10 +50,205 @@ const emit = defineEmits<{
   openFile: [name: string]
   delete: [name: string]
   model: [profile: CliProfile]
+  reorderProfiles: [groupId: string, profileNames: string[]]
+  reorderGroups: [groupIds: string[]]
 }>()
 
 const copiedKey = shallowRef<string | null>(null)
 let copyTimer: ReturnType<typeof setTimeout> | null = null
+
+const draggedGroupId = shallowRef<string | null>(null)
+const dropTargetGroupId = shallowRef<string | null>(null)
+const draggedProfile = shallowRef<{ groupId: string; name: string } | null>(null)
+const dropTargetProfile = shallowRef<{ groupId: string; name: string } | null>(null)
+const reorderAnnouncement = shallowRef('')
+
+const reorderBlocked = computed(() => props.editBlocked || props.reorderDisabled)
+const canReorderGroups = computed(
+  () =>
+    props.groups.length > 1
+    && props.groups.every((group) => group.id !== 'associations-unavailable'),
+)
+const hasReorderableContent = computed(
+  () =>
+    canReorderGroups.value
+    || props.groups.some((group) => sortableProfileNames(group).length > 1),
+)
+
+function sortableProfileNames(group: CliProfileGroup): string[] {
+  return group.profiles
+    .filter((profile) => profile.command !== null)
+    .map((profile) => profile.name)
+}
+
+function reorderHandleTitle(label: string): string {
+  if (props.filtering) return '清空筛选后可拖动或使用上下方向键调整顺序'
+  if (props.editBlocked || props.reorderDisabled) return '当前有操作进行中或扫描出错，暂时无法调整顺序'
+  return `拖动或使用上下方向键调整${label}顺序`
+}
+
+function resetDrag() {
+  draggedGroupId.value = null
+  dropTargetGroupId.value = null
+  draggedProfile.value = null
+  dropTargetProfile.value = null
+}
+
+function startGroupDrag(event: DragEvent, groupId: string) {
+  if (reorderBlocked.value || !canReorderGroups.value) {
+    event.preventDefault()
+    return
+  }
+  draggedProfile.value = null
+  dropTargetProfile.value = null
+  draggedGroupId.value = groupId
+  dropTargetGroupId.value = groupId
+  if (event.dataTransfer) {
+    event.dataTransfer.effectAllowed = 'move'
+    event.dataTransfer.setData('text/plain', groupId)
+  }
+}
+
+function allowGroupDrop(event: DragEvent, groupId: string) {
+  if (reorderBlocked.value || !draggedGroupId.value) return
+  event.preventDefault()
+  dropTargetGroupId.value = groupId
+  if (event.dataTransfer) event.dataTransfer.dropEffect = 'move'
+}
+
+function emitMovedGroupOrder(sourceGroupId: string, targetIndex: number) {
+  const groupIds = props.groups.map((group) => group.id)
+  const sourceIndex = groupIds.indexOf(sourceGroupId)
+  if (
+    sourceIndex < 0 ||
+    targetIndex < 0 ||
+    targetIndex >= groupIds.length ||
+    sourceIndex === targetIndex
+  ) {
+    resetDrag()
+    return
+  }
+  const movedGroup = props.groups[sourceIndex]
+  const [movedGroupId] = groupIds.splice(sourceIndex, 1)
+  if (!movedGroupId) {
+    resetDrag()
+    return
+  }
+  groupIds.splice(targetIndex, 0, movedGroupId)
+  resetDrag()
+  reorderAnnouncement.value = `已将分组「${movedGroup?.name ?? movedGroupId}」移动到第 ${targetIndex + 1} 位`
+  emit('reorderGroups', groupIds)
+}
+
+function dropGroup(event: DragEvent, targetGroupId: string) {
+  if (reorderBlocked.value || !draggedGroupId.value) {
+    if (draggedGroupId.value) resetDrag()
+    return
+  }
+  event.preventDefault()
+  const sourceGroupId = draggedGroupId.value
+  const targetIndex = props.groups.findIndex((group) => group.id === targetGroupId)
+  if (targetIndex < 0) {
+    resetDrag()
+    return
+  }
+  emitMovedGroupOrder(sourceGroupId, targetIndex)
+}
+
+function moveGroupBy(groupId: string, offset: -1 | 1) {
+  if (reorderBlocked.value || !canReorderGroups.value) return
+  const sourceIndex = props.groups.findIndex((group) => group.id === groupId)
+  emitMovedGroupOrder(groupId, sourceIndex + offset)
+}
+
+function startProfileDrag(event: DragEvent, groupId: string, profileName: string) {
+  const group = props.groups.find((item) => item.id === groupId)
+  if (reorderBlocked.value || !group || sortableProfileNames(group).length < 2) {
+    event.preventDefault()
+    return
+  }
+  event.stopPropagation()
+  draggedGroupId.value = null
+  dropTargetGroupId.value = null
+  draggedProfile.value = { groupId, name: profileName }
+  dropTargetProfile.value = { groupId, name: profileName }
+  if (event.dataTransfer) {
+    event.dataTransfer.effectAllowed = 'move'
+    event.dataTransfer.setData('text/plain', profileName)
+  }
+}
+
+function allowProfileDrop(event: DragEvent, groupId: string, profile: CliProfile) {
+  if (
+    reorderBlocked.value
+    || !draggedProfile.value
+    || draggedProfile.value.groupId !== groupId
+    || !profile.command
+  ) {
+    return
+  }
+  event.preventDefault()
+  event.stopPropagation()
+  dropTargetProfile.value = { groupId, name: profile.name }
+  if (event.dataTransfer) event.dataTransfer.dropEffect = 'move'
+}
+
+function emitMovedProfileOrder(groupId: string, sourceName: string, targetIndex: number) {
+  const group = props.groups.find((item) => item.id === groupId)
+  if (!group) {
+    resetDrag()
+    return
+  }
+  const names = sortableProfileNames(group)
+  const sourceIndex = names.indexOf(sourceName)
+  if (
+    sourceIndex < 0 ||
+    targetIndex < 0 ||
+    targetIndex >= names.length ||
+    sourceIndex === targetIndex
+  ) {
+    resetDrag()
+    return
+  }
+  const [movedName] = names.splice(sourceIndex, 1)
+  if (!movedName) {
+    resetDrag()
+    return
+  }
+  names.splice(targetIndex, 0, movedName)
+  resetDrag()
+  reorderAnnouncement.value = `已将「${movedName}」移动到第 ${targetIndex + 1} 位`
+  emit('reorderProfiles', groupId, names)
+}
+
+function dropProfile(event: DragEvent, groupId: string, profile: CliProfile) {
+  if (!draggedProfile.value || draggedProfile.value.groupId !== groupId) return
+  event.preventDefault()
+  event.stopPropagation()
+  if (reorderBlocked.value || !profile.command) {
+    resetDrag()
+    return
+  }
+  const group = props.groups.find((item) => item.id === groupId)
+  if (!group) {
+    resetDrag()
+    return
+  }
+  const targetIndex = sortableProfileNames(group).indexOf(profile.name)
+  if (targetIndex < 0) {
+    resetDrag()
+    return
+  }
+  emitMovedProfileOrder(groupId, draggedProfile.value.name, targetIndex)
+}
+
+function moveProfileBy(groupId: string, profileName: string, offset: -1 | 1) {
+  if (reorderBlocked.value) return
+  const group = props.groups.find((item) => item.id === groupId)
+  if (!group) return
+  const sourceIndex = sortableProfileNames(group).indexOf(profileName)
+  emitMovedProfileOrder(groupId, profileName, sourceIndex + offset)
+}
 
 function handleCopy(text: string, kind: 'command' | 'variable', key: string) {
   emit('copy', text, kind)
@@ -83,41 +287,103 @@ const restrictionText: Record<KeyRestriction, string> = {
 </script>
 
 <template>
-  <ul ref="listRoot" class="profile-groups" aria-label="CLI Profile 分组列表">
-    <li v-for="group in groups" :key="group.id" class="profile-group-item">
-      <ElCard
-        class="profile-group-card"
-        shadow="never"
-        :aria-label="`连接档案分组：${group.name}`"
-      >
-        <header class="profile-group-header">
-          <div class="group-title-wrap">
-            <AppIcon :name="group.kind === 'connection' ? 'connections' : 'terminal'" :size="15" />
-            <h2>{{ group.name }}</h2>
-          </div>
-          <ElTag disable-transitions :type="group.kind === 'unavailable' ? 'warning' : 'info'" effect="plain" size="small" round>
-            {{ group.profiles.length }} 个入口
-          </ElTag>
-        </header>
+  <div ref="listRoot" class="profile-groups-wrap">
+    <p v-if="hasReorderableContent" class="reorder-hint">
+      {{ filtering ? '清空筛选后可拖动左侧手柄或聚焦后按 ↑/↓ 调整顺序' : '拖动左侧手柄或聚焦后按 ↑/↓ 调整分组或组内 Profile 顺序' }}
+    </p>
+    <span class="sr-only" role="status" aria-live="polite">{{ reorderAnnouncement }}</span>
 
-        <ul class="profile-list" :aria-label="`${group.name} 下的 CLI Profiles`">
-          <li
-            v-for="(profile, index) in group.profiles"
-            :key="profile.command ?? `${profile.name}:${index}`"
-          >
-            <article
-              class="profile-card"
+    <ul class="profile-groups" aria-label="CLI Profile 分组列表">
+      <li
+        v-for="group in groups"
+        :key="group.id"
+        :data-group-id="group.id"
+        class="profile-group-item"
+        :class="{
+          'reorder-item-dragging': draggedGroupId === group.id,
+          'reorder-group-drop-target': dropTargetGroupId === group.id && draggedGroupId !== group.id,
+        }"
+        @dragover="allowGroupDrop($event, group.id)"
+        @drop="dropGroup($event, group.id)"
+      >
+        <ElCard
+          class="profile-group-card"
+          shadow="never"
+          :aria-label="`连接档案分组：${group.name}`"
+        >
+          <header class="profile-group-header">
+            <div class="group-title-wrap">
+              <ElButton
+                v-if="canReorderGroups"
+                class="reorder-drag-handle"
+                text
+                size="small"
+                native-type="button"
+                :aria-label="`拖动分组 ${group.name} 排序`"
+                :title="reorderHandleTitle(`分组「${group.name}」`)"
+                :disabled="reorderBlocked"
+                :draggable="!reorderBlocked"
+                @dragstart="startGroupDrag($event, group.id)"
+                @dragend="resetDrag"
+                @keydown.up.prevent="moveGroupBy(group.id, -1)"
+                @keydown.down.prevent="moveGroupBy(group.id, 1)"
+                @click.prevent
+              >
+                <span class="drag-glyph" aria-hidden="true">⠿</span>
+              </ElButton>
+              <AppIcon :name="group.kind === 'connection' ? 'connections' : 'terminal'" :size="15" />
+              <h2>{{ group.name }}</h2>
+            </div>
+            <ElTag disable-transitions :type="group.kind === 'unavailable' ? 'warning' : 'info'" effect="plain" size="small" round>
+              {{ group.profiles.length }} 个入口
+            </ElTag>
+          </header>
+
+          <ul class="profile-list" :aria-label="`${group.name} 下的 CLI Profiles`">
+            <li
+              v-for="(profile, index) in group.profiles"
+              :key="profile.command ?? `${profile.name}:${index}`"
               :class="{
-                'profile-card--located': profile.name === focusProfileName,
-                'profile-card--problem': Boolean(profile.problem),
+                'reorder-item-dragging': draggedProfile?.groupId === group.id && draggedProfile.name === profile.name,
+                'reorder-profile-drop-target':
+                  dropTargetProfile?.groupId === group.id
+                  && dropTargetProfile.name === profile.name
+                  && draggedProfile?.name !== profile.name,
               }"
-              :data-profile-name="profile.name"
-              tabindex="-1"
-              :aria-label="`CLI Profile ${profile.name || '未命名 Profile'}`"
+              @dragover="allowProfileDrop($event, group.id, profile)"
+              @drop="dropProfile($event, group.id, profile)"
             >
-              <header class="profile-card-header">
-                <div class="profile-identity">
-                  <h2>{{ profile.name || '未命名 Profile' }}</h2>
+              <article
+                class="profile-card"
+                :class="{
+                  'profile-card--located': profile.name === focusProfileName,
+                  'profile-card--problem': Boolean(profile.problem),
+                }"
+                :data-profile-name="profile.name"
+                tabindex="-1"
+                :aria-label="`CLI Profile ${profile.name || '未命名 Profile'}`"
+              >
+                <header class="profile-card-header">
+                  <div class="profile-identity">
+                    <ElButton
+                      v-if="profile.command && sortableProfileNames(group).length > 1"
+                      class="reorder-drag-handle"
+                      text
+                      size="small"
+                      native-type="button"
+                      :aria-label="`拖动 ${profile.name} 排序`"
+                      :title="reorderHandleTitle(`「${profile.name}」`)"
+                      :disabled="reorderBlocked"
+                      :draggable="!reorderBlocked"
+                      @dragstart="startProfileDrag($event, group.id, profile.name)"
+                      @dragend="resetDrag"
+                      @keydown.up.prevent="moveProfileBy(group.id, profile.name, -1)"
+                      @keydown.down.prevent="moveProfileBy(group.id, profile.name, 1)"
+                      @click.prevent
+                    >
+                      <span class="drag-glyph" aria-hidden="true">⠿</span>
+                    </ElButton>
+                    <h2>{{ profile.name || '未命名 Profile' }}</h2>
                   <ElTag v-if="profile.inheritsDefault" disable-transitions type="info" effect="plain" size="small">继承默认配置</ElTag>
                   <ElTag v-if="profile.problem" disable-transitions type="danger" effect="plain" size="small">配置异常</ElTag>
                 </div>
@@ -293,9 +559,59 @@ const restrictionText: Record<KeyRestriction, string> = {
       </ElCard>
     </li>
   </ul>
+  </div>
 </template>
 
 <style scoped>
+.profile-groups-wrap {
+  display: grid;
+  gap: 0.55rem;
+  min-width: 0;
+}
+
+.reorder-hint {
+  margin: 0;
+  font-size: 0.76rem;
+  color: var(--text-tertiary);
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.reorder-drag-handle {
+  flex: 0 0 36px;
+  width: 36px;
+  padding-inline: 0;
+  cursor: grab;
+  font-size: 1rem;
+}
+
+.drag-glyph {
+  color: var(--text-tertiary);
+}
+
+.reorder-drag-handle:active {
+  cursor: grabbing;
+}
+
+.reorder-item-dragging {
+  opacity: 0.52;
+}
+
+.reorder-group-drop-target .profile-group-card,
+.reorder-profile-drop-target .profile-card {
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 44%, transparent);
+}
+
 .profile-groups {
   display: grid;
   gap: 0.85rem;

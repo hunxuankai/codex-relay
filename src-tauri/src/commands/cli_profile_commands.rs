@@ -3,7 +3,7 @@ use crate::commands::command_result;
 use crate::error::CommandResult;
 use crate::models::cli_profile::{
     ApplyProfileProviderKeyInput, CliProfileList, ProfileAuthMode, ProfileKeyEdit, ProfileKeySaved,
-    SaveProfileKeyInput,
+    ReorderCliProfilesInput, SaveProfileKeyInput,
 };
 use tauri::ipc::InvokeError;
 
@@ -92,4 +92,30 @@ pub fn open_cli_profile_file(
     profile_name: String,
 ) -> CommandResult<()> {
     open_cli_profile_file_inner(&state, profile_name)
+}
+
+pub(crate) async fn reorder_cli_profiles_inner(
+    state: &AppState,
+    input: ReorderCliProfilesInput,
+) -> CommandResult<CliProfileList> {
+    let application_write = match state.begin_application_write() {
+        Ok(application_write) => application_write,
+        Err(error) => return CommandResult::failure(&error),
+    };
+    let result = command_result(state.cli_profile_service.reorder(input).await);
+    application_write.finish(result.success);
+    result
+}
+
+#[tauri::command]
+pub async fn reorder_cli_profiles(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, AppState>,
+    input: ReorderCliProfilesInput,
+) -> Result<CommandResult<CliProfileList>, InvokeError> {
+    let result = reorder_cli_profiles_inner(&state, input).await;
+    if result.success {
+        crate::tray::after_provider_mutation(&app, "CLI Profiles 顺序已保存。", false);
+    }
+    Ok(result)
 }

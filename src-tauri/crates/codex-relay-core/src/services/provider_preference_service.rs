@@ -204,6 +204,18 @@ pub struct ProviderPreferenceStore {
     pub provider_order: Vec<String>,
     #[serde(
         default,
+        rename = "cliProfileOrder",
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub cli_profile_order: Vec<String>,
+    #[serde(
+        default,
+        rename = "cliProfileGroupOrder",
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub cli_profile_group_order: Vec<String>,
+    #[serde(
+        default,
         rename = "connections",
         skip_serializing_if = "crate::models::connection::ConnectionCatalog::is_empty"
     )]
@@ -276,6 +288,8 @@ impl Default for ProviderPreferenceStore {
             version: PROVIDER_PREFERENCE_VERSION,
             providers: BTreeMap::new(),
             provider_order: Vec::new(),
+            cli_profile_order: Vec::new(),
+            cli_profile_group_order: Vec::new(),
             connections: Default::default(),
         }
     }
@@ -613,6 +627,8 @@ fn parse_legacy_store(bytes: &[u8]) -> Result<LoadedProviderPreferenceStore, App
             version: PROVIDER_PREFERENCE_VERSION,
             providers,
             provider_order: Vec::new(),
+            cli_profile_order: Vec::new(),
+            cli_profile_group_order: Vec::new(),
             connections: Default::default(),
         },
         needs_upgrade: true,
@@ -653,6 +669,8 @@ fn parse_v2_store(bytes: &[u8]) -> Result<LoadedProviderPreferenceStore, AppErro
             })
             .collect(),
         provider_order: legacy.provider_order,
+        cli_profile_order: Vec::new(),
+        cli_profile_group_order: Vec::new(),
         connections: Default::default(),
     };
 
@@ -683,6 +701,8 @@ fn parse_v3_store(bytes: &[u8]) -> Result<LoadedProviderPreferenceStore, AppErro
             version: PROVIDER_PREFERENCE_VERSION,
             providers: legacy.providers,
             provider_order: legacy.provider_order,
+            cli_profile_order: Vec::new(),
+            cli_profile_group_order: Vec::new(),
             connections: Default::default(),
         })?,
         needs_upgrade: true,
@@ -731,7 +751,40 @@ fn normalize_store(
             ));
         }
     }
+    let mut cli_profile_names = BTreeSet::new();
+    for profile_name in &store.cli_profile_order {
+        if !super::cli_profile_catalog::valid_profile_name(profile_name)
+            || !cli_profile_names.insert(profile_name.to_ascii_lowercase())
+        {
+            return Err(AppError::new(
+                "INVALID_PROVIDER_PREFERENCES",
+                "provider-preferences.json 的 CLI Profile 排序包含无效或重复名称。",
+                "cli profile order contains invalid or duplicate names",
+            ));
+        }
+    }
+    let mut cli_group_ids = BTreeSet::new();
+    for group_id in &store.cli_profile_group_order {
+        if !valid_cli_profile_group_id(group_id) || !cli_group_ids.insert(group_id) {
+            return Err(AppError::new(
+                "INVALID_PROVIDER_PREFERENCES",
+                "provider-preferences.json 的 CLI Profile 分组排序包含无效或重复标识。",
+                "cli profile group order contains invalid or duplicate group ids",
+            ));
+        }
+    }
     Ok(store)
+}
+
+pub(crate) fn valid_cli_profile_group_id(group_id: &str) -> bool {
+    if matches!(group_id, "unlinked" | "unavailable") {
+        return true;
+    }
+    group_id
+        .strip_prefix("connection:")
+        .is_some_and(|connection_id| {
+            validate_provider_id(connection_id).is_ok_and(|normalized| normalized == connection_id)
+        })
 }
 
 fn normalize_model_options(
@@ -1224,6 +1277,53 @@ mod tests {
                 error.code(),
                 "INVALID_PROVIDER_PREFERENCES" | "INVALID_PROVIDER_ID"
             ));
+        }
+    }
+
+    #[test]
+    fn cli_profile_orders_are_optional_round_trip_and_reject_invalid_entries() {
+        let store = ProviderPreferenceStore {
+            cli_profile_order: vec!["work-b".into(), "work-a".into()],
+            cli_profile_group_order: vec![
+                "unlinked".into(),
+                "connection:provider-a".into(),
+                "unavailable".into(),
+            ],
+            ..Default::default()
+        };
+        let bytes = serialize_store(&store).unwrap();
+        let reparsed = parse_store(&bytes).unwrap();
+        assert_eq!(reparsed.store.cli_profile_order, ["work-b", "work-a"]);
+        assert_eq!(
+            reparsed.store.cli_profile_group_order,
+            ["unlinked", "connection:provider-a", "unavailable"]
+        );
+        let text = String::from_utf8(bytes).unwrap();
+        assert!(text.contains("\"cliProfileOrder\""));
+        assert!(text.contains("\"cliProfileGroupOrder\""));
+
+        for bad_profiles in [
+            r#"["work", "work"]"#,
+            r#"["work", "Work"]"#,
+            r#"["bad name"]"#,
+            r#"["../escape"]"#,
+        ] {
+            let source =
+                format!(r#"{{"version":7,"providers":{{}},"cliProfileOrder":{bad_profiles}}}"#);
+            let error = parse_store(source.as_bytes()).unwrap_err();
+            assert_eq!(error.code(), "INVALID_PROVIDER_PREFERENCES");
+        }
+
+        for bad_groups in [
+            r#"["unlinked", "unlinked"]"#,
+            r#"["connection:"]"#,
+            r#"["connection:Upper"]"#,
+            r#"["unknown-group"]"#,
+        ] {
+            let source =
+                format!(r#"{{"version":7,"providers":{{}},"cliProfileGroupOrder":{bad_groups}}}"#);
+            let error = parse_store(source.as_bytes()).unwrap_err();
+            assert_eq!(error.code(), "INVALID_PROVIDER_PREFERENCES");
         }
     }
 

@@ -2255,3 +2255,91 @@ async fn apply_cli_profile_model_preserves_legacy_provider_key_projection() {
             .contains("model = \"gpt-6.2-astra\"")
     );
 }
+
+#[tokio::test]
+async fn deleting_cli_profile_and_connection_cleans_saved_cli_profile_orders() {
+    let (_root, service, _environment, profile) = restore_fixture().await;
+    let paths = service.providers.paths().clone();
+    let cli_service = service.providers.cli_profile_service();
+
+    // 创建两个 CLI Profile，分别保存 Profile 顺序与分组顺序
+    let created = service
+        .create_cli_profiles(CreateCliProfilesInput {
+            connection_id: profile.id.clone(),
+            base_url_id: profile.base_urls[0].id.clone(),
+            entries: vec![
+                CreateCliProfileEntry {
+                    profile_name: "slot-a".into(),
+                    api_key_id: profile.api_keys[0].id.clone(),
+                    auth_mode: Some(ProfileAuthMode::BearerToken),
+                    model: None,
+                    overwrite_existing: false,
+                },
+                CreateCliProfileEntry {
+                    profile_name: "slot-b".into(),
+                    api_key_id: profile.api_keys[0].id.clone(),
+                    auth_mode: Some(ProfileAuthMode::BearerToken),
+                    model: None,
+                    overwrite_existing: false,
+                },
+            ],
+            expected_files: service.list().unwrap().fingerprints,
+        })
+        .await
+        .unwrap();
+    let _ = created;
+    fs::write(
+        paths.codex_home.join("solo.config.toml"),
+        "model_provider = \"vendor\"\n[model_providers.vendor]\nbase_url = \"https://vendor.example.test/v1\"\nexperimental_bearer_token = \"test-key-solo-not-real\"\n",
+    )
+    .unwrap();
+
+    let listed = cli_service.list().unwrap();
+    let group_id = format!("connection:{}", profile.id);
+    cli_service
+        .reorder(crate::models::cli_profile::ReorderCliProfilesInput {
+            profile_names: Some(vec![
+                "slot-b".into(),
+                "slot-a".into(),
+                "solo".into(),
+                "one".into(),
+            ]),
+            group_order: Some(vec!["unlinked".into(), group_id.clone()]),
+            expected_files: listed.fingerprints,
+        })
+        .await
+        .unwrap();
+
+    // 删除 slot-a 与 slot-b 后 cli_profile_order 自动清理
+    service
+        .delete_cli_profile("slot-a", service.list().unwrap().fingerprints)
+        .await
+        .unwrap();
+    service
+        .delete_cli_profile("slot-b", service.list().unwrap().fingerprints)
+        .await
+        .unwrap();
+    let prefs_after_cli_delete =
+        crate::services::provider_preference_service::ProviderPreferenceService::new(
+            paths.provider_preferences_file.clone(),
+        )
+        .load()
+        .unwrap();
+    assert_eq!(prefs_after_cli_delete.cli_profile_order, ["solo", "one"]);
+
+    // 删除连接档案后 cli_profile_group_order 中对应 connection:<id> 自动清理
+    service
+        .delete(&profile.id, service.list().unwrap().fingerprints)
+        .await
+        .unwrap();
+    let prefs_after_conn_delete =
+        crate::services::provider_preference_service::ProviderPreferenceService::new(
+            paths.provider_preferences_file.clone(),
+        )
+        .load()
+        .unwrap();
+    assert_eq!(
+        prefs_after_conn_delete.cli_profile_group_order,
+        ["unlinked"]
+    );
+}

@@ -1,3 +1,4 @@
+use crate::infrastructure::file_fingerprint::FileSetFingerprint;
 use crate::models::provider::ProviderApiKeySummary;
 use serde::{Deserialize, Serialize};
 
@@ -83,7 +84,19 @@ pub struct CliProfile {
 pub struct CliProfileList {
     pub codex_home: String,
     pub profiles: Vec<CliProfile>,
+    pub group_order: Vec<String>,
+    pub fingerprints: FileSetFingerprint,
     pub pending_write: bool,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ReorderCliProfilesInput {
+    #[serde(default)]
+    pub profile_names: Option<Vec<String>>,
+    #[serde(default)]
+    pub group_order: Option<Vec<String>>,
+    pub expected_files: FileSetFingerprint,
 }
 
 #[derive(Clone, Debug, Serialize)]

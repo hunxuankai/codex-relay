@@ -6,19 +6,22 @@ use crate::infrastructure::user_environment::{
 };
 use crate::models::cli_profile::{
     ApplyProfileProviderKeyInput, CliProfile, CliProfileList, KeyRestriction, ProfileAuthMode,
-    ProfileKeyEdit, ProfileKeySaved, ProfileKeyStatus, ProfileModelSource, SaveProfileKeyInput,
-    VariablePresence,
+    ProfileKeyEdit, ProfileKeySaved, ProfileKeyStatus, ProfileModelSource, ReorderCliProfilesInput,
+    SaveProfileKeyInput, VariablePresence,
 };
 use crate::models::provider::ProviderApiKeySummary;
 use crate::services::cli_profile_catalog::{CliProfileCatalog, ProfileConfig};
-use crate::services::provider_preference_service::ProviderPreferenceService;
+use crate::services::provider_preference_service::{
+    ProviderPreferenceService, ProviderPreferenceStore, serialize_store as serialize_preferences,
+    valid_cli_profile_group_id,
+};
 use crate::services::provider_secret_service::{
     NamedApiKey, ProviderSecretService, ProviderSecretStore,
 };
 use crate::services::transaction_service::{TransactionService, profile_key_conflict};
 use sha2::{Digest, Sha256};
 use std::cell::OnceCell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use uuid::Uuid;
@@ -527,10 +530,12 @@ impl CliProfileService {
         let catalog = CliProfileCatalog::read(&self.paths)?;
         let preferences =
             ProviderPreferenceService::new(self.paths.provider_preferences_file.clone()).load()?;
+        let fingerprints = crate::services::connection_state::fingerprints(&self.paths)?;
         let provider_secrets = OnceCell::new();
-        let profiles = catalog
-            .profiles
-            .iter()
+        let ordered_profiles =
+            ordered_cli_profiles(&preferences.cli_profile_order, &catalog.profiles);
+        let profiles = ordered_profiles
+            .into_iter()
             .map(|profile| {
                 let binding = preferences.connections.cli_bindings.get(&profile.name);
                 let user_value = profile
@@ -588,8 +593,105 @@ impl CliProfileService {
         Ok(CliProfileList {
             codex_home: redact(&self.paths.codex_home.display().to_string()),
             profiles,
+            group_order: preferences.cli_profile_group_order,
+            fingerprints,
             pending_write: self.transactions.profile_key_recovery_pending(),
         })
+    }
+
+    pub async fn reorder(
+        &self,
+        input: ReorderCliProfilesInput,
+    ) -> Result<CliProfileList, AppError> {
+        if input.profile_names.is_none() && input.group_order.is_none() {
+            return Err(invalid_cli_profile_order());
+        }
+        let catalog = CliProfileCatalog::read(&self.paths)?;
+        // 仅从磁盘读取原始偏好，不将内存补全的旧 Provider 连接投影写回磁盘。
+        let mut preferences =
+            ProviderPreferenceService::new(self.paths.provider_preferences_file.clone()).load()?;
+        let next_profile_order = match input.profile_names {
+            Some(requested) => Some(validate_cli_profile_order(&requested, &catalog.profiles)?),
+            None => None,
+        };
+        let next_group_order = match input.group_order {
+            Some(requested) => Some(validate_cli_profile_group_order(
+                &requested,
+                &catalog.profiles,
+                &preferences,
+            )?),
+            None => None,
+        };
+        if let Some(order) = &next_profile_order {
+            preferences.cli_profile_order = order.clone();
+        }
+        if let Some(order) = &next_group_order {
+            preferences.cli_profile_group_order = order.clone();
+        }
+        let expected_profile_order = preferences.cli_profile_order.clone();
+        let expected_group_order = preferences.cli_profile_group_order.clone();
+        let bytes = serialize_preferences(&preferences)?;
+
+        let preflight_paths = self.paths.clone();
+        let preflight_profile_order = next_profile_order.clone();
+        let preflight_group_order = next_group_order.clone();
+        self.transactions
+            .execute_coordinated_with_preflight(
+                crate::services::transaction_service::coordinated::CoordinatedRequest {
+                    files: crate::services::transaction_service::TransactionRequest {
+                        operation:
+                            crate::models::transaction::TransactionOperation::ReorderCliProfiles,
+                        provider_id: None,
+                        expected_files: Some(input.expected_files),
+                        changes: crate::services::transaction_service::FileChanges {
+                            config: crate::services::transaction_service::FileChange::Unchanged,
+                            auth: crate::services::transaction_service::FileChange::Unchanged,
+                            providers: crate::services::transaction_service::FileChange::Unchanged,
+                            preferences: crate::services::transaction_service::FileChange::Write(
+                                bytes,
+                            ),
+                        },
+                    },
+                    profiles: Vec::new(),
+                    environment: Vec::new(),
+                },
+                None,
+                move || {
+                    let latest_catalog = CliProfileCatalog::read(&preflight_paths)?;
+                    let latest_preferences = ProviderPreferenceService::new(
+                        preflight_paths.provider_preferences_file.clone(),
+                    )
+                    .load()?;
+                    if let Some(requested) = &preflight_profile_order {
+                        validate_cli_profile_order(requested, &latest_catalog.profiles)?;
+                    }
+                    if let Some(requested) = &preflight_group_order {
+                        validate_cli_profile_group_order(
+                            requested,
+                            &latest_catalog.profiles,
+                            &latest_preferences,
+                        )?;
+                    }
+                    Ok(())
+                },
+                move |paths| {
+                    let saved =
+                        ProviderPreferenceService::new(paths.provider_preferences_file.clone())
+                            .load()?;
+                    if saved.cli_profile_order != expected_profile_order
+                        || saved.cli_profile_group_order != expected_group_order
+                    {
+                        return Err(AppError::new(
+                            "POST_WRITE_VERIFICATION_FAILED",
+                            "CLI Profiles 顺序写后验证失败。",
+                            "persisted cli profile order does not match expected order",
+                        ));
+                    }
+                    Ok(())
+                },
+            )
+            .await?;
+        self.list()
     }
 
     fn key_status(
@@ -741,6 +843,99 @@ fn expired_edit() -> AppError {
         "PROFILE_KEY_EDIT_EXPIRED",
         "编辑已失效，请重新打开 Key 设置。",
         "profile environment edit token is stale",
+    )
+}
+
+fn ordered_cli_profiles<'a>(
+    saved_order: &[String],
+    profiles: &'a [ProfileConfig],
+) -> Vec<&'a ProfileConfig> {
+    let mut seen = BTreeSet::new();
+    let mut ordered = Vec::with_capacity(profiles.len());
+    for profile_name in saved_order {
+        if let Some((index, profile)) = profiles
+            .iter()
+            .enumerate()
+            .find(|(_, item)| item.command.is_some() && item.name == *profile_name)
+            && seen.insert(index)
+        {
+            ordered.push(profile);
+        }
+    }
+    for (index, profile) in profiles.iter().enumerate() {
+        if seen.insert(index) {
+            ordered.push(profile);
+        }
+    }
+    ordered
+}
+
+fn validate_cli_profile_order(
+    requested: &[String],
+    profiles: &[ProfileConfig],
+) -> Result<Vec<String>, AppError> {
+    let current_names = profiles
+        .iter()
+        .filter(|profile| profile.command.is_some())
+        .map(|profile| profile.name.clone())
+        .collect::<BTreeSet<_>>();
+    let mut seen = BTreeSet::new();
+    let mut seen_lower = BTreeSet::new();
+    for name in requested {
+        if !super::cli_profile_catalog::valid_profile_name(name)
+            || !seen_lower.insert(name.to_ascii_lowercase())
+            || !seen.insert(name.clone())
+        {
+            return Err(invalid_cli_profile_order());
+        }
+    }
+    if seen != current_names {
+        return Err(invalid_cli_profile_order());
+    }
+    Ok(requested.to_vec())
+}
+
+fn validate_cli_profile_group_order(
+    requested: &[String],
+    profiles: &[ProfileConfig],
+    preferences: &ProviderPreferenceStore,
+) -> Result<Vec<String>, AppError> {
+    let mut active_groups = BTreeSet::new();
+    for profile in profiles {
+        match preferences.connections.cli_bindings.get(&profile.name) {
+            None => {
+                active_groups.insert("unlinked".to_owned());
+            }
+            Some(binding)
+                if preferences
+                    .connections
+                    .profiles
+                    .contains_key(&binding.connection_id) =>
+            {
+                active_groups.insert(format!("connection:{}", binding.connection_id));
+            }
+            Some(_) => {
+                active_groups.insert("unavailable".to_owned());
+            }
+        }
+    }
+    let mut seen = BTreeSet::new();
+    for group_id in requested {
+        if !valid_cli_profile_group_id(group_id) || !seen.insert(group_id.clone()) {
+            return Err(invalid_cli_profile_order());
+        }
+    }
+    if seen != active_groups {
+        return Err(invalid_cli_profile_order());
+    }
+    Ok(requested.to_vec())
+}
+
+fn invalid_cli_profile_order() -> AppError {
+    AppError::new(
+        "INVALID_CLI_PROFILE_ORDER",
+        "CLI Profiles 排序已变化，请刷新后重试。",
+        "cli profile order is not an exact permutation of current profiles or groups",
     )
 }
 

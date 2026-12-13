@@ -4,6 +4,7 @@ import { getVersion } from '@tauri-apps/api/app'
 import { check } from '@tauri-apps/plugin-updater'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { BackupInventory } from '../types/backup'
+import type { CliProfileList, ReorderCliProfilesInput } from '../types/cliProfile'
 import type { HealthReport } from '../types/health'
 import type { ProviderAvailabilityResult } from '../types/providerAvailability'
 import type {
@@ -43,6 +44,7 @@ import {
   openBackupFile,
   openCliProfileFile,
   openCodexDirectory,
+  reorderCliProfiles,
   restoreBackup,
   reorderProviders,
   runCriticalSelfCheck,
@@ -369,6 +371,27 @@ describe('Tauri service boundary', () => {
     await reorderProviders(input)
 
     expect(invokeMock).toHaveBeenCalledWith('reorder_providers', { input })
+  })
+
+  it('wraps CLI Profiles reorder input with the exact command name', async () => {
+    const cliList: CliProfileList = {
+      codexHome: 'C:\\safe-test\\codex',
+      profiles: [],
+      groupOrder: ['unlinked', 'connection:provider-a'],
+      fingerprints,
+      pendingWrite: false,
+    }
+    invokeMock.mockResolvedValueOnce(success(cliList))
+    const input: ReorderCliProfilesInput = {
+      profileNames: ['beta', 'alpha'],
+      groupOrder: ['unlinked', 'connection:provider-a'],
+      expectedFiles: fingerprints,
+    }
+
+    const result = await reorderCliProfiles(input)
+
+    expect(invokeMock).toHaveBeenCalledWith('reorder_cli_profiles', { input })
+    expect(result).toEqual(cliList)
   })
 
   it('wraps Provider Fast input with the exact command name', async () => {

@@ -94,6 +94,7 @@ pub fn run() {
             commands::cli_profile_commands::apply_profile_provider_key,
             commands::cli_profile_commands::open_profile_environment_settings,
             commands::cli_profile_commands::open_cli_profile_file,
+            commands::cli_profile_commands::reorder_cli_profiles,
             commands::provider_commands::list_providers,
             commands::provider_commands::reorder_providers,
             commands::provider_commands::get_provider_api_keys_for_management,

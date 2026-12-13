@@ -257,6 +257,8 @@ export function installPreviewMock(rawScenario: string, rawTheme?: string | null
   let cliProfiles: CliProfileList = {
     codexHome: 'D:\\CodexRelay-Preview\\codex',
     pendingWrite: scenario === 'error',
+    groupOrder: [],
+    fingerprints: makeFingerprints(),
     profiles:
       scenario === 'empty'
         ? []
@@ -748,6 +750,31 @@ export function installPreviewMock(rawScenario: string, rawTheme?: string | null
         }
         case 'list_cli_profiles':
           return ok(cliProfiles)
+        case 'reorder_cli_profiles': {
+          const input = args?.input as { profileNames?: string[]; groupOrder?: string[] } | undefined
+          revision += 1
+          const nextFingerprints = makeFingerprints()
+          let nextProfiles = cliProfiles.profiles
+          if (input?.profileNames?.length) {
+            const byName = new Map(cliProfiles.profiles.map((item) => [item.name, item]))
+            const ordered = input.profileNames
+              .map((name) => byName.get(name))
+              .filter((item): item is (typeof cliProfiles.profiles)[number] => Boolean(item))
+            const seen = new Set(ordered.map((item) => item.name))
+            nextProfiles = [
+              ...ordered,
+              ...cliProfiles.profiles.filter((item) => !seen.has(item.name)),
+            ]
+          }
+          cliProfiles = {
+            ...cliProfiles,
+            profiles: nextProfiles,
+            groupOrder: input?.groupOrder ? [...input.groupOrder] : (cliProfiles.groupOrder ?? []),
+            fingerprints: nextFingerprints,
+          }
+          connections = { ...connections, fingerprints: nextFingerprints }
+          return ok(cliProfiles)
+        }
 
         case 'get_settings':
           return ok(settingsState)

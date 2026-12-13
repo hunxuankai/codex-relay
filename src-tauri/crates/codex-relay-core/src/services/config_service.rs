@@ -641,7 +641,8 @@ wire_api = "responses"
     fn parse_document_error_line_reports_line_number_only_for_invalid_toml() {
         assert_eq!(parse_document_error_line(MULTIPLE), None);
 
-        let broken = "model_provider = \"provider-a\"\n\n[model_providers.demo]\nname = \"unterminated\n";
+        let broken =
+            "model_provider = \"provider-a\"\n\n[model_providers.demo]\nname = \"unterminated\n";
         assert_eq!(parse_document_error_line(broken), Some(4));
     }
 }

@@ -16,6 +16,7 @@ pub enum TransactionOperation {
     SelectProviderApiKey,
     ImportCurrentApiKey,
     ReorderProviders,
+    ReorderCliProfiles,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
