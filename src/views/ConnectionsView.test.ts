@@ -210,4 +210,41 @@ describe('连接档案创建', () => {
     expect(wrapper.emitted('locateReference')).toEqual([['global', 'route'], ['cli', 'work']])
     expect(wrapper.findAll('button').find(item => item.text() === '删除档案')!.attributes('disabled')).toBeDefined()
   })
+
+  it('支持按关联状态快速筛选需处理与未被引用的档案，并可恢复全部视图', async () => {
+    commands.listConnectionProfiles.mockResolvedValue({
+      ...initial,
+      profiles: [
+        { id: 'conn-ok', name: '正常档案', revision: 1, baseUrls: [{ id: 'u1', name: '主地址', url: 'https://a.test/v1' }], apiKeys: [{ id: 'k1', name: '主用' }] },
+        { id: 'conn-warn', name: '异常档案', revision: 1, baseUrls: [{ id: 'u2', name: '主地址', url: 'https://b.test/v1' }], apiKeys: [{ id: 'k2', name: '主用' }] },
+        { id: 'conn-free', name: '空闲档案', revision: 1, baseUrls: [{ id: 'u3', name: '主地址', url: 'https://c.test/v1' }], apiKeys: [{ id: 'k3', name: '主用' }] },
+      ],
+      globalBindings: {
+        okTarget: { connectionId: 'conn-ok', baseUrlId: 'u1', apiKeyId: 'k1' },
+        missingTarget: { connectionId: 'conn-warn', baseUrlId: 'u2', apiKeyId: 'k2' },
+      },
+      cliBindings: {},
+      referenceStates: [
+        { scope: 'global', target: 'okTarget', connectionId: 'conn-ok', targetName: '正常目标', status: 'matched', reasons: [], actualAuthMode: null, observation: 'o1' },
+        { scope: 'global', target: 'missingTarget', connectionId: 'conn-warn', targetName: null, status: 'missingTarget', reasons: ['targetMissing'], actualAuthMode: null, observation: 'o2' },
+      ],
+    })
+    await clickButton(wrapper, '刷新')
+    await flushPromises()
+
+    expect(wrapper.findAll('.connection-card')).toHaveLength(3)
+
+    await wrapper.get('[aria-label="仅查看存在需处理关联的档案"]').trigger('click')
+    expect(wrapper.findAll('.connection-card')).toHaveLength(1)
+    expect(wrapper.text()).toContain('异常档案')
+    expect(wrapper.text()).not.toContain('空闲档案')
+
+    await wrapper.get('[aria-label="仅查看暂未被引用的档案"]').trigger('click')
+    expect(wrapper.findAll('.connection-card')).toHaveLength(1)
+    expect(wrapper.text()).toContain('空闲档案')
+    expect(wrapper.text()).not.toContain('异常档案')
+
+    await wrapper.get('[aria-label="查看全部连接档案"]').trigger('click')
+    expect(wrapper.findAll('.connection-card')).toHaveLength(3)
+  })
 })

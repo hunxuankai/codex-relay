@@ -42,7 +42,9 @@ function select(value: string | number | boolean) {
     <header class="control-header">
       <div class="control-meta">
         <h2 class="control-title">
-          <AppIcon name="key" :size="15" />
+          <span class="control-icon-badge" aria-hidden="true">
+            <AppIcon name="key" :size="14" />
+          </span>
           <span>API Key</span>
         </h2>
         <p class="current-label" role="status">{{ currentLabel }}</p>
@@ -68,7 +70,7 @@ function select(value: string | number | boolean) {
         aria-label="选择 API Key"
         @change="select"
       />
-      <p v-else class="empty-message">暂无受管密钥，点击“管理与查看”新增。</p>
+      <p v-else class="empty-message">暂无受管密钥，点击“管理”新增。</p>
     </div>
 
     <p v-if="credentialAlert" class="disabled-reason" role="note">
@@ -77,7 +79,7 @@ function select(value: string | number | boolean) {
     <p v-else-if="provider.disabledReason" class="disabled-reason" role="note">
       {{ provider.disabledReason }}
     </p>
-    <p class="secret-note">明文仅在打开“管理与查看”时临时载入，关闭即清空。</p>
+    <p class="secret-note">明文仅在打开“管理”窗口时临时载入，关闭即清空。</p>
   </section>
 </template>
 
@@ -85,12 +87,25 @@ function select(value: string | number | boolean) {
 .provider-control {
   display: grid;
   align-content: start;
-  gap: 0.48rem;
+  gap: 0.5rem;
   min-width: 0;
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
-  padding: 0.7rem 0.8rem;
+  padding: 0.75rem 0.85rem;
   background: var(--surface);
+  box-shadow: var(--shadow-sm);
+}
+
+.control-icon-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+  flex-shrink: 0;
 }
 
 .control-header {
@@ -138,8 +153,7 @@ function select(value: string | number | boolean) {
 .segmented-scroll {
   min-width: 0;
   overflow-x: auto;
-  padding-bottom: 0.1rem;
-  scrollbar-width: thin;
+  padding-bottom: 0.15rem;
 }
 
 .segmented-scroll :deep(.el-segmented) {

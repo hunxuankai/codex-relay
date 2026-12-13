@@ -20,6 +20,7 @@ it('允许将获取的候选另存为手动项，切换绑定时清除旧命令'
   const copy = wrapper.get<HTMLButtonElement>('[aria-label="复制带模型的启动命令"]')
   await copy.trigger('click')
   expect(wrapper.emitted('copy')).toEqual([['codex --profile=-desk -m vendor/model:stable']])
+  expect(copy.text()).toContain('已复制')
   await wrapper.setProps({ candidateScope: 'binding-two', candidates: [] })
   expect(copy.element.disabled).toBe(true)
   expect(wrapper.text()).not.toContain(' -m vendor/model:stable')

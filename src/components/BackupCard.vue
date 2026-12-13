@@ -98,6 +98,11 @@ const formattedTime = computed(() => formatLocalDateTime(props.backup.metadata.c
   background: var(--surface);
 }
 
+.backup-card:hover {
+  border-color: var(--border-strong);
+  box-shadow: var(--shadow-card-hover);
+}
+
 .backup-card :deep(.el-card__body) {
   display: grid;
   gap: 0.7rem;

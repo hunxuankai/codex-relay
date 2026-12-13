@@ -37,8 +37,8 @@ const emit = defineEmits<{
 
 const workspaceItems: readonly NavItem[] = [
   { id: 'global', label: '全局配置', ariaLabel: '打开全局配置', icon: 'global', hint: '默认 Codex Provider' },
-  { id: 'connections', label: '连接档案', ariaLabel: '打开连接档案', icon: 'connections', hint: '共享地址与密钥池' },
-  { id: 'profiles', label: 'CLI Profiles', ariaLabel: '打开 CLI Profiles', icon: 'terminal', hint: '独立 Profile 与分组' },
+  { id: 'connections', label: '连接档案', ariaLabel: '打开连接档案', icon: 'connections', hint: '共享地址、密钥池与关联核对' },
+  { id: 'profiles', label: 'CLI Profiles', ariaLabel: '打开 CLI Profiles', icon: 'terminal', hint: '独立 Profile 与模型命令' },
 ]
 
 const systemItems: readonly NavItem[] = [
@@ -209,11 +209,17 @@ const versionLabel = computed(() => (props.appVersion ? `v${props.appVersion}` :
 }
 
 .app-nav :deep(.el-button) {
+  position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: flex-start;
   border: 1px solid transparent;
   font-weight: 500;
+  transition: background-color var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast);
+}
+
+.app-nav :deep(.el-button:not([aria-current='page']):hover) {
+  background: var(--surface-hover);
 }
 
 .app-nav :deep(.el-button > span) {
@@ -244,6 +250,17 @@ const versionLabel = computed(() => (props.appVersion ? `v${props.appVersion}` :
   background: var(--surface);
   font-weight: 600;
   box-shadow: var(--shadow-sm);
+}
+
+.app-nav :deep(.el-button[aria-current='page']::before) {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 7px;
+  bottom: 7px;
+  width: 3px;
+  border-radius: 0 3px 3px 0;
+  background: var(--accent);
 }
 
 .nav-dot {
@@ -371,6 +388,16 @@ const versionLabel = computed(() => (props.appVersion ? `v${props.appVersion}` :
     width: auto;
     flex-shrink: 0;
     padding: 0 0.6rem;
+  }
+
+  .app-nav :deep(.el-button[aria-current='page']::before) {
+    left: 8px;
+    right: 8px;
+    top: auto;
+    bottom: 0;
+    width: auto;
+    height: 2.5px;
+    border-radius: 3px 3px 0 0;
   }
 
   .nav-item-inner {

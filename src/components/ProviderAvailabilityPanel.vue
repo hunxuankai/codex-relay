@@ -215,6 +215,7 @@ function blockedReason(
           <div
             v-if="apiResult"
             class="test-result"
+            :data-status="apiResult.status"
             aria-label="API 测试结果"
             aria-live="polite"
           >
@@ -286,6 +287,7 @@ function blockedReason(
           <div
             v-if="codexResult"
             class="test-result"
+            :data-status="codexResult.status"
             aria-label="Codex 兼容性测试结果"
             aria-live="polite"
           >
@@ -355,8 +357,9 @@ function blockedReason(
   gap: 0.65rem;
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
-  padding: 0.75rem 0.85rem;
+  padding: 0.78rem 0.9rem;
   background: var(--surface);
+  box-shadow: var(--shadow-sm);
   min-width: 0;
 }
 
@@ -469,8 +472,27 @@ function blockedReason(
 .test-result {
   display: grid;
   gap: 0.35rem;
-  padding-top: 0.35rem;
-  border-top: 1px dashed var(--border);
+  padding: 0.45rem 0.6rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-subtle);
+  border-left-width: 3px;
+  background: var(--surface);
+}
+
+.test-result[data-status='passed'] {
+  border-left-color: var(--success);
+}
+
+.test-result[data-status='failed'] {
+  border-left-color: var(--danger);
+}
+
+.test-result[data-status='unsupported'] {
+  border-left-color: var(--warning);
+}
+
+.test-result[data-status='cancelled'] {
+  border-left-color: var(--border-strong);
 }
 
 .result-heading {

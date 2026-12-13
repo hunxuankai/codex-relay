@@ -90,41 +90,42 @@ const restrictionText: Record<KeyRestriction, string> = {
         :aria-label="`连接档案分组：${group.name}`"
       >
         <header class="profile-group-header">
-          <h2>{{ group.name }}</h2>
-          <ElTag :type="group.kind === 'unavailable' ? 'warning' : 'info'" effect="plain" size="small">
+          <div class="group-title-wrap">
+            <AppIcon :name="group.kind === 'connection' ? 'connections' : 'terminal'" :size="15" />
+            <h2>{{ group.name }}</h2>
+          </div>
+          <ElTag disable-transitions :type="group.kind === 'unavailable' ? 'warning' : 'info'" effect="plain" size="small" round>
             {{ group.profiles.length }} 个入口
           </ElTag>
         </header>
+
         <ul class="profile-list" :aria-label="`${group.name} 下的 CLI Profiles`">
           <li
             v-for="(profile, index) in group.profiles"
             :key="profile.command ?? `${profile.name}:${index}`"
           >
-            <article class="profile-card" :class="{ 'profile-card--located': profile.name === focusProfileName }" :data-profile-name="profile.name" tabindex="-1" :aria-label="`CLI Profile ${profile.name || '未命名 Profile'}`">
+            <article
+              class="profile-card"
+              :class="{
+                'profile-card--located': profile.name === focusProfileName,
+                'profile-card--problem': Boolean(profile.problem),
+              }"
+              :data-profile-name="profile.name"
+              tabindex="-1"
+              :aria-label="`CLI Profile ${profile.name || '未命名 Profile'}`"
+            >
               <header class="profile-card-header">
                 <div class="profile-identity">
                   <h2>{{ profile.name || '未命名 Profile' }}</h2>
-                  <ElTag v-if="profile.inheritsDefault" type="info" effect="plain" size="small">继承默认配置</ElTag>
-                  <ElTag v-if="profile.problem" type="danger" effect="plain" size="small">配置异常</ElTag>
-                  <span v-if="profile.providerId" class="profile-route mono">
-                    {{ profile.providerId }}<template v-if="profile.host"> · {{ profile.host }}</template>
-                  </span>
-                  <span v-if="profile.modelSource === 'profile' && profile.model" class="profile-model mono">
-                    当前模型：<code>{{ profile.model }}</code>
-                  </span>
-                  <template v-else-if="profile.modelSource === 'default' && profile.model">
-                    <span class="profile-model mono">当前模型：<code>{{ profile.model }}</code></span>
-                    <ElTag type="info" effect="plain" size="small">模型继承默认配置</ElTag>
-                  </template>
-                  <span v-else-if="profile.modelSource === 'unset'" class="profile-model-empty">默认模型：未设置</span>
-                  <span v-else class="profile-model-empty" role="note">模型配置无法安全显示</span>
+                  <ElTag v-if="profile.inheritsDefault" disable-transitions type="info" effect="plain" size="small">继承默认配置</ElTag>
+                  <ElTag v-if="profile.problem" disable-transitions type="danger" effect="plain" size="small">配置异常</ElTag>
                 </div>
 
                 <div v-if="profile.command" class="command-bar">
                   <code class="profile-command">{{ profile.command }}</code>
                   <ElButton
                     native-type="button"
-                    type="primary"
+                    :type="copiedKey === `cmd-${profile.name}` ? 'success' : 'primary'"
                     plain
                     size="small"
                     :aria-label="`复制 ${profile.name} 的启动命令`"
@@ -138,20 +139,36 @@ const restrictionText: Record<KeyRestriction, string> = {
                 </div>
               </header>
 
+              <div class="profile-meta-strip">
+                <span v-if="profile.providerId" class="meta-pill mono">
+                  <AppIcon name="globe" :size="12" />
+                  <span>{{ profile.providerId }}<template v-if="profile.host"> · {{ profile.host }}</template></span>
+                </span>
+                <span v-if="profile.modelSource === 'profile' && profile.model" class="meta-pill meta-pill--model mono">
+                  当前模型：<code>{{ profile.model }}</code>
+                </span>
+                <template v-else-if="profile.modelSource === 'default' && profile.model">
+                  <span class="meta-pill meta-pill--model mono">当前模型：<code>{{ profile.model }}</code></span>
+                  <ElTag disable-transitions type="info" effect="plain" size="small">模型继承默认配置</ElTag>
+                </template>
+                <span v-else-if="profile.modelSource === 'unset'" class="meta-pill meta-pill--muted">默认模型：未设置</span>
+                <span v-else class="meta-pill meta-pill--muted" role="note">模型配置无法安全显示</span>
+              </div>
+
               <p v-if="profile.problem" class="profile-problem" role="note">{{ problemText[profile.problem] }}</p>
 
               <template v-else-if="profile.keyStatus?.authMode === 'bearerToken'">
                 <div class="profile-credentials">
-                  <ElTag effect="plain" size="small" type="primary">配置内 Token</ElTag>
-                  <ElTag :type="profile.keyStatus.presence === 'set' ? 'success' : 'warning'" effect="plain" size="small">
+                  <ElTag disable-transitions effect="plain" size="small" type="primary">配置内 Token</ElTag>
+                  <ElTag disable-transitions :type="profile.keyStatus.presence === 'set' ? 'success' : 'warning'" effect="plain" size="small">
                     {{ presence[profile.keyStatus.presence] }}
                   </ElTag>
+                  <span v-if="profile.keyStatus.presence === 'set'" class="profile-note-inline">
+                    当前 Key（配置内 Token）：<strong>{{ profile.keyStatus.matchedKeyName ?? '未能匹配已保存的 Key' }}</strong>
+                  </span>
                   <span class="effect-hint">原终端重启 Codex 即可生效</span>
                   <span v-if="profile.keyStatus.inherited" class="meta-chip">认证继承默认配置</span>
                 </div>
-                <p v-if="profile.keyStatus.presence === 'set'" class="profile-note">
-                  当前 Key（配置内 Token）：<strong>{{ profile.keyStatus.matchedKeyName ?? '未能匹配已保存的 Key' }}</strong>
-                </p>
                 <p v-if="profile.keyStatus.restriction" class="profile-note">
                   {{ restrictionText[profile.keyStatus.restriction] }}
                 </p>
@@ -159,9 +176,9 @@ const restrictionText: Record<KeyRestriction, string> = {
 
               <template v-else-if="profile.variable && profile.keyStatus">
                 <div class="profile-credentials">
-                  <ElTag effect="plain" size="small" type="info">环境变量</ElTag>
+                  <ElTag disable-transitions effect="plain" size="small" type="info">环境变量</ElTag>
                   <code class="var-code">{{ profile.variable }}</code>
-                  <ElTag :type="profile.keyStatus.user === 'set' ? 'success' : 'warning'" effect="plain" size="small">
+                  <ElTag disable-transitions :type="profile.keyStatus.user === 'set' ? 'success' : 'warning'" effect="plain" size="small">
                     Windows 用户变量：{{ presence[profile.keyStatus.user ?? profile.keyStatus.presence] }}
                   </ElTag>
                   <span
@@ -269,7 +286,7 @@ const restrictionText: Record<KeyRestriction, string> = {
 <style scoped>
 .profile-groups {
   display: grid;
-  gap: 0.7rem;
+  gap: 0.85rem;
   margin: 0;
   padding: 0;
   list-style: none;
@@ -282,8 +299,8 @@ const restrictionText: Record<KeyRestriction, string> = {
 
 .profile-group-card :deep(.el-card__body) {
   display: grid;
-  gap: 0;
-  padding: 0.85rem 0.95rem;
+  gap: 0.7rem;
+  padding: 0.9rem 1rem;
 }
 
 .profile-group-header {
@@ -291,10 +308,18 @@ const restrictionText: Record<KeyRestriction, string> = {
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 0.35rem 0.55rem;
+  gap: 0.35rem 0.65rem;
   min-width: 0;
   padding-bottom: 0.55rem;
   border-bottom: 1px solid var(--border-subtle);
+}
+
+.group-title-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  color: var(--accent-strong);
+  min-width: 0;
 }
 
 .profile-group-header h2 {
@@ -307,7 +332,7 @@ const restrictionText: Record<KeyRestriction, string> = {
 
 .profile-list {
   display: grid;
-  gap: 0;
+  gap: 0.65rem;
   margin: 0;
   padding: 0;
   list-style: none;
@@ -317,23 +342,32 @@ const restrictionText: Record<KeyRestriction, string> = {
   display: grid;
   gap: 0.55rem;
   min-width: 0;
-  padding: 0.65rem 0;
-  border-bottom: 1px solid var(--border-subtle);
+  padding: 0.75rem 0.85rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface-muted);
+  transition: border-color var(--transition-fast), background-color var(--transition-fast);
+}
+
+.profile-card:hover {
+  border-color: var(--border-strong);
+}
+
+.profile-card--problem {
+  border-left: 3px solid var(--danger);
 }
 
 .profile-card--located {
-  outline: 2px solid var(--el-color-primary);
-  outline-offset: -2px;
-}
-
-.profile-list > li:last-child .profile-card {
-  padding-bottom: 0;
-  border-bottom: 0;
+  border-color: var(--accent);
+  border-left: 3px solid var(--accent);
+  background: var(--accent-soft);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 26%, transparent);
 }
 
 .profile-card-header,
 .profile-identity,
 .command-bar,
+.profile-meta-strip,
 .profile-credentials,
 .profile-actions,
 .btn-inner {
@@ -346,8 +380,6 @@ const restrictionText: Record<KeyRestriction, string> = {
 
 .profile-card-header {
   justify-content: space-between;
-  padding-bottom: 0.45rem;
-  border-bottom: 1px solid var(--border-subtle);
 }
 
 .profile-identity h2 {
@@ -355,30 +387,15 @@ const restrictionText: Record<KeyRestriction, string> = {
   font-size: 0.98rem;
   font-weight: 700;
   color: var(--text-primary);
-}
-
-.profile-route {
-  color: var(--text-tertiary);
-  font-size: 0.78rem;
   overflow-wrap: anywhere;
-}
-
-.profile-model,
-.profile-model-empty {
-  color: var(--text-secondary);
-  font-size: 0.8rem;
-  overflow-wrap: anywhere;
-}
-
-.profile-model code {
-  color: var(--text-primary);
 }
 
 .command-bar {
-  padding: 0.2rem 0.25rem 0.2rem 0.55rem;
+  padding: 0.16rem 0.22rem 0.16rem 0.6rem;
   border-radius: var(--radius-md);
   border: 1px solid var(--border);
-  background: var(--surface-muted);
+  background: var(--surface);
+  max-width: 100%;
 }
 
 .profile-command {
@@ -387,27 +404,61 @@ const restrictionText: Record<KeyRestriction, string> = {
   overflow-wrap: anywhere;
 }
 
-.var-code {
-  padding: 0.1rem 0.38rem;
-  border-radius: 4px;
-  background: var(--surface-muted);
+.profile-meta-strip {
+  gap: 0.35rem 0.45rem;
+}
+
+.meta-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  max-width: 100%;
+  padding: 0.14rem 0.48rem;
+  border-radius: 5px;
   border: 1px solid var(--border-subtle);
+  background: var(--surface);
+  color: var(--text-secondary);
+  font-size: 0.77rem;
+  overflow-wrap: anywhere;
+}
+
+.meta-pill--model code {
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+.meta-pill--muted {
+  color: var(--text-tertiary);
+}
+
+.var-code {
+  padding: 0.1rem 0.4rem;
+  border-radius: 4px;
+  background: var(--surface);
+  border: 1px solid var(--border);
   font-size: 0.78rem;
   color: var(--text-primary);
   overflow-wrap: anywhere;
 }
 
 .meta-chip,
-.effect-hint {
+.effect-hint,
+.profile-note-inline {
   font-size: 0.78rem;
   color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+
+.profile-note-inline strong {
+  color: var(--text-primary);
 }
 
 .profile-note,
 .profile-problem,
 .profile-warning {
   margin: 0;
-  font-size: 0.82rem;
+  font-size: 0.81rem;
+  line-height: 1.45;
   overflow-wrap: anywhere;
 }
 
@@ -420,11 +471,23 @@ const restrictionText: Record<KeyRestriction, string> = {
 }
 
 .profile-problem {
+  padding: 0.45rem 0.65rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--danger-border);
+  background: var(--danger-soft);
   color: var(--danger);
 }
 
 .profile-warning {
+  padding: 0.4rem 0.6rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--warning-border);
+  background: var(--warning-soft);
   color: var(--warning);
+}
+
+.profile-actions {
+  padding-top: 0.15rem;
 }
 
 .profile-actions:empty {
@@ -435,7 +498,7 @@ const restrictionText: Record<KeyRestriction, string> = {
   margin-left: 0;
 }
 
-.delete-profile-btn {
+.profile-actions :deep(.el-button.delete-profile-btn) {
   margin-left: auto;
 }
 </style>

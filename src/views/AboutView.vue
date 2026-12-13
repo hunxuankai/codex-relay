@@ -185,7 +185,7 @@ onBeforeUnmount(() => {
 }
 
 .about-view {
-  padding: 0.9rem 1.1rem;
+  padding: 1rem 1.25rem;
   min-width: 0;
 }
 

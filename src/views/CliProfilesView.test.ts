@@ -687,4 +687,22 @@ describe('CLI Profiles', () => {
       wrapper.unmount()
     }
   })
+
+  it('支持按名称或模型轻量筛选 CLI Profiles，并可一键清空恢复', async () => {
+    const wrapper = mount(CliProfilesView)
+    await flushPromises()
+
+    const filterInput = wrapper.get('[aria-label="筛选 CLI Profiles"]')
+    await filterInput.setValue('qiandao')
+    expect(wrapper.findAll('article[aria-label^="CLI Profile "]')).toHaveLength(1)
+    expect(wrapper.find('article[aria-label="CLI Profile qiandao"]').exists()).toBe(true)
+
+    await filterInput.setValue('no-match-profile')
+    expect(wrapper.findAll('article[aria-label^="CLI Profile "]')).toHaveLength(0)
+    expect(wrapper.text()).toContain('没有匹配的 CLI Profile')
+
+    await wrapper.get('[aria-label="清空 CLI Profile 筛选"]').trigger('click')
+    expect(wrapper.findAll('article[aria-label^="CLI Profile "]')).toHaveLength(2)
+    wrapper.unmount()
+  })
 })

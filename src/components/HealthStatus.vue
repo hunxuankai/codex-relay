@@ -255,8 +255,15 @@ watch(
   border-left-width: 3px;
   background: var(--surface);
   border-radius: var(--radius-lg);
-  padding: 0.75rem 0.85rem;
+  padding: 0.8rem 0.9rem;
+  box-shadow: var(--shadow-sm);
   min-width: 0;
+  transition: border-color var(--transition-fast), box-shadow var(--transition-fast);
+}
+
+.health-check:hover {
+  border-color: var(--border-strong);
+  box-shadow: var(--shadow-card-hover);
 }
 
 .health-check[data-level='normal'] {

@@ -126,8 +126,9 @@ function updateFast(value: string | number | boolean) {
   gap: 0.65rem;
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
-  padding: 0.75rem 0.85rem;
+  padding: 0.78rem 0.9rem;
   background: var(--surface);
+  box-shadow: var(--shadow-sm);
   min-width: 0;
 }
 
@@ -152,8 +153,7 @@ function updateFast(value: string | number | boolean) {
 .segmented-wrap {
   min-width: 0;
   overflow-x: auto;
-  padding-bottom: 0.1rem;
-  scrollbar-width: thin;
+  padding-bottom: 0.15rem;
 }
 
 .segmented-wrap :deep(.el-segmented) {

@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { computed, onMounted, shallowRef, watch } from 'vue'
-import { ElAlert, ElButton, ElEmpty } from 'element-plus'
+import { computed, onBeforeUnmount, onMounted, shallowRef, watch } from 'vue'
+import { ElAlert, ElButton, ElEmpty, ElInput } from 'element-plus'
 import AppIcon from '../components/AppIcon.vue'
 import AppNotification from '../components/AppNotification.vue'
 import CliProfileList from '../components/CliProfileList.vue'
@@ -59,13 +59,34 @@ const createAttempted = shallowRef(false)
 const deleteTarget = shallowRef<string | null>(null)
 const modelDialogProfileName = shallowRef<string | null>(null)
 const modelAttempted = shallowRef(false)
+const searchQuery = shallowRef('')
+const copiedHome = shallowRef(false)
 const localSuccess = shallowRef<{ message: string; id: number } | null>(null)
 let localSuccessId = 0
+let copyHomeTimer: ReturnType<typeof setTimeout> | null = null
 
 const totalBusy = computed(() => busy.value || connections.busy.value)
-const existingProfileNames = computed(() => inventory.value?.profiles.map((item) => item.name) ?? [])
+const allProfiles = computed(() => inventory.value?.profiles ?? [])
+const existingProfileNames = computed(() => allProfiles.value.map((item) => item.name))
+const normalizedQuery = computed(() => searchQuery.value.trim().toLowerCase())
+
+const filteredProfiles = computed(() => {
+  const query = normalizedQuery.value
+  if (!query) return allProfiles.value
+  return allProfiles.value.filter((profile) => {
+    const haystack = [
+      profile.name,
+      profile.providerId ?? '',
+      profile.host ?? '',
+      profile.model ?? '',
+      profile.variable ?? '',
+    ].join(' ').toLowerCase()
+    return haystack.includes(query)
+  })
+})
+
 const profileGroups = computed<CliProfileGroup[]>(() => {
-  const profiles = inventory.value?.profiles ?? []
+  const profiles = filteredProfiles.value
   const catalog = connections.catalog.value
   if (!catalog) {
     return profiles.length
@@ -111,8 +132,9 @@ const profileGroups = computed<CliProfileGroup[]>(() => {
   }
   return groups
 })
+
 const modelDialogProfile = computed(() =>
-  inventory.value?.profiles.find((profile) => profile.name === modelDialogProfileName.value) ?? null,
+  allProfiles.value.find((profile) => profile.name === modelDialogProfileName.value) ?? null,
 )
 const modelDialogBinding = computed(() => {
   const name = modelDialogProfileName.value
@@ -167,6 +189,21 @@ const displayedError = computed(() =>
 function notifyLocalSuccess(message: string) {
   localSuccessId = Math.max(localSuccessId, success.value?.id ?? 0) + 1
   localSuccess.value = { message, id: localSuccessId }
+}
+
+async function copyCodexHome() {
+  const path = inventory.value?.codexHome
+  if (!path) return
+  try {
+    await navigator.clipboard.writeText(path)
+    copiedHome.value = true
+    if (copyHomeTimer) clearTimeout(copyHomeTimer)
+    copyHomeTimer = setTimeout(() => {
+      copiedHome.value = false
+    }, 2000)
+  } catch {
+    copiedHome.value = false
+  }
 }
 
 function openCreateDialog(connectionId: string | null = null) {
@@ -285,6 +322,18 @@ watch(
   { immediate: true },
 )
 
+watch(
+  () => props.focusProfileName,
+  (target) => {
+    if (target && searchQuery.value) searchQuery.value = ''
+  },
+  { immediate: true },
+)
+
+onBeforeUnmount(() => {
+  if (copyHomeTimer) clearTimeout(copyHomeTimer)
+})
+
 onMounted(refreshAll)
 </script>
 
@@ -292,8 +341,11 @@ onMounted(refreshAll)
   <main class="cli-profiles-view" aria-label="CLI Profiles">
     <header class="profiles-page-header">
       <div class="header-copy">
-        <h1>CLI Profiles</h1>
-        <p>管理独立 <code>*.config.toml</code> 启动配置、认证方式，不影响全局配置。</p>
+        <div class="title-row">
+          <h1>CLI Profiles</h1>
+          <span v-if="inventory" class="count-pill">{{ allProfiles.length }} 个 Profile</span>
+        </div>
+        <p>管理独立 <code>*.config.toml</code> 启动配置、认证方式与模型命令，不影响全局配置。</p>
       </div>
       <div class="profiles-page-actions">
         <ElButton
@@ -317,10 +369,30 @@ onMounted(refreshAll)
       </div>
     </header>
 
-    <div class="toolbar-row">
-      <div v-if="inventory" class="profile-location" :title="`扫描目录：${inventory.codexHome}`">
+    <div v-if="inventory" class="toolbar-row">
+      <div class="profile-location" :title="`扫描目录：${inventory.codexHome}`">
         <span class="loc-label">目录</span>
         <code class="mono loc-path">{{ inventory.codexHome }}</code>
+        <ElButton
+          text
+          size="small"
+          native-type="button"
+          class="copy-path-btn"
+          :aria-label="copiedHome ? '已复制扫描目录' : '复制扫描目录'"
+          @click="copyCodexHome"
+        >
+          <AppIcon :name="copiedHome ? 'check' : 'copy'" :size="13" />
+        </ElButton>
+      </div>
+
+      <div v-if="allProfiles.length > 1" class="filter-box">
+        <ElInput
+          v-model="searchQuery"
+          class="profile-filter-input"
+          clearable
+          placeholder="筛选名称、供应商或模型…"
+          aria-label="筛选 CLI Profiles"
+        />
       </div>
     </div>
 
@@ -338,7 +410,7 @@ onMounted(refreshAll)
 
     <section class="tab-panel" aria-label="Profile 扫描结果" :aria-busy="loading">
       <p class="profile-help">
-        独立文件适用于 Codex CLI 0.134.0+，终端需使用同一 <code>CODEX_HOME</code>。可为同一供应商的多把 Key 分别新建独立 Profile，在不同终端同时运行 <code>codex -p &lt;name&gt;</code>。
+        适用于 Codex CLI 0.134.0+，终端需使用同一 <code>CODEX_HOME</code>；可在不同终端并行运行各自的 <code>codex -p &lt;name&gt;</code>。
       </p>
 
       <CliProfileList
@@ -365,6 +437,17 @@ onMounted(refreshAll)
         </template>
       </CliProfileList>
       <p v-else-if="loading" class="loading-text" role="status">正在扫描配置目录…</p>
+      <div v-else-if="allProfiles.length > 0 && normalizedQuery" class="filter-empty">
+        <p>没有匹配的 CLI Profile。</p>
+        <ElButton
+          size="small"
+          native-type="button"
+          aria-label="清空 CLI Profile 筛选"
+          @click="searchQuery = ''"
+        >
+          清空筛选
+        </ElButton>
+      </div>
       <div v-else-if="inventory && !readError" class="empty-wrap">
         <ElEmpty description="未找到独立的 *.config.toml Profile 文件。" :image-size="64" />
         <div class="empty-actions">
@@ -432,15 +515,17 @@ onMounted(refreshAll)
 <style scoped>
 .cli-profiles-view {
   display: grid;
+  grid-auto-rows: max-content;
   align-content: start;
   min-width: 0;
   min-height: 0;
-  gap: 0.7rem;
-  padding: 0.9rem 1.1rem;
+  gap: 0.75rem;
+  padding: 1rem 1.25rem;
   overflow-y: auto;
 }
 
 .profiles-page-header,
+.title-row,
 .profiles-page-actions,
 .toolbar-row,
 .profile-location {
@@ -455,22 +540,38 @@ onMounted(refreshAll)
   justify-content: space-between;
 }
 
+.profiles-page-header {
+  align-items: start;
+}
+
 .header-copy {
   display: grid;
-  gap: 0.15rem;
+  gap: 0.18rem;
   min-width: 0;
 }
 
 .profiles-page-header h1,
 .profiles-page-header p,
 .profile-help,
-.loading-text {
+.loading-text,
+.filter-empty p {
   margin: 0;
 }
 
 .profiles-page-header h1 {
-  font-size: 1.2rem;
+  font-size: 1.22rem;
   font-weight: 700;
+  letter-spacing: -0.01em;
+}
+
+.count-pill {
+  padding: 0.08rem 0.55rem;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  font-size: 0.76rem;
+  font-weight: 550;
+  color: var(--text-secondary);
 }
 
 .profiles-page-header p,
@@ -485,29 +586,59 @@ onMounted(refreshAll)
   max-width: 100%;
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
-  padding: 0.3rem 0.6rem;
+  padding: 0.12rem 0.25rem 0.12rem 0.65rem;
   background: var(--surface);
   font-size: 0.78rem;
   color: var(--text-secondary);
+  gap: 0.35rem;
 }
 
 .loc-label {
   color: var(--text-tertiary);
+  font-weight: 600;
   flex-shrink: 0;
 }
 
 .loc-path {
   color: var(--text-primary);
-  max-width: 18rem;
+  max-width: 20rem;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.copy-path-btn {
+  padding-inline: 0.35rem;
+}
+
+.filter-box {
+  flex: 1 1 13rem;
+  max-width: 19rem;
+  min-width: 0;
+}
+
+.profile-filter-input {
+  width: 100%;
 }
 
 .tab-panel {
   display: grid;
   gap: 0.65rem;
   min-width: 0;
+}
+
+.filter-empty {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.65rem;
+  padding: 0.85rem 1rem;
+  border-radius: var(--radius-lg);
+  border: 1px dashed var(--border);
+  background: var(--surface);
+  color: var(--text-secondary);
+  font-size: 0.84rem;
 }
 
 .empty-wrap {
@@ -527,5 +658,16 @@ onMounted(refreshAll)
   align-items: center;
   justify-content: center;
   gap: 0.4rem 0.55rem;
+}
+
+@media (max-width: 620px) {
+  .cli-profiles-view {
+    padding: 0.85rem 0.9rem;
+  }
+
+  .filter-box {
+    max-width: none;
+    flex-basis: 100%;
+  }
 }
 </style>

@@ -240,7 +240,17 @@ export function installPreviewMock(rawScenario: string, rawTheme?: string | null
             'regional-west-02': { authMode: 'bearerToken', connectionId: 'conn-6', baseUrlId: 'url-f2', apiKeyId: 'key-f2' },
             'regional-eu-central-03': { authMode: 'envKey', connectionId: 'conn-6', baseUrlId: 'url-f1', apiKeyId: 'key-f1' },
           },
-    modelOptions: [],
+    modelOptions:
+      scenario === 'empty'
+        ? []
+        : [
+            {
+              target: { kind: 'connectionKey', connectionId: 'conn-1', baseUrlId: 'url-a1', apiKeyId: 'key-a1' },
+              manualModels: ['gpt-6.3-astra'],
+              fetchedModels: ['gpt-6.2-sol', 'gpt-6.1-sol', 'gpt-5.6-sol'],
+              fetchedAt: '2026-12-12T08:00:00Z',
+            },
+          ],
     fingerprints: makeFingerprints(),
   }
 

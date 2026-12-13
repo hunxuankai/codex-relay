@@ -310,6 +310,7 @@ function handleDialogToggle(value: boolean) {
     :model-value="open"
     title="从连接档案批量新建 CLI Profiles"
     width="min(46rem, calc(100vw - 2rem))"
+    top="min(5vh, 2rem)"
     :close-on-click-modal="false"
     :close-on-press-escape="!busy"
     :show-close="!busy"
@@ -535,6 +536,17 @@ function handleDialogToggle(value: boolean) {
 </template>
 
 <style scoped>
+:global(.cli-profile-create-dialog) {
+  display: flex;
+  flex-direction: column;
+  max-height: calc(100dvh - 4rem);
+}
+
+:global(.cli-profile-create-dialog .el-dialog__body) {
+  min-height: 0;
+  overflow-y: auto;
+}
+
 .dialog-intro {
   margin: 0 0 0.75rem;
   font-size: 0.84rem;

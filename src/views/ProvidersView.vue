@@ -592,9 +592,12 @@ watch(apiKeyManagerProvider, (provider) => {
 
 .selected-provider-header {
   display: grid;
-  gap: 0.5rem;
-  padding-bottom: 0.65rem;
-  border-bottom: 1px solid var(--border);
+  gap: 0.55rem;
+  padding: 0.78rem 0.9rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  box-shadow: var(--shadow-sm);
 }
 
 .header-top-row {
@@ -635,10 +638,10 @@ watch(apiKeyManagerProvider, (provider) => {
   align-items: baseline;
   gap: 0.35rem;
   min-width: 0;
-  padding: 0.22rem 0.5rem;
+  padding: 0.28rem 0.55rem;
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-sm);
-  background: var(--surface);
+  background: var(--surface-muted);
   font-size: 0.78rem;
 }
 

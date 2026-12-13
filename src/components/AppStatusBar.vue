@@ -77,7 +77,7 @@ const healthPillClass = computed(() => ({
   justify-content: space-between;
   gap: 0.75rem;
   border-top: 1px solid var(--border);
-  padding: 0.3rem 0.85rem;
+  padding: 0.34rem 0.95rem;
   font-size: 0.8rem;
   background: var(--surface);
   color: var(--text-secondary);
@@ -112,7 +112,8 @@ const healthPillClass = computed(() => ({
 
 button.status-pill {
   cursor: pointer;
-  min-height: 26px;
+  min-height: 28px;
+  transition: background-color var(--transition-fast), border-color var(--transition-fast);
 }
 
 button.status-pill:hover {

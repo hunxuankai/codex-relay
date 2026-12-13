@@ -5,6 +5,7 @@ import AppIcon from '../components/AppIcon.vue'
 import AppNotification from '../components/AppNotification.vue'
 import ConfirmDialog from '../components/ConfirmDialog.vue'
 import ConnectionCreateForm from '../components/connections/ConnectionCreateForm.vue'
+import ConnectionReferenceList, { type ConnectionReferenceListItem } from '../components/connections/ConnectionReferenceList.vue'
 import ConnectionReferenceRepairDialog from '../components/connections/ConnectionReferenceRepairDialog.vue'
 import ProviderApiKeyManagerDialog from '../components/ProviderApiKeyManagerDialog.vue'
 import ProviderBaseUrlManagerDialog from '../components/ProviderBaseUrlManagerDialog.vue'
@@ -12,14 +13,15 @@ import { useConnections } from '../composables/useConnections'
 import { useProviderApiKeyManager } from '../composables/useProviderApiKeyManager'
 import * as relay from '../services/tauri'
 import type { ConnectionList, ConnectionProfile, ConnectionReferenceState, CreateConnectionInput } from '../types/connection'
-import { referenceReason, referenceStatusLabels } from '../utils/connectionReferences'
+import { referenceStatusLabels } from '../utils/connectionReferences'
 import type { FileSetFingerprint, ProviderBaseUrlDraft } from '../types/provider'
 
-interface ReferenceItem {
-  scope: 'global' | 'cli'
-  target: string
-  label: string
-  state?: ConnectionReferenceState
+type ConnectionFilter = 'all' | 'attention' | 'unreferenced'
+
+interface ConnectionCardViewModel {
+  profile: ConnectionProfile
+  references: ConnectionReferenceListItem[]
+  attentionCount: number
 }
 
 const emit = defineEmits<{
@@ -34,6 +36,7 @@ const urlTarget = shallowRef<ConnectionProfile | null>(null)
 const keyTarget = shallowRef<ConnectionProfile | null>(null)
 const deleteTarget = shallowRef<ConnectionProfile | null>(null)
 const repairTarget = shallowRef<ConnectionReferenceState | null>(null)
+const activeFilter = shallowRef<ConnectionFilter>('all')
 const renamed = shallowRef('')
 const successMessage = shallowRef<string | null>(null)
 const successMessageId = shallowRef(0)
@@ -58,6 +61,65 @@ const keyManager = useProviderApiKeyManager({
 
 const busy = computed(() => state.busy.value || keyManager.busy.value || keyManager.loading.value)
 const profiles = computed(() => state.catalog.value?.profiles ?? [])
+
+const profileCards = computed<ConnectionCardViewModel[]>(() => {
+  const catalog = state.catalog.value
+  if (!catalog) return []
+  const referenceIndex = new Map<string, ConnectionReferenceState>()
+  for (const row of catalog.referenceStates ?? []) {
+    referenceIndex.set(`${row.scope}:${row.target}`, row)
+  }
+
+  return catalog.profiles.map((profile) => {
+    const globalRefs = Object.entries(catalog.globalBindings ?? {})
+      .filter(([, binding]) => binding.connectionId === profile.id)
+      .map(([target]) => ({ scope: 'global' as const, target }))
+    const cliRefs = Object.entries(catalog.cliBindings ?? {})
+      .filter(([, binding]) => binding.connectionId === profile.id)
+      .map(([target]) => ({ scope: 'cli' as const, target }))
+
+    const references: ConnectionReferenceListItem[] = [...globalRefs, ...cliRefs].map((item) => {
+      const checked = referenceIndex.get(`${item.scope}:${item.target}`)
+      const scopeLabel = item.scope === 'global' ? '全局' : 'CLI'
+      const targetDisplay = checked?.targetName ? `${checked.targetName}（${item.target}）` : item.target
+      const statusLabel = checked ? referenceStatusLabels[checked.status] : '暂无法核验'
+      return {
+        ...item,
+        state: checked,
+        label: `${scopeLabel}：${targetDisplay} · ${statusLabel}`,
+      }
+    })
+
+    const attentionCount = references.filter(
+      (item) => !item.state || item.state.status !== 'matched',
+    ).length
+
+    return { profile, references, attentionCount }
+  })
+})
+
+const filterStats = computed(() => {
+  const cards = profileCards.value
+  const attentionProfiles = cards.filter((card) => card.attentionCount > 0).length
+  const totalAttentionRefs = cards.reduce((sum, card) => sum + card.attentionCount, 0)
+  const unreferencedProfiles = cards.filter((card) => card.references.length === 0).length
+  return {
+    total: cards.length,
+    attentionProfiles,
+    totalAttentionRefs,
+    unreferencedProfiles,
+  }
+})
+
+const visibleCards = computed(() => {
+  if (activeFilter.value === 'attention') {
+    return profileCards.value.filter((card) => card.attentionCount > 0)
+  }
+  if (activeFilter.value === 'unreferenced') {
+    return profileCards.value.filter((card) => card.references.length === 0)
+  }
+  return profileCards.value
+})
 
 function notifySuccess(message: string) {
   successMessage.value = message
@@ -136,23 +198,6 @@ async function remove() {
   }
 }
 
-function references(id: string): ReferenceItem[] {
-  const globalRefs = Object.entries(state.catalog.value?.globalBindings ?? {})
-    .filter(([, binding]) => binding.connectionId === id)
-    .map(([name]) => ({ scope: 'global' as const, target: name, label: `全局：${name}` }))
-  const cliRefs = Object.entries(state.catalog.value?.cliBindings ?? {})
-    .filter(([, binding]) => binding.connectionId === id)
-    .map(([name]) => ({ scope: 'cli' as const, target: name, label: `CLI：${name}` }))
-  return [...globalRefs, ...cliRefs].map(item => {
-    const checked = state.catalog.value?.referenceStates?.find(row => row.scope === item.scope && row.target === item.target)
-    return { ...item, state: checked, label: `${item.scope === 'global' ? '全局' : 'CLI'}：${checked?.targetName ? `${checked.targetName}（${item.target}）` : item.target} · ${checked ? referenceStatusLabels[checked.status] : '暂无法核验'}` }
-  })
-}
-
-function attentionCount(id: string) {
-  return references(id).filter(item => !item.state || item.state.status !== 'matched').length
-}
-
 function repaired(catalog: ConnectionList) {
   repairTarget.value = null
   state.acceptSaved(catalog)
@@ -167,6 +212,16 @@ function repaired(catalog: ConnectionList) {
         <div class="title-row">
           <h1>连接档案</h1>
           <span class="count-pill">{{ profiles.length }} 个档案</span>
+          <ElTag
+            v-if="filterStats.totalAttentionRefs > 0"
+            disable-transitions
+            type="warning"
+            effect="plain"
+            size="small"
+            round
+          >
+            {{ filterStats.totalAttentionRefs }} 条关联需处理
+          </ElTag>
         </div>
         <p class="page-subtitle">
           集中维护多个命名地址与 API Key，供「全局配置」和「CLI Profiles」按需引用。
@@ -185,9 +240,47 @@ function repaired(catalog: ConnectionList) {
       </div>
     </header>
 
-    <p class="sync-notice">
-      <strong>同步规则：</strong>保存共享地址或 Key 新值会自动同步全部明确引用；正在运行的终端需重启或刷新环境。删除前请先处理异常登记，或在正常入口改选。
-    </p>
+    <div v-if="profiles.length > 0" class="connections-toolbar">
+      <div class="filter-bar" role="group" aria-label="按关联状态筛选连接档案">
+        <ElButton
+          size="small"
+          native-type="button"
+          :type="activeFilter === 'all' ? 'primary' : undefined"
+          :plain="activeFilter === 'all'"
+          :aria-pressed="activeFilter === 'all'"
+          aria-label="查看全部连接档案"
+          @click="activeFilter = 'all'"
+        >
+          全部档案 ({{ filterStats.total }})
+        </ElButton>
+        <ElButton
+          size="small"
+          native-type="button"
+          :type="activeFilter === 'attention' ? 'warning' : undefined"
+          :plain="activeFilter === 'attention'"
+          :aria-pressed="activeFilter === 'attention'"
+          aria-label="仅查看存在需处理关联的档案"
+          @click="activeFilter = 'attention'"
+        >
+          需处理 ({{ filterStats.attentionProfiles }})
+        </ElButton>
+        <ElButton
+          size="small"
+          native-type="button"
+          :type="activeFilter === 'unreferenced' ? 'primary' : undefined"
+          :plain="activeFilter === 'unreferenced'"
+          :aria-pressed="activeFilter === 'unreferenced'"
+          aria-label="仅查看暂未被引用的档案"
+          @click="activeFilter = 'unreferenced'"
+        >
+          未被引用 ({{ filterStats.unreferencedProfiles }})
+        </ElButton>
+      </div>
+
+      <p class="sync-notice">
+        <strong>同步规则：</strong>保存共享地址或 Key 新值会自动同步全部明确引用；正在运行的终端需重启或刷新环境。
+      </p>
+    </div>
 
     <AppNotification :message="successMessage" :message-id="successMessageId" level="success" />
     <AppNotification :message="creating && createAttempted ? null : state.error.value" level="error" />
@@ -200,22 +293,34 @@ function repaired(catalog: ConnectionList) {
       description="还没有连接档案。点击“新建档案”集中管理共享地址与密钥。"
       :image-size="64"
     />
+    <div v-else-if="profiles.length > 0 && visibleCards.length === 0" class="filter-empty">
+      <p>当前筛选条件下没有匹配的连接档案。</p>
+      <ElButton size="small" native-type="button" @click="activeFilter = 'all'">
+        显示全部档案
+      </ElButton>
+    </div>
 
     <div v-else class="connections-grid">
       <ElCard
-        v-for="profile in profiles"
-        :key="profile.id"
+        v-for="card in visibleCards"
+        :key="card.profile.id"
         class="connection-card"
+        :class="{ 'connection-card--attention': card.attentionCount > 0 }"
         data-reference-owner
         tabindex="-1"
-        :aria-label="`连接档案 ${profile.name}`"
+        :aria-label="`连接档案 ${card.profile.name}`"
         shadow="never"
       >
         <div class="card-head">
-          <h2 class="card-title">{{ profile.name }}</h2>
+          <div class="card-title-group">
+            <h2 class="card-title">{{ card.profile.name }}</h2>
+          </div>
           <div class="card-counts">
-            <ElTag size="small" effect="plain" type="info">{{ profile.baseUrls.length }} 地址</ElTag>
-            <ElTag size="small" effect="plain" type="info">{{ profile.apiKeys.length }} Key</ElTag>
+            <ElTag v-if="card.attentionCount > 0" disable-transitions size="small" effect="plain" type="warning" round>
+              需处理 {{ card.attentionCount }}
+            </ElTag>
+            <ElTag disable-transitions size="small" effect="plain" type="info">{{ card.profile.baseUrls.length }} 地址</ElTag>
+            <ElTag disable-transitions size="small" effect="plain" type="info">{{ card.profile.apiKeys.length }} Key</ElTag>
           </div>
         </div>
 
@@ -224,15 +329,15 @@ function repaired(catalog: ConnectionList) {
             <span class="preview-label">地址</span>
             <div class="chip-list">
               <span
-                v-for="url in profile.baseUrls.slice(0, 3)"
+                v-for="url in card.profile.baseUrls.slice(0, 3)"
                 :key="url.id"
                 class="entry-chip"
                 :title="url.url"
               >
                 {{ url.name }}
               </span>
-              <span v-if="profile.baseUrls.length > 3" class="entry-chip entry-chip--more">
-                +{{ profile.baseUrls.length - 3 }}
+              <span v-if="card.profile.baseUrls.length > 3" class="entry-chip entry-chip--more">
+                +{{ card.profile.baseUrls.length - 3 }}
               </span>
             </div>
           </div>
@@ -240,49 +345,31 @@ function repaired(catalog: ConnectionList) {
             <span class="preview-label">密钥</span>
             <div class="chip-list">
               <span
-                v-for="key in profile.apiKeys.slice(0, 3)"
+                v-for="key in card.profile.apiKeys.slice(0, 3)"
                 :key="key.id"
                 class="entry-chip"
               >
                 {{ key.name }}
               </span>
-              <span v-if="profile.apiKeys.length > 3" class="entry-chip entry-chip--more">
-                +{{ profile.apiKeys.length - 3 }}
+              <span v-if="card.profile.apiKeys.length > 3" class="entry-chip entry-chip--more">
+                +{{ card.profile.apiKeys.length - 3 }}
               </span>
             </div>
           </div>
         </div>
 
         <div class="reference-box">
-          <span class="preview-label">
-            {{ references(profile.id).length > 0 ? `已登记关联 ${references(profile.id).length} · 需处理 ${attentionCount(profile.id)}` : '引用状态' }}
-          </span>
-          <div v-if="references(profile.id).length > 0" class="ref-tags">
-            <ElTag
-              v-for="refItem in references(profile.id)"
-              :key="`${refItem.scope}-${refItem.target}`"
-              size="small"
-              effect="plain"
-              :type="!refItem.state || refItem.state.status !== 'matched' ? 'warning' : refItem.scope === 'global' ? 'primary' : 'success'"
-              :title="refItem.state?.reasons.map(referenceReason).join(' ')"
-              class="ref-tag"
-            >
-              {{ refItem.label }}
-              <ElButton
-                v-if="refItem.state?.status === 'matched'"
-                text size="small" native-type="button" :disabled="busy"
-                :aria-label="`定位 ${refItem.scope === 'global' ? '全局' : 'CLI'} ${refItem.target}`"
-                @click="emit('locateReference', refItem.scope, refItem.target)"
-              >定位目标</ElButton>
-              <ElButton
-                v-if="refItem.state && ['missingTarget', 'modified'].includes(refItem.state.status)"
-                text size="small" native-type="button" :disabled="busy"
-                :aria-label="`处理 ${refItem.scope === 'global' ? '全局' : 'CLI'} ${refItem.target} 的关联`"
-                @click="repairTarget = refItem.state"
-              >{{ refItem.state.status === 'missingTarget' ? '清理此记录' : '处理关联' }}</ElButton>
-            </ElTag>
+          <div class="reference-box-head">
+            <span class="preview-label">
+              {{ card.references.length > 0 ? `已登记关联 ${card.references.length} · 需处理 ${card.attentionCount}` : '引用状态' }}
+            </span>
           </div>
-          <p v-else class="unref-text">暂未被全局配置或 CLI Profiles 引用，可安全删除。</p>
+          <ConnectionReferenceList
+            :items="card.references"
+            :busy="busy"
+            @locate="(scope, target) => emit('locateReference', scope, target)"
+            @repair="repairTarget = $event"
+          />
         </div>
 
         <div class="card-footer">
@@ -292,32 +379,33 @@ function repaired(catalog: ConnectionList) {
               type="primary"
               plain
               native-type="button"
-              :disabled="busy || !profile.baseUrls.length || !profile.apiKeys.length"
-              :aria-label="`从 ${profile.name} 创建 CLI Profiles`"
-              @click="emit('createCliProfiles', profile.id)"
+              :disabled="busy || !card.profile.baseUrls.length || !card.profile.apiKeys.length"
+              :aria-label="`从 ${card.profile.name} 创建 CLI Profiles`"
+              @click="emit('createCliProfiles', card.profile.id)"
             >
               创建 CLI Profiles
             </ElButton>
-            <ElButton size="small" native-type="button" :disabled="busy" @click="openUrls(profile)">
+            <ElButton size="small" native-type="button" :disabled="busy" @click="openUrls(card.profile)">
               管理地址与名称
             </ElButton>
-            <ElButton size="small" native-type="button" :disabled="busy" @click="openKeys(profile)">
+            <ElButton size="small" native-type="button" :disabled="busy" @click="openKeys(card.profile)">
               管理与查看 Key
             </ElButton>
             <ElButton
+              class="delete-archive-btn"
               size="small"
               native-type="button"
               type="danger"
               plain
-              :title="references(profile.id).length > 0 ? '该档案仍有登记关联，请先处理异常关联或在对应入口改选后再删除' : '删除此连接档案'"
-              :disabled="busy || references(profile.id).length > 0"
-              @click="deleteTarget = profile"
+              :title="card.references.length > 0 ? '该档案仍有登记关联，请先处理异常关联或在对应入口改选后再删除' : '删除此连接档案'"
+              :disabled="busy || card.references.length > 0"
+              @click="deleteTarget = card.profile"
             >
               删除档案
             </ElButton>
           </div>
-          <p v-if="references(profile.id).length > 0" class="delete-hint">
-            仍有 {{ references(profile.id).length }} 条登记，请先处理异常关联或在对应入口改选后再删除。
+          <p v-if="card.references.length > 0" class="delete-hint">
+            仍有 {{ card.references.length }} 条登记，请先处理异常关联或在对应入口改选后再删除。
           </p>
         </div>
       </ElCard>
@@ -384,8 +472,8 @@ function repaired(catalog: ConnectionList) {
   display: grid;
   grid-auto-rows: max-content;
   align-content: start;
-  gap: 0.75rem;
-  padding: 0.9rem 1.1rem;
+  gap: 0.8rem;
+  padding: 1rem 1.25rem;
   overflow-y: auto;
   min-width: 0;
 }
@@ -396,7 +484,8 @@ function repaired(catalog: ConnectionList) {
 .card-head,
 .card-counts,
 .actions,
-.button-inner {
+.button-inner,
+.filter-bar {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -422,17 +511,19 @@ p {
 }
 
 h1 {
-  font-size: 1.2rem;
+  font-size: 1.22rem;
   font-weight: 700;
+  letter-spacing: -0.01em;
   color: var(--text-primary);
 }
 
 .count-pill {
-  padding: 0.08rem 0.5rem;
+  padding: 0.08rem 0.55rem;
   border-radius: 999px;
   border: 1px solid var(--border);
   background: var(--surface);
   font-size: 0.76rem;
+  font-weight: 550;
   color: var(--text-secondary);
 }
 
@@ -441,14 +532,26 @@ h1 {
   font-size: 0.84rem;
 }
 
-.sync-notice {
-  padding: 0.5rem 0.75rem;
-  border-radius: var(--radius-md);
+.connections-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.55rem 0.85rem;
+  padding: 0.55rem 0.75rem;
+  border-radius: var(--radius-lg);
   border: 1px solid var(--border);
   background: var(--surface);
+}
+
+.filter-bar {
+  gap: 0.4rem;
+}
+
+.sync-notice {
   color: var(--text-secondary);
-  font-size: 0.8rem;
-  line-height: 1.5;
+  font-size: 0.78rem;
+  line-height: 1.45;
 }
 
 .sync-notice strong {
@@ -460,11 +563,25 @@ h1 {
   font-size: 0.86rem;
 }
 
+.filter-empty {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.65rem;
+  padding: 0.9rem 1rem;
+  border-radius: var(--radius-lg);
+  border: 1px dashed var(--border);
+  background: var(--surface);
+  color: var(--text-secondary);
+  font-size: 0.85rem;
+}
+
 .connections-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(21rem, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(22rem, 1fr));
   grid-auto-rows: max-content;
-  gap: 0.75rem;
+  gap: 0.85rem;
   min-width: 0;
 }
 
@@ -472,21 +589,33 @@ h1 {
   min-width: 0;
 }
 
+.connection-card:hover {
+  border-color: var(--border-strong);
+  box-shadow: var(--shadow-card-hover);
+}
+
+.connection-card--attention {
+  border-left: 3px solid var(--warning);
+}
+
 .connection-card :deep(.el-card__body) {
   display: grid;
   align-content: start;
-  gap: 0.65rem;
-  padding: 0.85rem 0.95rem;
+  gap: 0.7rem;
+  padding: 0.9rem 1rem;
+}
+
+.card-title-group {
+  flex: 1 1 10rem;
+  min-width: 0;
 }
 
 .card-title {
-  font-size: 0.96rem;
+  font-size: 0.98rem;
   font-weight: 650;
   color: var(--text-primary);
   line-height: 1.35;
   overflow-wrap: anywhere;
-  min-width: 0;
-  flex: 1 1 10rem;
 }
 
 .card-counts {
@@ -496,8 +625,8 @@ h1 {
 
 .entry-preview {
   display: grid;
-  gap: 0.35rem;
-  padding: 0.5rem 0.65rem;
+  gap: 0.38rem;
+  padding: 0.55rem 0.68rem;
   border-radius: var(--radius-md);
   background: var(--surface-muted);
   border: 1px solid var(--border-subtle);
@@ -517,8 +646,7 @@ h1 {
   padding-top: 0.1rem;
 }
 
-.chip-list,
-.ref-tags {
+.chip-list {
   display: flex;
   flex-wrap: wrap;
   gap: 0.3rem;
@@ -527,8 +655,8 @@ h1 {
 
 .entry-chip {
   max-width: 100%;
-  padding: 0.08rem 0.42rem;
-  border-radius: 4px;
+  padding: 0.08rem 0.45rem;
+  border-radius: 5px;
   border: 1px solid var(--border);
   background: var(--surface);
   color: var(--text-primary);
@@ -545,35 +673,36 @@ h1 {
 
 .reference-box {
   display: grid;
-  gap: 0.35rem;
+  gap: 0.4rem;
   min-width: 0;
 }
 
-.ref-tag {
-  height: auto;
-  max-width: 100%;
-  white-space: normal;
-  overflow-wrap: anywhere;
-  line-height: 1.35;
-  padding-block: 0.15rem;
+.reference-box-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
 }
 
-.unref-text,
 .delete-hint {
-  font-size: 0.77rem;
+  font-size: 0.76rem;
   color: var(--text-tertiary);
+  line-height: 1.45;
 }
 
 .card-footer {
   display: grid;
-  gap: 0.35rem;
-  padding-top: 0.35rem;
+  gap: 0.4rem;
+  padding-top: 0.45rem;
   border-top: 1px solid var(--border-subtle);
 }
 
 .actions {
   justify-content: flex-start;
   gap: 0.4rem;
+}
+
+.actions :deep(.delete-archive-btn) {
+  margin-left: auto;
 }
 
 .rename-field {
@@ -584,8 +713,16 @@ h1 {
 }
 
 @media (max-width: 620px) {
+  .connections-view {
+    padding: 0.85rem 0.9rem;
+  }
+
   .connections-grid {
     grid-template-columns: 1fr;
+  }
+
+  .actions :deep(.delete-archive-btn) {
+    margin-left: 0;
   }
 }
 </style>

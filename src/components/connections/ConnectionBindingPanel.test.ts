@@ -98,6 +98,7 @@ describe('连接档案关联摘要与弹窗', () => {
     client.listConnectionProfiles.mockResolvedValue({ ...catalog, referenceStates: [{ scope: 'cli', target: 'one', connectionId: 'connection', targetName: null, status: 'modified', reasons: ['authModeChanged'], actualAuthMode: 'bearerToken', observation: 'changed' }] })
     const wrapper = mountPanel()
     await flushPromises()
+    expect(wrapper.classes()).toContain('binding-panel--attention')
     expect(wrapper.text()).toContain('配置已变化')
     expect(wrapper.text()).not.toContain('已关联')
     expect(wrapper.get('[aria-label="处理 one 的连接档案关联"]').text()).toBe('处理关联')

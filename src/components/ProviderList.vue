@@ -372,7 +372,12 @@ function deleteDisabledReason(provider: ProviderProfile): string | undefined {
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
   background: var(--surface);
-  transition: border-color 0.14s ease, background-color 0.14s ease;
+  transition: border-color var(--transition-fast), background-color var(--transition-fast), box-shadow var(--transition-fast);
+}
+
+.provider-card:hover {
+  border-color: var(--border-strong);
+  box-shadow: var(--shadow-card-hover);
 }
 
 .provider-card.active {
@@ -382,13 +387,13 @@ function deleteDisabledReason(provider: ProviderProfile): string | undefined {
 .provider-card :deep(.el-card__body) {
   display: grid;
   gap: 0.45rem;
-  padding: 0.65rem 0.7rem;
+  padding: 0.7rem 0.75rem;
 }
 
 .provider-card.selected {
   border-color: var(--accent);
   background: var(--accent-soft);
-  box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 24%, transparent);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 26%, transparent);
 }
 
 .provider-select {

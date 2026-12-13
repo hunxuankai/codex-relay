@@ -18,6 +18,8 @@ export type AppIconName =
   | 'key'
   | 'globe'
   | 'arrow-right'
+  | 'search'
+  | 'filter'
 
 withDefaults(defineProps<{
   name: AppIconName
@@ -108,6 +110,13 @@ withDefaults(defineProps<{
     </template>
     <template v-else-if="name === 'arrow-right'">
       <path d="M5 12h14M13 6l6 6-6 6" />
+    </template>
+    <template v-else-if="name === 'search'">
+      <circle cx="11" cy="11" r="7" />
+      <path d="m20 20-3.5-3.5" />
+    </template>
+    <template v-else-if="name === 'filter'">
+      <path d="M4 6h16M7 12h10M10 18h4" />
     </template>
   </svg>
 </template>

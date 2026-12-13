@@ -223,7 +223,10 @@ onBeforeUnmount(() => {
     class="binding-panel"
     data-reference-owner
     tabindex="-1"
-    :class="{ 'binding-panel--compact': compact }"
+    :class="{
+      'binding-panel--compact': compact,
+      'binding-panel--attention': needsAttention,
+    }"
     :aria-label="`${target} 的连接档案关联`"
   >
     <div class="binding-summary">
@@ -232,35 +235,56 @@ onBeforeUnmount(() => {
           <AppIcon name="link" :size="14" />
           <span>连接档案</span>
         </h3>
-        <ElTag v-if="needsAttention" type="warning" effect="plain" size="small" round>{{ referenceLabel }}</ElTag>
-        <ElTag v-else-if="savedSummary" type="success" effect="plain" size="small" round>已关联</ElTag>
-        <ElTag v-else-if="associationStatus === 'unavailable'" type="warning" effect="plain" size="small" round>关联失效</ElTag>
-        <ElTag v-else-if="associationStatus === 'loading'" type="info" effect="plain" size="small" round>读取中</ElTag>
-        <ElTag v-else-if="associationStatus === 'error'" type="danger" effect="plain" size="small" round>读取失败</ElTag>
-        <ElTag v-else type="info" effect="plain" size="small" round>未关联</ElTag>
+        <ElTag v-if="needsAttention" disable-transitions type="warning" effect="plain" size="small" round>{{ referenceLabel }}</ElTag>
+        <ElTag v-else-if="savedSummary" disable-transitions type="success" effect="plain" size="small" round>已关联</ElTag>
+        <ElTag v-else-if="associationStatus === 'unavailable'" disable-transitions type="warning" effect="plain" size="small" round>关联失效</ElTag>
+        <ElTag v-else-if="associationStatus === 'loading'" disable-transitions type="info" effect="plain" size="small" round>读取中</ElTag>
+        <ElTag v-else-if="associationStatus === 'error'" disable-transitions type="danger" effect="plain" size="small" round>读取失败</ElTag>
+        <ElTag v-else disable-transitions type="info" effect="plain" size="small" round>未关联</ElTag>
+      </div>
+      <div v-else-if="needsAttention" class="binding-compact-alert">
+        <ElTag disable-transitions type="warning" effect="plain" size="small" round>{{ referenceLabel }}</ElTag>
       </div>
       <p v-if="savedSummary" class="binding-summary-text">
-        <span v-if="compact && needsAttention">{{ referenceLabel }} · </span>
-        <span v-if="!compact">{{ savedSummary.profileName }}</span>
+        <span v-if="!compact" class="summary-segment summary-segment--primary">{{ savedSummary.profileName }}</span>
         <span v-if="!compact" class="sep">/</span>
-        <span>{{ savedSummary.urlName }}</span>
+        <span class="summary-segment">{{ savedSummary.urlName }}</span>
         <span class="sep">/</span>
-        <span>{{ savedSummary.keyName }}</span>
+        <span class="summary-segment">{{ savedSummary.keyName }}</span>
         <template v-if="kind === 'cli'">
           <span class="sep">·</span>
-          <span>{{ savedSummary.authModeLabel }}</span>
+          <span class="summary-segment">{{ savedSummary.authModeLabel }}</span>
         </template>
       </p>
       <p v-else class="binding-summary-empty">{{ associationSummaryText }}</p>
-      <p v-if="needsAttention && checkedReference?.reasons.length" class="help">{{ checkedReference.reasons.map(referenceReason).join(' ') }}</p>
+      <p v-if="needsAttention && checkedReference?.reasons.length" class="attention-reason">
+        {{ checkedReference.reasons.map(referenceReason).join(' ') }}
+      </p>
     </div>
 
     <ElButton
       v-if="needsAttention && checkedReference && ['missingTarget', 'modified'].includes(checkedReference.status)"
-      native-type="button" size="small" :disabled="disabled || state.busy.value"
-      :aria-label="`处理 ${target} 的连接档案关联`" @click="repairTarget = checkedReference"
-    >处理关联</ElButton>
-    <ElButton v-else-if="needsAttention" native-type="button" size="small" :disabled="disabled || state.busy.value || state.loading.value" @click="state.refresh">刷新核对</ElButton>
+      type="warning"
+      plain
+      native-type="button"
+      size="small"
+      :disabled="disabled || state.busy.value"
+      :aria-label="`处理 ${target} 的连接档案关联`"
+      @click="repairTarget = checkedReference"
+    >
+      处理关联
+    </ElButton>
+    <ElButton
+      v-else-if="needsAttention"
+      type="warning"
+      plain
+      native-type="button"
+      size="small"
+      :disabled="disabled || state.busy.value || state.loading.value"
+      @click="state.refresh"
+    >
+      刷新核对
+    </ElButton>
     <ElButton
       v-else
       native-type="button"
@@ -398,35 +422,46 @@ onBeforeUnmount(() => {
 <style scoped>
 .binding-panel {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: center;
   justify-content: space-between;
   gap: 0.5rem 0.75rem;
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
-  padding: 0.6rem 0.8rem;
+  padding: 0.65rem 0.85rem;
   background: var(--surface);
   min-width: 0;
+  transition: border-color var(--transition-fast), background-color var(--transition-fast);
+}
+
+.binding-panel > :deep(.el-button) {
+  flex-shrink: 0;
 }
 
 .binding-panel--compact {
   align-items: center;
-  border: 0;
-  border-radius: 0;
-  padding: 0;
-  background: transparent;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  padding: 0.42rem 0.6rem;
+  background: var(--surface);
+}
+
+.binding-panel--attention {
+  border-color: var(--warning-border);
+  background: var(--warning-soft);
 }
 
 .binding-summary {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 0.35rem 0.6rem;
+  gap: 0.35rem 0.55rem;
   min-width: 0;
   flex: 1 1 auto;
 }
 
-.binding-summary-head {
+.binding-summary-head,
+.binding-compact-alert {
   display: inline-flex;
   align-items: center;
   gap: 0.4rem;
@@ -452,14 +487,26 @@ h3 {
   flex-wrap: wrap;
   align-items: center;
   gap: 0.25rem;
-  font-size: 0.82rem;
-  color: var(--text-primary);
+  font-size: 0.81rem;
+  color: var(--text-secondary);
   overflow-wrap: anywhere;
+}
+
+.summary-segment--primary {
+  font-weight: 600;
+  color: var(--text-primary);
 }
 
 .binding-summary-empty {
   font-size: 0.8rem;
   color: var(--text-secondary);
+}
+
+.attention-reason {
+  flex-basis: 100%;
+  font-size: 0.77rem;
+  color: var(--warning);
+  line-height: 1.45;
 }
 
 .sep {
@@ -514,6 +561,10 @@ h3 {
 }
 
 @media (max-width: 620px) {
+  .binding-panel {
+    flex-wrap: wrap;
+  }
+
   .binding-selectors {
     grid-template-columns: 1fr;
   }
