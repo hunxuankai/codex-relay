@@ -9,7 +9,7 @@ Codex Relay 是面向 Windows 10/11、当前登录用户和个人可信计算机
 - 读取、创建、编辑、删除和切换 `config.toml` 中的 Provider。
 - 仅支持 `responses` Wire API；Provider ID 创建后不可修改。
 - 每个 Provider 可保存多个命名 Base URL 和多个命名 API Key，并在详情页独立选择；两组列表不配对。
-- 连接档案集中管理多个命名地址和 Key，全局配置与 CLI Profiles 可各自手动关联条目；保存共享值时同步全部明确引用。CLI Profiles 显示 Profile 或继承的有效默认模型，可复制带 `-m` 的本次启动覆盖；手动候选均可维护，同一连接/地址/Key 的已关联入口共用候选，只有用户显式点击才为已关联 Profile 获取模型列表。未关联 Profile 不读取外部凭据或自动联网。模型候选按 Relay 私有偏好事务保存，不改写 Profile 默认值；不提供模型分组或批量应用。详细契约见[连接档案与 CLI Profiles](connection-cli-profiles.md)。
+- 连接档案集中管理多个命名地址和 Key，全局配置与 CLI Profiles 可各自手动关联条目；保存共享值时同步全部明确引用。CLI Profiles 显示 Profile 或继承的有效默认模型，可复制带 `-m` 的本次启动覆盖，也可从已保存的模型候选将默认模型写入当前 Profile；只有用户显式点击才为已关联 Profile 获取模型列表。未关联 Profile 不读取外部凭据或自动联网。模型候选按 Relay 私有偏好事务保存，手动添加或复制 `-m` 均不改写 Profile 默认值；同一连接/地址/Key 的已关联入口共用候选，继承模型保持可添加和应用，仅 Profile 独立指定的模型参与重复过滤；不提供模型分组或批量应用。详细契约见[连接档案与 CLI Profiles](connection-cli-profiles.md)。
 - 在 `providers.json` v3 保存命名密钥和档案 Key，在 `auth.json` 保存当前生效密钥；已绑定入口只保存引用，不另存秘密副本。
 - 在 `provider-preferences.json` v7 保存 Provider 列表顺序、模型/Fast 偏好、档案地址、绑定和按连接引用归属的 CLI 模型候选；既有 `connections.modelGroups` 快照仅作旧数据兼容，读取和普通事务保留，启动时不清理，也不再用于创建 Profile。旧格式只读迁移，在下一次成功用户事务写出新版本；v5 CLI 绑定保留环境变量方式。
 - Provider 详情和编辑页提供模型目录驱动的 Fast 布尔开关。当前目录支持 GPT-6 Astra、GPT-6.1 Sol、GPT-5.6 Sol/Terra/Luna、GPT-5.5 和 GPT-5.4，不支持 GPT-5.4 Mini；不支持时保持关闭并显示原因，模型回退时在同一事务自动关闭。
@@ -21,7 +21,7 @@ Codex Relay 是面向 Windows 10/11、当前登录用户和个人可信计算机
 - 支持为 Codex Relay 自身网络请求配置无认证 HTTP/HTTPS 代理，并由用户显式测试或检测固定本机代理端口；Provider 详情提供用户显式触发的 API 可用性测试和 Codex 兼容性测试。验证区域默认“不使用代理”，用户仅在设置页“网络代理”已启用时才能取消该选项；两类测试随后共同使用已保存的 Relay 代理。普通 Codex CLI 请求不受影响。
 - Provider 测试结果只保存在当前前端会话中，不写入 Provider DTO、应用数据、日志或通知；配置指纹变化后旧结果失效。点击 API 测试后详情弹窗立即打开并在请求/响应区域显示独立 loading，结果可携带同次请求生成的有界 trace 原位更新；弹窗支持 Escape、遮罩和关闭按钮关闭及结果入口再次打开。Codex 结果仍只包含安全摘要；trace 不含 Header、API Key 或代理地址。
 - 首次没有 Provider 时显示引导，不自动写入虚假 Provider。
-- CLI Profiles 独立展示已有配置、原生启动命令和 `env_key` / `experimental_bearer_token` 认证状态，可在首次引导直接打开。列表按实际凭据匹配 Key 名称，不判断其他终端的环境；可通过连接档案为多把 Key 批量创建独立 Profile，默认认证为 Token，可手动切换，默认模型只能在创建时显式指定。继承编辑仅影响当前 Profile；未绑定的外部 Profile 可手填或一次应用同供应商 ID 的 Key，绑定入口由共享档案同步。复制不携带密钥或代为启动 Codex。
+- CLI Profiles 独立展示已有配置、原生启动命令和 `env_key` / `experimental_bearer_token` 认证状态，可在首次引导直接打开。列表按实际凭据匹配 Key 名称，不判断其他终端的环境；可通过连接档案为多把 Key 批量创建独立 Profile，默认认证为 Token，可手动切换。创建时可选填默认模型，后续可通过模型候选将模型写入当前 Profile，推理等级来源保持不变。继承编辑仅影响当前 Profile。未绑定的外部 Profile 可手填或一次应用同供应商 ID 的 Key，绑定入口由共享档案同步。复制不携带密钥或代为启动 Codex。
 
 ## 明确非目标
 

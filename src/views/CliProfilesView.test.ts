@@ -560,6 +560,187 @@ describe('CLI Profiles', () => {
     wrapper.unmount()
   })
 
+  describe('继承的同名模型', () => {
+    const model = 'gpt-6.3-astra'
+    const binding = { connectionId: 'connection', baseUrlId: 'url', apiKeyId: 'primary' }
+    const target = { kind: 'connectionKey', ...binding } as const
+    const missing = { exists: false, len: 0, modifiedUnixMillis: null, sha256: null }
+    const catalog: ConnectionList = {
+      profiles: [{
+        id: 'connection', name: '共享档案', revision: 1,
+        baseUrls: [{ id: 'url', name: '主地址', url: 'https://shared.example.test/v1' }],
+        apiKeys: [{ id: 'primary', name: '主用' }],
+      }],
+      globalBindings: {},
+      cliBindings: { agentrouter: binding, qiandao: binding },
+      referenceStates: [],
+      modelOptions: [],
+      fingerprints: { config: missing, auth: missing, providers: missing, preferences: missing },
+    }
+    const selectModel = `[aria-label="选择模型 ${model}"]`
+    const applyModel = `[aria-label="将模型 ${model} 应用到 agentrouter 配置"]`
+
+    it('已获取的继承模型可应用、复制或另存为手动项，共享候选按各自的模型来源过滤', async () => {
+      const options = { target, manualModels: [], fetchedModels: [model] }
+      commands.listConnectionProfiles.mockResolvedValue({ ...catalog, modelOptions: [options] })
+      commands.updateCliProfileModelOptions.mockResolvedValue({
+        ...catalog, modelOptions: [{ ...options, manualModels: [model] }],
+      })
+      commands.listCliProfiles.mockResolvedValue({
+        ...inventory,
+        profiles: [
+          { ...inventory.profiles[0], model, modelSource: 'default', reasoningEffort: 'max', reasoningEffortSource: 'default' },
+          { ...inventory.profiles[1], model, modelSource: 'default', reasoningEffort: 'max', reasoningEffortSource: 'default' },
+        ],
+      } satisfies CliProfileList)
+      const wrapper = mount(CliProfilesView, { attachTo: document.body })
+      await flushPromises()
+      await wrapper.get('[aria-label="管理 agentrouter 的模型候选"]').trigger('click')
+      await flushPromises()
+      const dialog = wrapper.getComponent(CliProfileModelDialog)
+      expect(dialog.get('.default-model-row').text()).toContain('继承默认配置')
+      expect(dialog.text()).toContain('等级继承默认配置')
+      expect(dialog.find(applyModel).exists()).toBe(true)
+      await dialog.get(selectModel).trigger('click')
+      await dialog.get('[aria-label="复制带模型的启动命令"]').trigger('click')
+      expect(writeText).toHaveBeenCalledWith(`codex -p agentrouter -m ${model}`)
+      await dialog.get('[aria-label="手动模型 ID"]').setValue(model)
+      await dialog.get('form').trigger('submit')
+      await flushPromises()
+      expect(commands.updateCliProfileModelOptions).toHaveBeenCalledWith({
+        profileName: 'agentrouter', modelId: model, action: 'add', expectedFiles: catalog.fingerprints,
+      })
+      expect(dialog.findAll(selectModel)).toHaveLength(1)
+      expect(dialog.get(selectModel).text()).toContain('获取')
+      expect(dialog.get(selectModel).text()).toContain('手动')
+      expect(dialog.get('.default-model-row').text()).toContain('继承默认配置')
+      expect(dialog.text()).toContain('等级继承默认配置')
+      expect(commands.applyCliProfileModel).not.toHaveBeenCalled()
+      expect(commands.applyCliProfileReasoningEffort).not.toHaveBeenCalled()
+
+      await dialog.findAll('button').find((button) => button.text() === '关闭')!.trigger('click')
+      await wrapper.get('[aria-label="管理 qiandao 的模型候选"]').trigger('click')
+      await flushPromises()
+      expect(dialog.props('profileName')).toBe('qiandao')
+      expect(dialog.find(selectModel).exists()).toBe(true)
+      wrapper.unmount()
+    })
+
+    it('只过滤当前 Profile 显式设置的模型，不从其他继承 Profile 的共享候选中隐藏它', async () => {
+      commands.listConnectionProfiles.mockResolvedValue({
+        ...catalog,
+        modelOptions: [{ target, manualModels: [], fetchedModels: [model] }],
+      })
+      commands.listCliProfiles.mockResolvedValue({
+        ...inventory,
+        profiles: [
+          { ...inventory.profiles[0], model, modelSource: 'default' },
+          { ...inventory.profiles[1], model, modelSource: 'profile' },
+        ],
+      } satisfies CliProfileList)
+
+      const wrapper = mount(CliProfilesView, { attachTo: document.body })
+      await flushPromises()
+      await wrapper.get('[aria-label="管理 qiandao 的模型候选"]').trigger('click')
+      await flushPromises()
+      const dialog = wrapper.getComponent(CliProfileModelDialog)
+      expect(dialog.props('modelSource')).toBe('profile')
+      expect(dialog.find(selectModel).exists()).toBe(false)
+      await dialog.findAll('button').find((button) => button.text() === '关闭')!.trigger('click')
+      await wrapper.get('[aria-label="管理 agentrouter 的模型候选"]').trigger('click')
+      await flushPromises()
+      expect(dialog.props('modelSource')).toBe('default')
+      expect(dialog.find(selectModel).exists()).toBe(true)
+      wrapper.unmount()
+    })
+
+    it.each(['手动添加', '已获取'])('%s的继承模型可重试应用，同名固定后仍继承等级', async (source) => {
+      const manual = source === '手动添加'
+      const options = { target, manualModels: manual ? [model] : [], fetchedModels: manual ? [] : [model] }
+      const linkedCatalog: ConnectionList = {
+        ...catalog, modelOptions: [options],
+        fingerprints: { ...catalog.fingerprints, preferences: { ...missing, exists: true, len: 128 } },
+      }
+      const inheritedProfile = {
+        ...inventory.profiles[1], name: 'agentrouter', command: 'codex -p agentrouter',
+        model, modelSource: 'default' as const,
+        reasoningEffort: 'max', reasoningEffortSource: 'default' as const,
+        reasoningEffortOptions: ['low', 'medium', 'high', 'xhigh', 'max'],
+      }
+      const inheritedInventory: CliProfileList = { ...inventory, profiles: [inheritedProfile] }
+      const appliedInventory: CliProfileList = {
+        ...inheritedInventory,
+        profiles: [{ ...inheritedProfile, modelSource: 'profile' }],
+      }
+      commands.listConnectionProfiles.mockResolvedValue(manual ? catalog : linkedCatalog)
+      if (manual) commands.updateCliProfileModelOptions.mockResolvedValueOnce(linkedCatalog)
+      commands.listCliProfiles
+        .mockResolvedValueOnce(inheritedInventory)
+        .mockResolvedValueOnce(appliedInventory)
+      commands.applyCliProfileModel
+        .mockRejectedValueOnce(new RelayCommandError('EXTERNAL_MODIFICATION_CONFLICT', '配置已变化，请刷新后重试。'))
+        .mockResolvedValueOnce(linkedCatalog)
+
+      const wrapper = mount(CliProfilesView, { attachTo: document.body })
+      await flushPromises()
+      await wrapper.get('[aria-label="管理 agentrouter 的模型候选"]').trigger('click')
+      await flushPromises()
+      const dialog = wrapper.getComponent(CliProfileModelDialog)
+      if (manual) {
+        expect(dialog.find(selectModel).exists()).toBe(false)
+        const input = dialog.get('[aria-label="手动模型 ID"]')
+        await input.setValue(model)
+        await dialog.get('form').trigger('submit')
+        await flushPromises()
+        expect(dialog.get(selectModel).text()).toContain('手动')
+        expect(dialog.get('.default-model-row').text()).toContain('继承默认配置')
+        expect(dialog.text()).toContain('等级继承默认配置')
+        await input.setValue(model)
+        await dialog.get('form').trigger('submit')
+        expect(dialog.text()).toContain('该模型已是手动候选。')
+        expect(commands.updateCliProfileModelOptions).toHaveBeenCalledTimes(1)
+        expect(commands.applyCliProfileModel).not.toHaveBeenCalled()
+        await input.setValue('')
+      }
+      await dialog.get(selectModel).trigger('click')
+      const copy = dialog.get<HTMLButtonElement>('[aria-label="复制带模型的启动命令"]')
+      await copy.trigger('click')
+      await flushPromises()
+      expect(copy.text()).toContain('已复制')
+
+      await dialog.get(applyModel).trigger('click')
+      await flushPromises()
+      expect(dialog.text()).toContain('配置已变化，请刷新后重试。')
+      expect(dialog.get('.default-model-row').text()).toContain('继承默认配置')
+      expect(dialog.text()).toContain('等级继承默认配置')
+      expect(dialog.find(selectModel).exists()).toBe(true)
+      expect(dialog.text()).toContain(' -m ' + model)
+      expect(copy.text()).toContain('已复制')
+      expect(commands.applyCliProfileModel).toHaveBeenLastCalledWith({
+        profileName: 'agentrouter', modelId: model, expectedFiles: linkedCatalog.fingerprints,
+      })
+
+      await dialog.get(applyModel).trigger('click')
+      await flushPromises()
+      expect(commands.listCliProfiles).toHaveBeenCalledTimes(2)
+      expect(dialog.props('currentModel')).toBe(model)
+      expect(dialog.props('modelSource')).toBe('profile')
+      expect(dialog.get('.default-model-row').text()).not.toContain('继承默认配置')
+      expect(dialog.text()).toContain(`${model} (max)`)
+      expect(dialog.text()).toContain('等级继承默认配置')
+      expect(dialog.find(selectModel).exists()).toBe(false)
+      expect(dialog.text()).not.toContain(' -m ' + model)
+      expect(copy.element.disabled).toBe(true)
+      expect(copy.text()).toContain('复制命令')
+      const card = wrapper.get('[aria-label="CLI Profile agentrouter"]')
+      expect(card.text()).toContain(`当前模型：${model} (max)`)
+      expect(card.text()).not.toContain('模型继承默认配置')
+      expect(card.text()).toContain('等级继承默认配置')
+      expect(commands.applyCliProfileReasoningEffort).not.toHaveBeenCalled()
+      wrapper.unmount()
+    })
+  })
+
   it('已关联 Profile 仅在用户触发时获取模型，并只提交代理选择和文件基线', async () => {
     const missing = { exists: false, len: 0, modifiedUnixMillis: null, sha256: null }
     const catalog: ConnectionList = {
@@ -793,7 +974,8 @@ describe('CLI Profiles', () => {
     expect(dialog.text()).toContain('已将默认模型「gpt-6.3-astra」应用到 Profile「agentrouter」')
     expect(dialog.props('currentModel')).toBe('gpt-6.3-astra')
     expect(dialog.props('modelSource')).toBe('profile')
-    expect(wrapper.get('[aria-label="CLI Profile agentrouter"]').text()).toContain('gpt-6.3-astra')
+    expect(dialog.props('reasoningEffortSource')).toBe('profile')
+    expect(wrapper.get('[aria-label="CLI Profile agentrouter"]').text()).toContain('当前模型：gpt-6.3-astra (high)')
     wrapper.unmount()
   })
 

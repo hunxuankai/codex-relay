@@ -213,7 +213,7 @@ const modelDialogCandidates = computed<CliModelCandidate[]>(() => {
   const manual = new Set(saved.manualModels)
   const fetched = new Set(saved.fetchedModels)
   const ids = new Set([...manual, ...fetched])
-  if (profile.model) ids.delete(profile.model)
+  if (profile.modelSource === 'profile' && profile.model) ids.delete(profile.model)
   return [...ids].sort((left, right) => left.localeCompare(right))
     .map((id) => ({ id, manual: manual.has(id), fetched: fetched.has(id) }))
 })

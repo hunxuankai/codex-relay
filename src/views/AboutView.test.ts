@@ -65,6 +65,7 @@ describe('AboutView', () => {
     expect(wrapper.text()).toContain('已安装版本升级会沿用原安装目录')
     expect(wrapper.text()).toContain('点击已关联 Profile 的“获取模型列表”时才访问 Provider 模型网络')
     expect(wrapper.text()).toContain('相同连接地址和 Key 的入口共享候选')
+    expect(wrapper.text()).toContain('继承模型可另存为候选或应用到当前 Profile')
     expect(wrapper.text()).toContain('复制不会启动 Codex 或修改 Profile')
     expect(wrapper.text()).toContain('API 可用性测试')
     expect(wrapper.text()).toContain('无工具、非流式、最多 16 个输出 token')

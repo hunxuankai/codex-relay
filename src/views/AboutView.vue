@@ -121,7 +121,7 @@ onBeforeUnmount(() => {
           <li><strong>CLI 认证与生效</strong>：新建默认配置内 Token，也可选 Windows 用户环境变量；关联连接档案后由档案同步。Token 修改后可在原终端重新启动 Codex，环境变量需刷新终端；已运行的 Codex 不会热更新。</li>
           <li><strong>关联核对</strong>：连接档案区分正常关联、目标已不存在、配置已变化和暂无法核验。刷新只读取状态；缺失记录可单独清理，变化的配置可在核对差异后重新关联，操作前自动备份。</li>
           <li><strong>按需联网</strong>：只有用户显式启动 API/Codex 测试，或点击已关联 Profile 的“获取模型列表”时才访问 Provider 模型网络；启动、列表刷新和打开页面不会自动获取。</li>
-          <li><strong>模型候选</strong>：Profile 显示自身默认模型或继承的全局默认模型。相同连接地址和 Key 的入口共享候选；未关联入口仅手动维护。候选只作为命令选择提示。</li>
+          <li><strong>模型候选</strong>：Profile 显示自身默认模型或继承的全局默认模型。相同连接地址和 Key 的入口共享候选，未关联入口仅手动维护。继承模型可另存为候选或应用到当前 Profile。复制候选命令只提供单次运行覆盖。</li>
           <li><strong>命令覆盖</strong>：原命令保持 <code>codex -p &lt;name&gt;</code>；选择候选后可复制 <code>codex -p &lt;name&gt; -m &lt;model&gt;</code>。复制不会启动 Codex 或修改 Profile，Key 不会进入剪贴板。</li>
           <li><strong>API 可用性测试</strong>：发送一次无工具、非流式、最多 16 个输出 token 的最小 Responses 请求；点击 API 测试后详情弹窗立即打开，请求和响应区域在测试过程中分别显示 loading，支持 Escape、点击遮罩或关闭按钮关闭；不显示 Header、API Key 或代理地址。</li>
           <li><strong>Codex 兼容性测试</strong>：不按固定版本号限制，显示检测版本与结束阶段，在隔离环境中发送一次正常 Codex 回合；不会修改当前 config.toml 或 auth.json。测试结果只保存在本次会话内。</li>

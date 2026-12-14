@@ -54,12 +54,13 @@ const previousFocus = shallowRef<HTMLElement | null>(null)
 let copyTimer: ReturnType<typeof setTimeout> | null = null
 let unmounted = false
 
+const explicitModel = computed(() => props.modelSource === 'profile' ? props.currentModel : null)
 const modelError = computed(() => {
   const modelId = modelDraft.value.trim()
   if (!attempted.value) return null
   if (!modelId) return '请输入模型 ID。'
   if (!MODEL_ID_PATTERN.test(modelId)) return '模型 ID 格式无效，仅支持 ASCII 字母、数字、-、_、.、/ 和 :。'
-  if (modelId === props.currentModel) return '该模型已是当前默认模型，无需重复添加。'
+  if (modelId === explicitModel.value) return '该模型已是当前默认模型，无需重复添加。'
   if (props.candidates.some((candidate) => candidate.id === modelId && candidate.manual)) return '该模型已是手动候选。'
   return null
 })
@@ -133,7 +134,7 @@ watch(() => props.open, async (open) => {
 })
 
 watch(() => [props.profileName, props.candidateScope], resetDraft)
-watch(() => props.currentModel, (model) => {
+watch(explicitModel, (model) => {
   if (model && selectedModel.value === model) {
     selectedModel.value = ''
     clearCopyFeedback()
@@ -192,7 +193,7 @@ function copyCommand() {
           <strong class="mono default-value">
             {{ modelSource === 'unavailable' ? '无法安全显示' : currentModel ?? '未设置' }}<span v-if="modelSource !== 'unavailable'" class="default-effort-inline"> ({{ effortBadgeText }})</span>
           </strong>
-          <ElTag v-if="modelSource === 'default'" type="info" effect="plain" size="small">继承默认配置</ElTag>
+          <ElTag v-if="modelSource === 'default'" disable-transitions type="info" effect="plain" size="small">继承默认配置</ElTag>
         </div>
         <div v-if="segmentedEffortOptions.length > 0" class="default-effort-row">
           <span class="default-label">当前等级</span>

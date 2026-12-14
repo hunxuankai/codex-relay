@@ -46,6 +46,75 @@ pub(super) async fn restore_fixture() -> (
 }
 
 #[tokio::test]
+async fn apply_cli_profile_model_pins_inherited_model_without_overriding_effort() {
+    use crate::models::cli_profile::ProfileModelSource;
+
+    let (_root, service, _, _) = restore_fixture().await;
+    let paths = service.providers.paths();
+    let global = r#"model = "gpt-6.3-astra"
+model_reasoning_effort = "max"
+[model_providers.custom]
+base_url = "https://custom.example.test/v1"
+"#;
+    let original = "model_provider = \"custom\"\n";
+    let profile = paths.codex_home.join("one.config.toml");
+    let other = paths.codex_home.join("two.config.toml");
+    fs::write(&paths.config_file, global).unwrap();
+    fs::write(&profile, original).unwrap();
+    fs::write(&other, original).unwrap();
+
+    let cli = service.providers.cli_profile_service();
+    let check_profile = |source, effort| {
+        let item = cli
+            .list()
+            .unwrap()
+            .profiles
+            .into_iter()
+            .find(|p| p.name == "one")
+            .unwrap();
+        assert_eq!(item.model.as_deref(), Some("gpt-6.3-astra"));
+        assert_eq!(item.model_source, source);
+        assert_eq!(item.reasoning_effort.as_deref(), Some(effort));
+        assert_eq!(item.reasoning_effort_source, ProfileModelSource::Default);
+    };
+    check_profile(ProfileModelSource::Default, "max");
+    let saved = service
+        .update_cli_profile_model_options(UpdateCliProfileModelOptionsInput {
+            profile_name: "one".into(),
+            action: CliModelOptionsAction::Add,
+            model_id: "gpt-6.3-astra".into(),
+            expected_files: service.list().unwrap().fingerprints,
+        })
+        .await
+        .unwrap();
+    assert_eq!(saved.model_options[0].manual_models, ["gpt-6.3-astra"]);
+    assert_eq!(fs::read_to_string(&profile).unwrap(), original);
+
+    service
+        .apply_cli_profile_model(ApplyCliProfileModelInput {
+            profile_name: "one".into(),
+            model_id: "gpt-6.3-astra".into(),
+            expected_files: saved.fingerprints,
+        })
+        .await
+        .unwrap();
+    let doc: toml_edit::DocumentMut = fs::read_to_string(&profile).unwrap().parse().unwrap();
+    assert_eq!(doc["model_provider"].as_str(), Some("custom"));
+    assert_eq!(doc["model"].as_str(), Some("gpt-6.3-astra"));
+    assert!(doc.get("model_reasoning_effort").is_none());
+    assert_eq!(fs::read_to_string(&other).unwrap(), original);
+    assert_eq!(fs::read_to_string(&paths.config_file).unwrap(), global);
+    check_profile(ProfileModelSource::Profile, "max");
+
+    // 模拟用户随后修改全局模型和等级，只有等级跟随变化。
+    let mut changed: toml_edit::DocumentMut = global.parse().unwrap();
+    changed["model"] = toml_edit::value("gpt-6.2-sol");
+    changed["model_reasoning_effort"] = toml_edit::value("high");
+    fs::write(&paths.config_file, changed.to_string()).unwrap();
+    check_profile(ProfileModelSource::Profile, "high");
+}
+
+#[tokio::test]
 async fn mixed_auth_bindings_sync_keys_and_preserve_each_profile_mode() {
     use crate::models::cli_profile::ProfileAuthMode;
     let (_root, service, environment, profile) = restore_fixture().await;

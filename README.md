@@ -89,7 +89,7 @@ Provider 可用性测试不会在启动、自检、列表刷新或文件监控�
 
 在 **连接档案** 新建一个来源，分别管理多个地址与 Key；全局配置和每个已有 CLI Profile 都能独立关联档案并选择条目。保存共享地址或 Key 的新值时会同步所有明确引用；被引用条目需先改选才能删除。
 
-在 **CLI Profiles** 查看已有 Profile；卡片显示 Profile 自身默认模型，未单独设置时显示继承的全局模型。右上角或空状态中的“新建 CLI Profiles”可选择连接档案、地址、Key 和认证方式，并一次为多把 Key 创建独立入口。创建时可选填默认模型。复制原启动命令仍为 `codex -p <name>`；通过“模型命令”可手动维护候选，或在已关联 Profile 上显式获取模型列表，然后复制 `codex -p <name> -m <model>`。`-m` 仅覆盖本次启动，不执行 Codex、不修改 Profile 默认值。已关联到相同地址和 Key 的入口共享候选；未关联 Profile 只允许手动候选。获取只在用户点击后访问绑定地址，不返回或保存 Key。CLI Profiles 不恢复模型分组；旧版 `modelGroups` 快照会保留以兼容既有偏好，但不展示或用于创建 Profile。
+- 在 **CLI Profiles** 查看已有 Profile；卡片显示 Profile 自身默认模型，未单独设置时显示继承的全局模型。右上角或空状态中的“新建 CLI Profiles”可选择连接档案、地址、Key 和认证方式，并一次为多把 Key 创建独立入口。创建时可选填默认模型。复制原启动命令仍为 `codex -p <name>`；通过“模型命令”可手动维护候选，或在已关联 Profile 上显式获取模型列表。继承的全局模型仍可添加为候选并应用到该 Profile 配置；也可复制 `codex -p <name> -m <model>`，`-m` 仅覆盖本次启动，不执行 Codex、不修改 Profile 默认值。已关联到相同地址和 Key 的入口共享候选；未关联 Profile 只允许手动候选。获取只在用户点击后访问绑定地址，不返回或保存 Key。CLI Profiles 不恢复模型分组；旧版 `modelGroups` 快照会保留以兼容既有偏好，但不展示或用于创建 Profile。
 
 CLI Profiles 支持两种认证方式，列表会自动识别，已有配置保留原方式：
 
