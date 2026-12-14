@@ -98,7 +98,7 @@ function handleModelValue(value: boolean) {
     @opened="scheduleCancelFocus"
   >
     <p :id="messageId" class="dialog-message">{{ message }}</p>
-    <AppNotification class="dialog-error" :message="errorMessage" level="error" />
+    <AppNotification class="dialog-error" :message="errorMessage" level="error" inline />
     <template #footer>
       <div class="dialog-actions">
         <ElButton

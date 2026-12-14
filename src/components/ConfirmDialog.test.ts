@@ -2,6 +2,10 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { ElDialog } from 'element-plus'
 import { nextTick } from 'vue'
 import { describe, expect, it } from 'vitest'
+import {
+  NOTIFICATION_CENTER_KEY,
+  createNotificationCenter,
+} from '../composables/useNotificationCenter'
 import ConfirmDialog from './ConfirmDialog.vue'
 
 describe('ConfirmDialog', () => {
@@ -47,5 +51,30 @@ describe('ConfirmDialog', () => {
     await wrapper.setProps({ open: false })
     await nextTick()
     expect(document.activeElement).toBe(opener)
+  })
+
+  it('keeps dialog errors inline instead of routing them to the floating notification center', async () => {
+    const center = createNotificationCenter()
+    const wrapper = mount(ConfirmDialog, {
+      attachTo: document.body,
+      props: {
+        open: true,
+        title: '确认删除',
+        message: '此操作不可撤销。',
+        errorMessage: '请先解除关联后再删除。',
+      },
+      global: {
+        provide: {
+          [NOTIFICATION_CENTER_KEY as symbol]: center,
+        },
+      },
+    })
+    await flushPromises()
+
+    expect(center.items.value).toHaveLength(0)
+    const dialogAlert = document.body.querySelector('.confirm-dialog [role="alert"]')
+    expect(dialogAlert?.textContent).toContain('请先解除关联后再删除。')
+
+    wrapper.unmount()
   })
 })

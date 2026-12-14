@@ -3,6 +3,7 @@ import { computed, nextTick, onMounted, onUnmounted, shallowRef, watch } from 'v
 import { ElConfigProvider } from 'element-plus'
 import zhCn from 'element-plus/es/locale/lang/zh-cn'
 import AppNotification from './components/AppNotification.vue'
+import AppNotificationCenter from './components/AppNotificationCenter.vue'
 import AppSidebar, { type AppSection } from './components/AppSidebar.vue'
 import AppStatusBar from './components/AppStatusBar.vue'
 import HealthStatus from './components/HealthStatus.vue'
@@ -10,6 +11,7 @@ import SelfCheckErrorBanner from './components/SelfCheckErrorBanner.vue'
 import UpdateAvailableBanner from './components/UpdateAvailableBanner.vue'
 import { useHealth } from './composables/useHealth'
 import { useImeEscapeGuard } from './composables/useImeEscapeGuard'
+import { provideNotificationCenter } from './composables/useNotificationCenter'
 import { useProviders } from './composables/useProviders'
 import { useSettings } from './composables/useSettings'
 import { useUpdater } from './composables/useUpdater'
@@ -26,6 +28,7 @@ import SettingsView from './views/SettingsView.vue'
 type AppMessage = { level: 'success' | 'error'; message: string }
 
 useImeEscapeGuard()
+provideNotificationCenter()
 
 const providerState = useProviders()
 const healthState = useHealth()
@@ -294,12 +297,6 @@ onUnmounted(() => {
               :error-count="selfCheckErrorCount"
               @view-details="openSelfCheckErrorDetails"
             />
-            <AppNotification
-              class="app-notification-slot"
-              :message="appMessage?.message ?? null"
-              :level="appMessage?.level ?? 'success'"
-              :message-id="appMessageId"
-            />
           </div>
 
           <section class="app-content">
@@ -358,6 +355,13 @@ onUnmounted(() => {
         @open-health="selectSection('health')"
       />
     </div>
+
+    <AppNotification
+      :message="appMessage?.message ?? null"
+      :level="appMessage?.level ?? 'success'"
+      :message-id="appMessageId"
+    />
+    <AppNotificationCenter :has-status-bar="!startupLoading && !showOnboarding" />
   </ElConfigProvider>
 </template>
 
@@ -406,11 +410,6 @@ onUnmounted(() => {
 .banner-stack {
   display: grid;
   min-width: 0;
-}
-
-.app-notification-slot {
-  margin-block: 0.5rem;
-  margin-inline: 1rem;
 }
 
 .app-content {

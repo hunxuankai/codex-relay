@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest'
 
 const styles = readFileSync('src/style.css', 'utf8')
 const app = readFileSync('src/App.vue', 'utf8')
+const notificationCenter = readFileSync('src/components/AppNotificationCenter.vue', 'utf8')
 const confirmDialog = readFileSync('src/components/ConfirmDialog.vue', 'utf8')
 const providerList = readFileSync('src/components/ProviderList.vue', 'utf8')
 const selfCheckErrorBanner = readFileSync('src/components/SelfCheckErrorBanner.vue', 'utf8')
@@ -98,9 +99,15 @@ describe('global Windows visual system', () => {
     expect(selfCheckErrorBanner).toMatch(/@media \(max-width:\s*\d+px\)/)
   })
 
-  it('keeps the top notification inset from neighboring shell rows and window edges', () => {
-    expect(app).toMatch(/\.app-notification-slot\s*{[\s\S]*?margin-inline:\s*1rem/)
-    expect(app).toMatch(/\.app-notification-slot\s*{[\s\S]*?margin-block:\s*0\.5rem/)
+  it('renders operation notifications in a fixed bottom-right stack above the status bar without in-flow banner slots', () => {
+    expect(app).not.toContain('.app-notification-slot')
+    expect(notificationCenter).toMatch(/\.app-notification-center\s*\{[\s\S]*?position:\s*fixed/)
+    expect(notificationCenter).toMatch(/\.app-notification-center\s*\{[\s\S]*?right:\s*1rem/)
+    expect(notificationCenter).toMatch(/\.app-notification-center\s*\{[\s\S]*?pointer-events:\s*none/)
+    expect(notificationCenter).toMatch(/\.app-notification-center--with-status-bar\s*\{[\s\S]*?bottom:\s*3\.1rem/)
+    expect(notificationCenter).toMatch(/\.notification-card\s*\{[\s\S]*?pointer-events:\s*auto/)
+    expect(notificationCenter).toMatch(/\.notification-card\s*\{[\s\S]*?background:\s*var\(--surface-elevated\)/)
+    expect(notificationCenter).toMatch(/@media \(max-width:\s*640px\)/)
   })
 
   it('keeps Provider list tracks packed at the top of its pane', () => {

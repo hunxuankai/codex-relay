@@ -1,16 +1,28 @@
 <script setup lang="ts">
 import { ElAlert } from 'element-plus'
-import { onBeforeUnmount, shallowRef, watch } from 'vue'
-
-const SUCCESS_DISMISS_DELAY_MS = 5_000
+import { computed, onBeforeUnmount, shallowRef, watch } from 'vue'
+import {
+  SUCCESS_DISMISS_DELAY_MS,
+  createNotificationCenter,
+  createNotificationSourceKey,
+  useNotificationCenter,
+} from '../composables/useNotificationCenter'
+import AppNotificationCenter from './AppNotificationCenter.vue'
 
 const props = withDefaults(defineProps<{
   message: string | null
   level: 'success' | 'error'
   messageId?: number
+  inline?: boolean
 }>(), {
   messageId: 0,
+  inline: false,
 })
+
+const sourceKey = createNotificationSourceKey()
+const injectedCenter = useNotificationCenter()
+const fallbackCenter = injectedCenter ? null : createNotificationCenter()
+const activeCenter = computed(() => (props.inline ? null : (injectedCenter ?? fallbackCenter)))
 
 const visible = shallowRef(false)
 let dismissTimer: ReturnType<typeof setTimeout> | null = null
@@ -24,7 +36,7 @@ function clearDismissTimer() {
 
 function scheduleSuccessDismiss() {
   clearDismissTimer()
-  if (!props.message || props.level !== 'success') return
+  if (!props.inline || !props.message || props.level !== 'success') return
   dismissTimer = setTimeout(() => {
     dismissTimer = null
     visible.value = false
@@ -32,18 +44,36 @@ function scheduleSuccessDismiss() {
 }
 
 watch(
-  () => [props.message, props.level, props.messageId] as const,
-  ([message, level]) => {
+  () => [props.message, props.level, props.messageId, props.inline] as const,
+  ([message, level, messageId, inline]) => {
     clearDismissTimer()
-    visible.value = Boolean(message)
-    if (message && level === 'success') {
-      scheduleSuccessDismiss()
+    if (inline) {
+      ;(injectedCenter ?? fallbackCenter)?.syncSource(sourceKey, {
+        level,
+        message: null,
+        messageId,
+      })
+      visible.value = Boolean(message)
+      if (message && level === 'success') {
+        scheduleSuccessDismiss()
+      }
+      return
     }
+
+    visible.value = false
+    activeCenter.value?.syncSource(sourceKey, {
+      level,
+      message,
+      messageId,
+    })
   },
   { immediate: true },
 )
 
-onBeforeUnmount(clearDismissTimer)
+onBeforeUnmount(() => {
+  clearDismissTimer()
+  ;(injectedCenter ?? fallbackCenter)?.releaseSource(sourceKey)
+})
 
 function handleClose() {
   clearDismissTimer()
@@ -53,7 +83,7 @@ function handleClose() {
 
 <template>
   <ElAlert
-    v-if="message && visible"
+    v-if="inline && message && visible"
     class="app-notification"
     :type="level"
     :title="message"
@@ -66,6 +96,11 @@ function handleClose() {
     @focusin="clearDismissTimer"
     @focusout="scheduleSuccessDismiss"
     @close="handleClose"
+  />
+  <AppNotificationCenter
+    v-else-if="fallbackCenter && fallbackCenter.items.value.length > 0"
+    :center="fallbackCenter"
+    :has-status-bar="false"
   />
 </template>
 

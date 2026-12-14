@@ -25,6 +25,7 @@
 - 当前 Provider、无密钥、无效配置、warning/error 不能只靠颜色区分。
 - 禁用操作仍要说明原因，例如当前 Provider 禁止删除、缺少密钥禁止启用。
 - 成功切换同时提供应用内提示与 Windows 通知，并包含“请重启 Codex 后生效”。
+- 常规操作反馈（成功/失败）通过应用级右下角浮层通知中心（`AppNotificationCenter` + `useNotificationCenter`）脱离文档流展示，主界面位于 `AppStatusBar` 上方、不引起页面布局跳动，窄窗口（`<=640px`）自动左右贴边适配。成功通知 5 秒自动关闭并在鼠标悬停/键盘聚焦时暂停计时，错误通知不自动关闭；两者均使用原生 `<button>` 关闭并保持 `role="status"`/`aria-live="polite"` 与 `role="alert"`/`aria-live="assertive"`，不绑定全局 `Escape` 监听以免与输入法 Esc 保护或弹窗冲突。`ConfirmDialog` 等弹窗内错误通过 `AppNotification` 的 `inline` 模式原位保留在对话框中。
 - 备份页不得显示备份快照中的明文密钥。
 
 ## 布局与主题

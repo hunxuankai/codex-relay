@@ -500,6 +500,33 @@ describe('App', () => {
 
     expect(wrapper.get('[aria-label="应用状态"]').text()).toContain('状态刷新未完全成功')
     expect(wrapper.get('[aria-label="应用状态"]').text()).not.toContain('Provider 与自检状态已刷新')
+    expect(wrapper.get('[aria-label="操作反馈通知"]').text()).toContain('状态刷新未完全成功')
+    expect(wrapper.get('.banner-stack').text()).not.toContain('状态刷新未完全成功')
+    wrapper.unmount()
+  })
+
+  it('routes app notifications to the bottom-right floating center above the status bar instead of the top banner stack', async () => {
+    const state = controllers()
+    let emitNotification: ((payload: { level: 'success' | 'error'; message: string }) => void) | undefined
+    mocks.onAppNotification.mockImplementation(async (handler) => {
+      emitNotification = handler
+      return () => {}
+    })
+    mocks.useProviders.mockReturnValue(state.providerState)
+    mocks.useHealth.mockReturnValue(state.healthState)
+    mocks.useSettings.mockReturnValue(state.settingsState)
+
+    const wrapper = mount(App, { global: { stubs } })
+    await flushPromises()
+
+    emitNotification?.({ level: 'success', message: '已从托盘切换至 Provider A。请重启 Codex 后生效。' })
+    await nextTick()
+
+    const center = wrapper.get('[aria-label="操作反馈通知"]')
+    expect(center.classes()).toContain('app-notification-center--with-status-bar')
+    expect(center.get('[role="status"]').text()).toContain('已从托盘切换至 Provider A。请重启 Codex 后生效。')
+    expect(wrapper.get('.banner-stack').text()).not.toContain('已从托盘切换至 Provider A')
+    wrapper.unmount()
   })
 
   it('routes self-check card quick actions to navigation, directory open, and baseline acknowledgement', async () => {
